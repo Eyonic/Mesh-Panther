@@ -208,6 +208,24 @@ pub struct Blueprint {
     pub side: Shape,
     pub top: Shape,
     pub build: Build,
+    /// Details standing out of (or sunk into) the face that `detail_view`
+    /// looks at: camera bumps, buttons, pockets.
+    #[serde(default)]
+    pub details: Vec<Detail>,
+    #[serde(default = "default_detail_view")]
+    pub detail_view: View,
+}
+
+fn default_detail_view() -> View {
+    View::Top
+}
+
+/// A closed outline on one face that is raised (positive) or sunk
+/// (negative) by `raise` mm.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Detail {
+    pub outline: Vec<Point>,
+    pub raise: f32,
 }
 
 impl Default for Blueprint {
@@ -220,6 +238,8 @@ impl Default for Blueprint {
             side: Shape::rectangle(),
             top: Shape::rectangle(),
             build: Build::Views,
+            details: Vec::new(),
+            detail_view: View::Top,
         }
     }
 }
@@ -261,6 +281,24 @@ impl Blueprint {
         }
         if self.build == Build::Turned {
             self.depth = self.width;
+        }
+        self.details.retain(|d| d.outline.len() >= 3);
+        for detail in &mut self.details {
+            detail.raise = if detail.raise.is_finite() {
+                detail.raise.clamp(-50.0, 50.0)
+            } else {
+                0.0
+            };
+            for c in detail.outline.iter_mut().flatten() {
+                *c = if c.is_finite() {
+                    c.clamp(0.0, 1.0)
+                } else {
+                    0.5
+                };
+            }
+        }
+        if self.detail_view == View::Side {
+            self.detail_view = View::Top;
         }
         for view in View::ALL {
             let shape = self.shape_mut(view);

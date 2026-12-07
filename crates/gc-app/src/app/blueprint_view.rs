@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 
 use eframe::egui;
-use gc_blueprint::{Blueprint, Build, Mesh, Shape, TraceOptions, View};
+use gc_blueprint::{Blueprint, Build, Detail, Mesh, Shape, TraceOptions, View};
 
 use super::{App, DialogPurpose};
 
@@ -129,6 +129,11 @@ impl Session {
         let bp = &mut self.bp;
         std::mem::swap(&mut bp.front, &mut bp.top);
         std::mem::swap(&mut bp.height, &mut bp.depth);
+        bp.detail_view = if bp.detail_view == View::Top {
+            View::Front
+        } else {
+            View::Top
+        };
         if let Some(photo) = &mut self.photo {
             photo.view = match photo.view {
                 View::Front => View::Top,
@@ -168,19 +173,48 @@ impl Session {
     }
 
     fn remove_point(&mut self, (view, outline, index): PointRef) {
-        let shape = self.bp.shape_mut(view);
-        let Some(points) = shape.loops.get_mut(outline) else {
+        let own = self.bp.shape(view).loops.len();
+        let Some(points) = loop_mut(&mut self.bp, view, outline) else {
             return;
         };
         if points.len() > 3 {
             points.remove(index.min(points.len() - 1));
+        } else if outline >= own {
+            self.bp.details.remove(outline - own);
         } else if outline > 0 {
             // A hole with fewer than three points is no hole.
-            shape.loops.remove(outline);
+            self.bp.shape_mut(view).loops.remove(outline);
         }
         self.selected = None;
     }
 }
+
+/// Every outline that can be edited in a view: the drawing's own (outside
+/// first, then holes), followed by the details on that face.
+fn all_loops(bp: &Blueprint, view: View) -> Shape {
+    let mut shape = bp.shape(view).clone();
+    if bp.detail_view == view && bp.build == Build::Views {
+        shape
+            .loops
+            .extend(bp.details.iter().map(|d| d.outline.clone()));
+    }
+    shape
+}
+
+/// Outline `index` of `all_loops`.
+fn loop_mut(bp: &mut Blueprint, view: View, index: usize) -> Option<&mut Vec<[f32; 2]>> {
+    let own = bp.shape(view).loops.len();
+    if index < own {
+        bp.shape_mut(view).loops.get_mut(index)
+    } else if bp.detail_view == view {
+        bp.details.get_mut(index - own).map(|d| &mut d.outline)
+    } else {
+        None
+    }
+}
+
+/// How far a detail found in a photo is raised to begin with.
+const DETAIL_RAISE: f32 = 1.5;
 
 fn find_slicer() -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
@@ -239,6 +273,20 @@ fn retrace(session: &mut Session, resize: bool) -> Result<(), String> {
     photo.bounds = traced.bounds;
     let view = photo.view;
     *session.bp.shape_mut(view) = traced.shape;
+    if view != View::Side {
+        // Keep the heights the user already gave to details that are found again in the same order.
+        let old: Vec<f32> = session.bp.details.iter().map(|d| d.raise).collect();
+        session.bp.detail_view = view;
+        session.bp.details = traced
+            .details
+            .into_iter()
+            .enumerate()
+            .map(|(i, outline)| Detail {
+                outline,
+                raise: old.get(i).copied().unwrap_or(DETAIL_RAISE),
+            })
+            .collect();
+    }
     if resize {
         match view {
             View::Front => session.bp.height = session.bp.width * traced.aspect,
@@ -738,9 +786,7 @@ impl App {
                 }
                 if let Some((view, outline, index)) = session.selected {
                     let size = session.bp.view_size(view);
-                    if let Some(mut p) = session
-                        .bp
-                        .shape(view)
+                    if let Some(mut p) = all_loops(&session.bp, view)
                         .loops
                         .get(outline)
                         .and_then(|l| l.get(index))
@@ -771,7 +817,11 @@ impl App {
                                     session.checkpoint();
                                 }
                                 p = [mm[0] / size[0], mm[1] / size[1]];
-                                session.bp.shape_mut(view).loops[outline][index] = p;
+                                if let Some(point) = loop_mut(&mut session.bp, view, outline)
+                                    .and_then(|o| o.get_mut(index))
+                                {
+                                    *point = p;
+                                }
                             }
                             if ui.small_button("Remove").clicked() {
                                 session.checkpoint();
@@ -781,6 +831,55 @@ impl App {
                     }
                 }
             });
+
+        if session.bp.build == Build::Views {
+            egui::CollapsingHeader::new("Details (raised or sunk)").default_open(true).show(ui, |ui| {
+                let face = if session.bp.detail_view == View::Front { "front" } else { "top" };
+                ui.weak(format!(
+                    "Green outlines in the {face} drawing. Above 0 stands out of the part, below 0 is a pocket, 0 is flat."
+                ));
+                let mut remove = None;
+                let mut all: Option<f32> = None;
+                for (i, detail) in session.bp.details.iter_mut().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("{}", i + 1));
+                        ui.add(egui::DragValue::new(&mut detail.raise).speed(0.1).range(-50.0..=50.0).suffix(" mm"));
+                        if ui.small_button("Remove").clicked() {
+                            remove = Some(i);
+                        }
+                    });
+                }
+                if let Some(i) = remove {
+                    session.bp.details.remove(i);
+                    session.selected = None;
+                }
+                ui.horizontal_wrapped(|ui| {
+                    if ui.small_button("Add detail").clicked() {
+                        session.bp.details.push(Detail {
+                            outline: vec![[0.4, 0.4], [0.6, 0.4], [0.6, 0.6], [0.4, 0.6]],
+                            raise: DETAIL_RAISE,
+                        });
+                    }
+                    if !session.bp.details.is_empty() {
+                        if ui.small_button("All raised").clicked() {
+                            all = Some(DETAIL_RAISE);
+                        }
+                        if ui.small_button("All sunk").clicked() {
+                            all = Some(-DETAIL_RAISE);
+                        }
+                        if ui.small_button("Remove all").clicked() {
+                            session.bp.details.clear();
+                            session.selected = None;
+                        }
+                    }
+                });
+                if let Some(raise) = all {
+                    for detail in &mut session.bp.details {
+                        detail.raise = raise;
+                    }
+                }
+            });
+        }
 
         egui::CollapsingHeader::new("Result")
             .default_open(true)
@@ -1105,7 +1204,8 @@ impl App {
             best.1
         };
 
-        let shape_now = session.bp.shape(view).clone();
+        let own_loops = session.bp.shape(view).loops.len();
+        let shape_now = all_loops(&session.bp, view);
         let hover_handle = pointer.and_then(|p| nearest_handle(&shape_now, p));
         let hover_edge = if hover_handle.is_none() {
             pointer.and_then(|p| nearest_edge(&shape_now, p))
@@ -1122,7 +1222,9 @@ impl App {
                 session.selected = Some((view, l, i));
             } else if let Some((l, i, p)) = hover_edge {
                 session.checkpoint();
-                session.bp.shape_mut(view).loops[l].insert(i, p);
+                if let Some(points) = loop_mut(&mut session.bp, view, l) {
+                    points.insert(i, p);
+                }
                 session.selected = Some((view, l, i));
                 if response.drag_started() {
                     session.drag = Some((view, l, i));
@@ -1133,13 +1235,7 @@ impl App {
         }
         if let (Some((v, l, i)), Some(at)) = (session.drag, response.interact_pointer_pos()) {
             if v == view && response.dragged() {
-                if let Some(p) = session
-                    .bp
-                    .shape_mut(view)
-                    .loops
-                    .get_mut(l)
-                    .and_then(|o| o.get_mut(i))
-                {
+                if let Some(p) = loop_mut(&mut session.bp, view, l).and_then(|o| o.get_mut(i)) {
                     *p = from_screen(at);
                 }
             }
@@ -1162,27 +1258,48 @@ impl App {
         // The drawing itself.
         let line = egui::Stroke::new(2.0, visuals.selection.bg_fill);
         let hole_line = egui::Stroke::new(2.0, visuals.warn_fg_color);
-        let shape = session.bp.shape(view);
+        let detail_line = egui::Stroke::new(2.0, egui::Color32::from_rgb(90, 200, 120));
+        let shape = all_loops(&session.bp, view);
         for (l, outline) in shape.loops.iter().enumerate() {
+            let stroke = if l == 0 {
+                line
+            } else if l < own_loops {
+                hole_line
+            } else {
+                detail_line
+            };
             let points: Vec<egui::Pos2> = outline.iter().map(|p| to_screen(*p)).collect();
-            painter.add(egui::Shape::closed_line(
-                points.clone(),
-                if l == 0 { line } else { hole_line },
-            ));
+            painter.add(egui::Shape::closed_line(points.clone(), stroke));
             for (i, at) in points.iter().enumerate() {
                 let selected = session.selected == Some((view, l, i));
                 let hot = selected || (hover_handle == Some((l, i)) && response.hovered());
-                let radius = if hot { 5.5 } else { 3.5 };
+                let radius = if hot {
+                    5.5
+                } else if l < own_loops {
+                    3.5
+                } else {
+                    2.5
+                };
                 let fill = if selected {
                     visuals.strong_text_color()
                 } else {
                     visuals.extreme_bg_color
                 };
-                painter.circle(
-                    *at,
-                    radius,
-                    fill,
-                    egui::Stroke::new(1.5, if l == 0 { line.color } else { hole_line.color }),
+                painter.circle(*at, radius, fill, egui::Stroke::new(1.5, stroke.color));
+            }
+            if l >= own_loops {
+                // Number it, to match the list in the panel.
+                let n = points.len() as f32;
+                let mid = points
+                    .iter()
+                    .fold(egui::Vec2::ZERO, |sum, p| sum + p.to_vec2())
+                    / n;
+                painter.text(
+                    mid.to_pos2(),
+                    egui::Align2::CENTER_CENTER,
+                    l - own_loops + 1,
+                    egui::FontId::proportional(12.0),
+                    stroke.color,
                 );
             }
         }

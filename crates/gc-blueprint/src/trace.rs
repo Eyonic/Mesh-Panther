@@ -37,6 +37,10 @@ pub struct Traced {
     /// Where the object is in the picture: left, top, right, bottom as
     /// fractions of its width and height.
     pub bounds: [f32; 4],
+    /// Outlines of parts inside the object that clearly differ in
+    /// brightness from the rest of it (lenses, buttons, labels), largest
+    /// first, in the same coordinates as `shape`.
+    pub details: Vec<Vec<Point>>,
 }
 
 const WORK: usize = 800;
@@ -199,11 +203,16 @@ pub fn trace(
         (hi[0] - 1.0) / w as f32,
         (hi[1] - 1.0) / h as f32,
     ];
+    let details = details(&small, w, h, &mask, mw, object, tolerance)
+        .iter()
+        .map(|outline| outline.iter().map(unit).collect())
+        .collect();
     Ok(Traced {
         shape,
         aspect,
         threshold,
         bounds,
+        details,
     })
 }
 
@@ -423,4 +432,86 @@ fn segment_dist2(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
         0.0
     };
     dist2(p, [a[0] + ex * t, a[1] + ey * t])
+}
+
+/// Parts inside the object whose brightness stands apart from the rest.
+fn details(
+    small: &[[f32; 4]],
+    w: usize,
+    h: usize,
+    mask: &[bool],
+    mw: usize,
+    object: usize,
+    tolerance: f32,
+) -> Vec<Vec<[f32; 2]>> {
+    let mh = mask.len() / mw;
+    let brightness = |x: usize, y: usize| {
+        let p = small[y * w + x];
+        (p[0] + p[1] + p[2]) / 3.0
+    };
+    let mut values = Vec::with_capacity(object);
+    for y in 0..h {
+        for x in 0..w {
+            if mask[(y + 1) * mw + x + 1] {
+                values.push(brightness(x, y));
+            }
+        }
+    }
+    if values.len() < 200 {
+        return Vec::new();
+    }
+    let split = otsu(&values);
+    let (mut dark, mut dark_sum, mut light_sum) = (0usize, 0.0f32, 0.0f32);
+    for v in &values {
+        if *v < split {
+            dark += 1;
+            dark_sum += v;
+        } else {
+            light_sum += v;
+        }
+    }
+    let light = values.len() - dark;
+    if dark == 0 || light == 0 || light_sum / light as f32 - dark_sum / (dark as f32) < 0.22 {
+        return Vec::new(); // evenly coloured: nothing stands out
+    }
+    // The smaller group is the detail; the larger is the body.
+    let want_dark = dark <= light;
+    let mut marked = vec![false; mw * mh];
+    for y in 0..h {
+        for x in 0..w {
+            let at = (y + 1) * mw + x + 1;
+            marked[at] = mask[at] && ((brightness(x, y) < split) == want_dark);
+        }
+    }
+    let (label, sizes) = regions(&marked, mw, mh, true);
+    let mut ids: Vec<usize> = (1..sizes.len())
+        .filter(|&i| sizes[i] >= object / 500 + 30)
+        .collect();
+    ids.sort_by_key(|&i| std::cmp::Reverse(sizes[i]));
+    ids.truncate(24);
+    let mut result = Vec::new();
+    for id in ids {
+        let mut one: Vec<bool> = label.iter().map(|l| *l == id as u32).collect();
+        // Reflections inside a lens are part of the lens.
+        fill_holes(&mut one, mw, mh, usize::MAX);
+        let Some(outline) = outlines(&one, mw, mh)
+            .into_iter()
+            .max_by(|a, b| area(a).abs().total_cmp(&area(b).abs()))
+        else {
+            continue;
+        };
+        let simple = simplify(&outline, tolerance.max(1.0));
+        // Panel gaps and scratches are long and thin; a real detail is
+        // compact (a disc scores 1, a hair-line near 0).
+        let n = simple.len();
+        let around: f32 = (0..n)
+            .map(|i| dist2(simple[i], simple[(i + 1) % n]).sqrt())
+            .sum();
+        let compact =
+            4.0 * std::f32::consts::PI * area(&simple).abs() / (around * around).max(1e-6);
+        if n >= 3 && compact > 0.3 {
+            result.push(simple);
+        }
+    }
+    result
 }

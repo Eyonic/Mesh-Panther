@@ -3,7 +3,7 @@
 //! field changes sign (surface nets: one corner per grid cell the surface
 //! passes through, which gives a closed mesh without lookup tables).
 
-use crate::{Blueprint, Build, Shape, View};
+use crate::{Blueprint, Build, View};
 
 #[derive(Clone, Debug, Default)]
 pub struct Mesh {
@@ -91,10 +91,18 @@ struct Field2 {
 }
 
 impl Field2 {
-    fn new(shape: &Shape, size: [f32; 2], cell: f32, origin: f32, nx: usize, ny: usize) -> Self {
-        // Edges in mm.
+    /// `loops` are outlines in 0..1 of a view `size` mm large; nodes are at
+    /// `origin + index * cell`.
+    fn new(
+        loops: &[Vec<[f32; 2]>],
+        size: [f32; 2],
+        cell: f32,
+        origin: [f32; 2],
+        nx: usize,
+        ny: usize,
+    ) -> Self {
         let mut edges: Vec<([f32; 2], [f32; 2])> = Vec::new();
-        for outline in &shape.loops {
+        for outline in loops {
             let n = outline.len();
             for i in 0..n {
                 let (a, b) = (outline[i], outline[(i + 1) % n]);
@@ -106,9 +114,9 @@ impl Field2 {
         }
         let mut data = vec![0.0f32; nx * ny];
         for j in 0..ny {
-            let y = origin + j as f32 * cell;
+            let y = origin[1] + j as f32 * cell;
             for i in 0..nx {
-                let x = origin + i as f32 * cell;
+                let x = origin[0] + i as f32 * cell;
                 let mut best = f32::MAX;
                 let mut inside = false;
                 for &(a, b) in &edges {
@@ -156,33 +164,105 @@ pub fn auto_cell(bp: &Blueprint) -> f32 {
 }
 
 /// Build the solid. `cell` is the grid step in mm (0 picks one); smaller is
-/// sharper and slower. The result sits with its corner at the origin:
-/// x 0..width, y 0..depth, z 0..height.
+/// sharper and slower. The body sits with its corner at the origin:
+/// x 0..width, y 0..depth, z 0..height. Raised details stick out above the
+/// top (top view) or in front of the front face (front view, towards -y).
 pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
     let mut bp = bp.clone();
     bp.sanitize();
+    let details: &[crate::Detail] = if bp.build == Build::Views {
+        &bp.details
+    } else {
+        &[]
+    };
+    let out = details.iter().map(|d| d.raise).fold(0.0f32, f32::max);
+    let mut lo = [0.0f32; 3];
+    let mut hi = [bp.width, bp.depth, bp.height];
+    match bp.detail_view {
+        View::Front => lo[1] -= out,
+        _ => hi[2] += out,
+    }
     let mut cell = if cell > 0.0 { cell } else { auto_cell(&bp) };
     // Never more than about 8 million grid nodes.
     let count = |cell: f32| -> [usize; 3] {
-        [bp.width, bp.depth, bp.height].map(|s| (s / cell).ceil() as usize + 4)
+        [0, 1, 2].map(|a| ((hi[a] - lo[a]) / cell).ceil() as usize + 4)
     };
     while count(cell).iter().product::<usize>() > 8_000_000 {
         cell *= 1.15;
     }
     let [nx, ny, nz] = count(cell);
     // Half a step off the part's faces, so no node lies exactly on one.
-    let origin = -1.5 * cell;
+    let origin = lo.map(|l| l - 1.5 * cell);
+    let (ox, oy, oz) = (origin[0], origin[1], origin[2]);
 
-    let front = Field2::new(&bp.front, bp.view_size(View::Front), cell, origin, nx, nz);
+    let front = Field2::new(
+        &bp.front.loops,
+        bp.view_size(View::Front),
+        cell,
+        [ox, oz],
+        nx,
+        nz,
+    );
     let field: Vec<f32> = match bp.build {
         Build::Views => {
-            let side = Field2::new(&bp.side, bp.view_size(View::Side), cell, origin, ny, nz);
-            let top = Field2::new(&bp.top, bp.view_size(View::Top), cell, origin, nx, ny);
+            let side = Field2::new(
+                &bp.side.loops,
+                bp.view_size(View::Side),
+                cell,
+                [oy, oz],
+                ny,
+                nz,
+            );
+            let top = Field2::new(
+                &bp.top.loops,
+                bp.view_size(View::Top),
+                cell,
+                [ox, oy],
+                nx,
+                ny,
+            );
+            let on_front = bp.detail_view == View::Front;
+            let detail_fields: Vec<(Field2, f32)> = details
+                .iter()
+                .filter(|d| d.raise != 0.0)
+                .map(|d| {
+                    let loops = [d.outline.clone()];
+                    let field = if on_front {
+                        Field2::new(&loops, bp.view_size(View::Front), cell, [ox, oz], nx, nz)
+                    } else {
+                        Field2::new(&loops, bp.view_size(View::Top), cell, [ox, oy], nx, ny)
+                    };
+                    (field, d.raise)
+                })
+                .collect();
             let mut field = Vec::with_capacity(nx * ny * nz);
             for k in 0..nz {
                 for j in 0..ny {
                     for i in 0..nx {
-                        field.push(front.at(i, k).max(side.at(j, k)).max(top.at(i, j)));
+                        let mut f = front.at(i, k).max(side.at(j, k)).max(top.at(i, j));
+                        if !detail_fields.is_empty() {
+                            // How far the node is outside the detailed face.
+                            let beyond = if on_front {
+                                -(oy + j as f32 * cell)
+                            } else {
+                                oz + k as f32 * cell - bp.height
+                            };
+                            for (detail, raise) in &detail_fields {
+                                let s = if on_front {
+                                    detail.at(i, k)
+                                } else {
+                                    detail.at(i, j)
+                                };
+                                if *raise > 0.0 {
+                                    // A block from just under the face up to `raise`.
+                                    f = f.min(s.max(beyond - raise).max(-beyond - 2.0 * cell));
+                                } else {
+                                    // A pocket `-raise` deep.
+                                    f = f.max(-(s.max(raise - beyond)));
+                                }
+                            }
+                        }
+                        field.push(f);
                     }
                 }
             }
@@ -193,11 +273,11 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
             let mut field = Vec::with_capacity(nx * ny * nz);
             for k in 0..nz {
                 for j in 0..ny {
-                    let dy = origin + j as f32 * cell - centre;
+                    let dy = oy + j as f32 * cell - centre;
                     for i in 0..nx {
-                        let dx = origin + i as f32 * cell - centre;
+                        let dx = ox + i as f32 * cell - centre;
                         let r = (dx * dx + dy * dy).sqrt();
-                        field.push(front.sample((centre + r - origin) / cell, k as f32));
+                        field.push(front.sample((centre + r - ox) / cell, k as f32));
                     }
                 }
             }
@@ -222,7 +302,7 @@ const CELL_EDGES: [(usize, usize); 12] = [
     (3, 7),
 ];
 
-fn surface(field: &[f32], [nx, ny, nz]: [usize; 3], cell: f32, origin: f32) -> Mesh {
+fn surface(field: &[f32], [nx, ny, nz]: [usize; 3], cell: f32, origin: [f32; 3]) -> Mesh {
     let node = |i: usize, j: usize, k: usize| field[(k * ny + j) * nx + i];
     let (cx, cy, cz) = (nx - 1, ny - 1, nz - 1);
     let cell_index = |i: usize, j: usize, k: usize| (k * cy + j) * cx + i;
@@ -258,7 +338,7 @@ fn surface(field: &[f32], [nx, ny, nz]: [usize; 3], cell: f32, origin: f32) -> M
                 let base = [i as f32, j as f32, k as f32];
                 let mut p = [0.0f32; 3];
                 for axis in 0..3 {
-                    p[axis] = origin + (base[axis] + sum[axis] / crossings) * cell;
+                    p[axis] = origin[axis] + (base[axis] + sum[axis] / crossings) * cell;
                 }
                 vertex_of[cell_index(i, j, k)] = mesh.vertices.len() as u32;
                 mesh.vertices.push(p);

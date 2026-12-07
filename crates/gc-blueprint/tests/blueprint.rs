@@ -236,3 +236,97 @@ fn mirroring_makes_the_drawing_symmetric() {
         }
     }
 }
+
+#[test]
+fn details_in_a_photo_are_found_and_change_the_solid() {
+    // A light plate with two dark discs on it, on a mid-grey background.
+    let (w, h) = (600usize, 400usize);
+    let mut rgba = Vec::new();
+    for y in 0..h {
+        for x in 0..w {
+            let (fx, fy) = (x as f32, y as f32);
+            let plate = (100.0..500.0).contains(&fx) && (100.0..300.0).contains(&fy);
+            let disc = |cx: f32, cy: f32, r: f32| (fx - cx).powi(2) + (fy - cy).powi(2) < r * r;
+            let v = if !plate {
+                120
+            } else if disc(200.0, 200.0, 50.0) || disc(400.0, 200.0, 30.0) {
+                25
+            } else {
+                235
+            };
+            rgba.extend_from_slice(&[v, v, v, 255]);
+        }
+    }
+    let t = trace(&rgba, w, h, &TraceOptions::default()).unwrap();
+    assert_eq!(t.shape.loops.len(), 1, "the discs are not holes");
+    assert_eq!(t.details.len(), 2);
+    // Largest first; centres where the discs are (y is up in drawings).
+    let centre = |o: &Vec<[f32; 2]>| {
+        let n = o.len() as f32;
+        [
+            o.iter().map(|p| p[0]).sum::<f32>() / n,
+            o.iter().map(|p| p[1]).sum::<f32>() / n,
+        ]
+    };
+    let c = centre(&t.details[0]);
+    assert!(
+        (c[0] - 0.25).abs() < 0.03 && (c[1] - 0.5).abs() < 0.04,
+        "{c:?}"
+    );
+
+    let plain = Blueprint {
+        width: 40.0,
+        depth: 20.0,
+        height: 5.0,
+        top: t.shape.clone(),
+        ..Default::default()
+    };
+    let base = build(&plain, 0.4).volume();
+    let disc_area = |o: &Vec<[f32; 2]>| {
+        let n = o.len();
+        (0..n)
+            .map(|i| o[i][0] * o[(i + 1) % n][1] - o[(i + 1) % n][0] * o[i][1])
+            .sum::<f32>()
+            .abs()
+            / 2.0
+            * 40.0
+            * 20.0
+    };
+    for raise in [2.0f32, -2.0] {
+        let details = t
+            .details
+            .iter()
+            .map(|o| Detail {
+                outline: o.clone(),
+                raise,
+            })
+            .collect();
+        let bp = Blueprint {
+            details,
+            detail_view: View::Top,
+            ..plain.clone()
+        };
+        let mesh = build(&bp, 0.4);
+        assert!(is_closed(&mesh));
+        let expected = base + (raise * t.details.iter().map(disc_area).sum::<f32>()) as f64;
+        assert!(
+            (mesh.volume() - expected).abs() < expected * 0.03,
+            "raise {raise}: {} vs {expected}",
+            mesh.volume()
+        );
+        let (_, hi) = mesh.bounds().unwrap();
+        assert!((hi[2] - (5.0 + raise.max(0.0))).abs() < 0.3);
+    }
+    // On the front face, a raised detail comes out towards -y.
+    let bp = Blueprint {
+        details: vec![Detail {
+            outline: vec![[0.4, 0.4], [0.6, 0.4], [0.6, 0.6], [0.4, 0.6]],
+            raise: 3.0,
+        }],
+        detail_view: View::Front,
+        ..Default::default()
+    };
+    let mesh = build(&bp, 0.5);
+    assert!(is_closed(&mesh));
+    assert!((mesh.bounds().unwrap().0[1] + 3.0).abs() < 0.3);
+}
