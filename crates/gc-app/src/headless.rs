@@ -112,6 +112,8 @@ pub struct RenderArgs {
     pub stl: Option<PathBuf>,
     pub turned: bool,
     pub flat: bool,
+    pub width: Option<f32>,
+    pub thickness: Option<f32>,
 }
 
 impl RenderArgs {
@@ -136,6 +138,8 @@ impl RenderArgs {
             stl: None,
             turned: false,
             flat: false,
+            width: None,
+            thickness: None,
         };
         let mut it = args.iter();
         while let Some(arg) = it.next() {
@@ -183,6 +187,20 @@ impl RenderArgs {
                 "--seams" => r.seams = true,
                 "--turned" => r.turned = true,
                 "--flat" => r.flat = true,
+                "--width" => {
+                    r.width = Some(
+                        value("--width")?
+                            .parse()
+                            .map_err(|_| "--width wants millimetres")?,
+                    )
+                }
+                "--thickness" => {
+                    r.thickness = Some(
+                        value("--thickness")?
+                            .parse()
+                            .map_err(|_| "--thickness wants millimetres")?,
+                    )
+                }
                 "--stl" => r.stl = Some(PathBuf::from(value("--stl")?)),
                 "--tab" => r.tab = Some(value("--tab")?.to_string()),
                 "--do" => {

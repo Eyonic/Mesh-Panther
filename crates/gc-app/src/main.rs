@@ -32,7 +32,7 @@ USAGE:
                                            open the window, save a picture of it, close
         [--color MODE] [--layers N] [--light] [--seams] [--tab info|edit|code]
         [--do 'EDIT...'] [--undo N] [--redo N] [--save-as FILE] [--line N]
-        with a photo instead of G-code: [--turned] [--flat] [--stl OUT.stl] [--save-as OUT.gcode]
+        with a photo instead of G-code: [--turned] [--flat] [--width MM] [--thickness MM] [--stl OUT.stl] [--save-as OUT.gcode]
     gcode-cad --help | --version
 ";
 
@@ -81,6 +81,8 @@ fn main() -> ExitCode {
                     stl: r.stl,
                     turned: r.turned,
                     flat: r.flat,
+                    width: r.width,
+                    thickness: r.thickness,
                     outcome: outcome.clone(),
                 };
                 let ran = app::run_with(Some(r.file), Some(options));

@@ -31,6 +31,9 @@ pub struct SelfTestOptions {
     pub turned: bool,
     /// In blueprint mode: the photo was taken from above.
     pub flat: bool,
+    /// In blueprint mode: width and thickness of the part in mm.
+    pub width: Option<f32>,
+    pub thickness: Option<f32>,
     /// Set to an error message when a step fails.
     pub outcome: Arc<Mutex<Result<(), String>>>,
 }
@@ -243,6 +246,15 @@ impl App {
         );
         if frames == 5 && self.selftest.as_ref().unwrap().opts.flat {
             self.blueprint.as_mut().unwrap().lay_flat();
+            self.pending_fit = true;
+        }
+        if frames == 6 {
+            let (width, thickness) = {
+                let o = &self.selftest.as_ref().unwrap().opts;
+                (o.width, o.thickness)
+            };
+            let session = self.blueprint.as_mut().unwrap();
+            session.resize(width, thickness);
             self.pending_fit = true;
         }
         if frames == 5 && turned {

@@ -139,6 +139,30 @@ impl Session {
         self.selected = None;
     }
 
+    /// Set the width (the photo's other side follows) and the thickness
+    /// (the side the photo does not show).
+    pub fn resize(&mut self, width: Option<f32>, thickness: Option<f32>) {
+        let from_above = self.photo.as_ref().is_some_and(|p| p.view == View::Top);
+        let bp = &mut self.bp;
+        if let Some(width) = width.filter(|w| *w > 0.0) {
+            let k = width / bp.width;
+            bp.width = width;
+            if from_above {
+                bp.depth *= k;
+            } else {
+                bp.height *= k;
+            }
+        }
+        if let Some(t) = thickness.filter(|t| *t > 0.0) {
+            if from_above {
+                bp.height = t;
+            } else {
+                bp.depth = t;
+            }
+        }
+        bp.sanitize();
+    }
+
     pub fn is_slicing(&self) -> bool {
         self.slicing.is_some()
     }
@@ -558,7 +582,7 @@ impl App {
                         ui.add(egui::Slider::new(&mut session.trace.threshold, 0.02..=0.9).text("sensitivity"))
                             .on_hover_text("How different from the background a spot must be to belong to the object");
                     }
-                    ui.add(egui::Slider::new(&mut session.trace.tolerance, 0.5..=8.0).text("simplify"))
+                    ui.add(egui::Slider::new(&mut session.trace.tolerance, 0.5..=12.0).text("simplify"))
                         .on_hover_text("Higher gives fewer points, which is easier to edit");
                     ui.checkbox(&mut session.trace.invert, "The object looks like the edge of the photo")
                         .on_hover_text("Swap object and background");

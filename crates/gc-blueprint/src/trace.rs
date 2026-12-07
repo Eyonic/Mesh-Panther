@@ -10,7 +10,7 @@ pub struct TraceOptions {
     pub threshold: f32,
     /// The object is the part that looks like the picture's border.
     pub invert: bool,
-    /// How far (in pixels of the 400-pixel working picture) the outline may
+    /// How far (in pixels of the 800-pixel working picture) the outline may
     /// stray from the true edge; larger gives fewer points.
     pub tolerance: f32,
     /// Keep holes that go through the object.
@@ -22,7 +22,7 @@ impl Default for TraceOptions {
         TraceOptions {
             threshold: 0.0,
             invert: false,
-            tolerance: 1.5,
+            tolerance: 1.2,
             holes: true,
         }
     }
@@ -39,7 +39,7 @@ pub struct Traced {
     pub bounds: [f32; 4],
 }
 
-const WORK: usize = 400;
+const WORK: usize = 800;
 const MAX_POINTS: usize = 90;
 
 /// Trace the main object in an RGBA picture.
