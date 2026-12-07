@@ -1,0 +1,12 @@
+[package]
+name = "gc-view"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "wgpu renderer for G-code toolpaths and the printer bed"
+
+[dependencies]
+gc-gcode.workspace = true
+bytemuck.workspace = true
+glam.workspace = true
+wgpu.workspace = true

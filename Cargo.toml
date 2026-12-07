@@ -1,0 +1,24 @@
+[workspace]
+resolver = "2"
+members = ["crates/gc-gcode", "crates/gc-view", "crates/gc-app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+gc-gcode = { path = "crates/gc-gcode" }
+gc-view = { path = "crates/gc-view" }
+bytemuck = { version = "1", features = ["derive"] }
+glam = "0.34"
+wgpu = "30"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true
+
+[profile.dev]
+opt-level = 1

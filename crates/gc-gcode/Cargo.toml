@@ -1,0 +1,9 @@
+[package]
+name = "gc-gcode"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Streaming G-code parser, layer/line-type detection and print estimates"
+
+[dependencies]
+fast-float2 = "0.2"
