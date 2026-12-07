@@ -842,6 +842,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "gc-edit"
+version = "0.1.0"
+dependencies = [
+ "gc-gcode",
+]
+
+[[package]]
 name = "gc-gcode"
 version = "0.1.0"
 dependencies = [

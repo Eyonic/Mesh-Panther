@@ -1,0 +1,9 @@
+[package]
+name = "gc-edit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Edits on G-code text: move/rotate/scale, speed, flow, temperature, fan, insertions"
+
+[dependencies]
+gc-gcode.workspace = true

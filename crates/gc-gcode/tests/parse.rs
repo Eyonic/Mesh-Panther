@@ -316,3 +316,73 @@ fn empty_and_junk_input_do_not_panic() {
         assert!(p.stats.time.is_finite());
     }
 }
+
+/// Real PrusaSlicer 2.9 output: our totals must agree with the figures the
+/// slicer wrote into the same file.
+#[test]
+fn real_prusaslicer_files_match_the_slicers_own_numbers() {
+    let cases = [
+        ("cube-klipper.gcode", Flavor::Klipper, 66),
+        ("cube-rrf-abs.gcode", Flavor::RepRapFirmware, 66),
+        ("cyl-arcs.gcode", Flavor::Klipper, 40),
+        ("table-fwretract.gcode", Flavor::Klipper, 43),
+    ];
+    for (name, flavor, layers) in cases {
+        let path = format!("{}/tests/corpus/{name}", env!("CARGO_MANIFEST_DIR"));
+        let text = std::fs::read_to_string(path).unwrap();
+        let p = parse_bytes(text.as_bytes());
+        assert_eq!(p.meta.flavor, flavor, "{name}");
+        assert_eq!(p.layers.len(), layers, "{name}");
+        assert_eq!(
+            p.meta.slicer.as_deref(),
+            Some("PrusaSlicer 2.9.6"),
+            "{name}"
+        );
+        assert!(
+            p.meta.has_type_comments || name == "table-fwretract.gcode",
+            "{name}"
+        );
+
+        let used: f64 = text
+            .lines()
+            .find_map(|l| l.strip_prefix("; filament used [mm] = "))
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap();
+        let rel = (p.stats.filament_mm - used).abs() / used;
+        assert!(
+            rel < 0.002,
+            "{name}: filament {} vs slicer {used}",
+            p.stats.filament_mm
+        );
+
+        let slicer_time = p.meta.slicer_time.unwrap() as f64;
+        let rel = (p.stats.time - slicer_time).abs() / slicer_time;
+        assert!(
+            rel < 0.10,
+            "{name}: time {} vs slicer {slicer_time}",
+            p.stats.time
+        );
+
+        assert_eq!(p.stats.per_kind[Kind::Unknown as usize].moves, 0, "{name}");
+        let (min, max) = p.stats.bounds.unwrap();
+        assert!(
+            min[0] > 50.0 && max[0] < 150.0 && min[2] > 0.1 && max[2] < 21.0,
+            "{name}"
+        );
+    }
+    // Arcs: the arc-fitted cylinder has G2/G3 and still measures 30 mm across.
+    let arcs = corpus("cyl-arcs.gcode");
+    let wall: Vec<_> = arcs
+        .moves
+        .iter()
+        .filter(|m| m.kind == Kind::OuterWall && m.layer == 20)
+        .collect();
+    let (min, max) = wall.iter().fold((f32::MAX, f32::MIN), |(lo, hi), m| {
+        (lo.min(m.x), hi.max(m.x))
+    });
+    assert!(
+        close(max - min, 30.0 - 0.45, 0.1),
+        "outer wall spans {}",
+        max - min
+    );
+}
