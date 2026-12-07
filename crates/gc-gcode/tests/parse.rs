@@ -15,7 +15,9 @@ fn close(a: f32, b: f32, tol: f32) -> bool {
 
 #[test]
 fn absolute_and_relative_extrusion_give_the_same_filament() {
-    let abs = parse_bytes(b"G90\nM82\nG92 E0\nG1 Z0.2 F600\nG1 X10 E1 F1200\nG1 X20 E2\nG92 E0\nG1 X30 E1\n");
+    let abs = parse_bytes(
+        b"G90\nM82\nG92 E0\nG1 Z0.2 F600\nG1 X10 E1 F1200\nG1 X20 E2\nG92 E0\nG1 X30 E1\n",
+    );
     let rel = parse_bytes(b"G90\nM83\nG1 Z0.2 F600\nG1 X10 E1 F1200\nG1 X20 E1\nG1 X30 E1\n");
     assert_eq!(extrusions(&abs), 3);
     assert_eq!(extrusions(&rel), 3);
@@ -39,7 +41,15 @@ fn retract_and_unretract_are_marked() {
     let kinds: Vec<Kind> = p.moves.iter().map(|m| m.kind).collect();
     assert_eq!(
         &kinds[1..],
-        &[Kind::Infill, Kind::Retract, Kind::Travel, Kind::Unretract, Kind::Infill, Kind::Retract, Kind::Unretract]
+        &[
+            Kind::Infill,
+            Kind::Retract,
+            Kind::Travel,
+            Kind::Unretract,
+            Kind::Infill,
+            Kind::Retract,
+            Kind::Unretract
+        ]
     );
     assert_eq!(p.stats.retractions, 2);
     assert!(close(p.stats.filament_mm as f32, 1.0, 1e-5));
@@ -49,7 +59,9 @@ fn retract_and_unretract_are_marked() {
 #[test]
 fn arcs_are_tessellated_on_the_circle() {
     // Full circle of radius 10 around (50,50), counter-clockwise, as two halves.
-    let p = parse_bytes(b"M83\nG0 X60 Y50 Z0.2 F6000\nG3 X40 Y50 I-10 J0 E1 F1200\nG3 X60 Y50 I10 J0 E1\n");
+    let p = parse_bytes(
+        b"M83\nG0 X60 Y50 Z0.2 F6000\nG3 X40 Y50 I-10 J0 E1 F1200\nG3 X60 Y50 I10 J0 E1\n",
+    );
     let arc: Vec<_> = p.moves.iter().filter(|m| m.kind.is_extrusion()).collect();
     assert!(arc.len() > 40, "only {} segments", arc.len());
     for m in &arc {
@@ -87,7 +99,9 @@ fn inches_are_converted() {
 
 #[test]
 fn line_numbers_checksums_and_inline_comments() {
-    let p = parse_bytes(b"N1 G28*18\nN2 G1 X10 Y10 F3000 ; move*not a checksum\n  g1 x20 y10 e1 ; lower case\n");
+    let p = parse_bytes(
+        b"N1 G28*18\nN2 G1 X10 Y10 F3000 ; move*not a checksum\n  g1 x20 y10 e1 ; lower case\n",
+    );
     assert_eq!(p.moves.len(), 2);
     assert!(close(p.moves[1].x, 20.0, 1e-5));
     assert_eq!(p.moves[1].line, 3);
@@ -97,14 +111,23 @@ fn line_numbers_checksums_and_inline_comments() {
 fn layers_from_z_when_there_are_no_comments() {
     let mut g = String::from("M83\n");
     for layer in 1..=5 {
-        g += &format!("G1 Z{:.1} F600\nG1 X10 Y0 E0.4 F1200\nG1 X10 Y10 E0.4\nG1 Z{:.1}\nG0 X0 Y0\n", layer as f32 * 0.2, layer as f32 * 0.2 + 0.4);
+        g += &format!(
+            "G1 Z{:.1} F600\nG1 X10 Y0 E0.4 F1200\nG1 X10 Y10 E0.4\nG1 Z{:.1}\nG0 X0 Y0\n",
+            layer as f32 * 0.2,
+            layer as f32 * 0.2 + 0.4
+        );
     }
     let p = parse_bytes(g.as_bytes());
     // Z-hops must not create layers.
     assert_eq!(p.layers.len(), 5);
     assert!(close(p.layers[2].z, 0.6, 1e-4));
     assert!(!p.meta.has_layer_comments);
-    let h = p.moves.iter().find(|m| m.kind.is_extrusion()).unwrap().height_mm();
+    let h = p
+        .moves
+        .iter()
+        .find(|m| m.kind.is_extrusion())
+        .unwrap()
+        .height_mm();
     assert!(close(h, 0.2, 0.011));
 }
 
@@ -144,13 +167,25 @@ fn time_matches_a_hand_calculated_trapezoid() {
 #[test]
 fn collinear_moves_do_not_slow_down_and_corners_do() {
     let straight = parse_bytes(b"M204 S1000\nG1 X50 F6000\nG1 X100\n");
-    assert!(close(straight.stats.time as f32, 1.1, 1e-3), "{}", straight.stats.time);
+    assert!(
+        close(straight.stats.time as f32, 1.1, 1e-3),
+        "{}",
+        straight.stats.time
+    );
     let corner = parse_bytes(b"M204 S1000\nG1 X50 F6000\nG1 X50 Y50\n");
     // Each 50 mm leg: 0.1 s up to speed, 0.095 s braking to the 5 mm/s
     // corner speed (or leaving it), 40.01 mm cruising = 0.595 s.
-    assert!(close(corner.stats.time as f32, 1.19, 2e-3), "{}", corner.stats.time);
+    assert!(
+        close(corner.stats.time as f32, 1.19, 2e-3),
+        "{}",
+        corner.stats.time
+    );
     let dwell = parse_bytes(b"M204 S1000\nG1 X50 F6000\nG4 P2500\nG1 X100\n");
-    assert!(close(dwell.stats.time as f32, straight.stats.time as f32 + 2.5, 0.2));
+    assert!(close(
+        dwell.stats.time as f32,
+        straight.stats.time as f32 + 2.5,
+        0.2
+    ));
 }
 
 #[test]
@@ -165,12 +200,22 @@ fn klipper_file_orca_style() {
     assert_eq!(p.meta.filament_cost_per_kg, Some(22.0));
     assert_eq!(p.meta.slicer_time, Some(754.0));
     assert_eq!(p.nozzle_temps.first().map(|t| t.1), Some(215.0));
-    for k in [Kind::Skirt, Kind::OuterWall, Kind::InnerWall, Kind::Infill, Kind::SolidInfill, Kind::TopSurface] {
+    for k in [
+        Kind::Skirt,
+        Kind::OuterWall,
+        Kind::InnerWall,
+        Kind::Infill,
+        Kind::SolidInfill,
+        Kind::TopSurface,
+    ] {
         assert!(p.stats.per_kind[k as usize].moves > 0, "no {k:?} moves");
     }
     assert_eq!(p.stats.per_kind[Kind::Unknown as usize].moves, 0);
     let (min, max) = p.stats.bounds.unwrap();
-    assert!(close(min[0], 48.0, 0.01) && close(max[0], 72.0, 0.01), "{min:?} {max:?}");
+    assert!(
+        close(min[0], 48.0, 0.01) && close(max[0], 72.0, 0.01),
+        "{min:?} {max:?}"
+    );
     assert!(close(min[2], 0.2, 1e-4) && close(max[2], 1.2, 1e-4));
     let wall = p.moves.iter().find(|m| m.kind == Kind::OuterWall).unwrap();
     assert!(close(wall.width_mm(), 0.45, 0.001) && close(wall.height_mm(), 0.2, 0.001));
@@ -180,7 +225,9 @@ fn klipper_file_orca_style() {
     // Every move is in exactly one layer range.
     for (i, l) in p.layers.iter().enumerate() {
         assert!(l.first < l.end);
-        assert!(p.moves[l.first as usize..l.end as usize].iter().all(|m| m.layer as usize == i));
+        assert!(p.moves[l.first as usize..l.end as usize]
+            .iter()
+            .all(|m| m.layer as usize == i));
     }
 }
 
@@ -227,11 +274,19 @@ fn the_same_part_reads_the_same_in_every_style() {
 fn prusaslicer_and_bambu_comment_forms() {
     let g = b"; generated by PrusaSlicer 2.8.1+linux-x64-GTK3 on 2026-01-02 at 10:00:00 UTC\nM83\n;LAYER_CHANGE\n;Z:0.2\n;HEIGHT:0.2\nG1 Z0.2 F600\n;TYPE:External perimeter\n;WIDTH:0.45\nG1 X10 E0.4 F1200\n;TYPE:Bridge infill\nG1 X20 E0.4\n; CHANGE_LAYER\n; Z_HEIGHT: 0.4\nG1 Z0.4\n; FEATURE: Sparse infill\nG1 X30 E0.4\n; estimated printing time (normal mode) = 1h 2m 3s\n; estimated printing time (silent mode) = 2h 0m 0s\n; bed_shape = 0x0,250x0,250x210,0x210\n; filament_diameter = 2.85\n";
     let p = parse_bytes(g);
-    assert_eq!(p.meta.slicer.as_deref(), Some("PrusaSlicer 2.8.1+linux-x64-GTK3"));
+    assert_eq!(
+        p.meta.slicer.as_deref(),
+        Some("PrusaSlicer 2.8.1+linux-x64-GTK3")
+    );
     assert_eq!(p.meta.slicer_time, Some(3723.0));
     assert_eq!(p.meta.bed, Some([0.0, 0.0, 250.0, 210.0]));
     assert!(close(p.meta.filament_diameter, 2.85, 1e-5));
-    let kinds: Vec<Kind> = p.moves.iter().filter(|m| m.kind.is_extrusion()).map(|m| m.kind).collect();
+    let kinds: Vec<Kind> = p
+        .moves
+        .iter()
+        .filter(|m| m.kind.is_extrusion())
+        .map(|m| m.kind)
+        .collect();
     assert_eq!(kinds, vec![Kind::OuterWall, Kind::Bridge, Kind::Infill]);
     assert_eq!(p.layers.len(), 2);
 }
@@ -246,7 +301,16 @@ fn reprapfirmware_is_recognised() {
 
 #[test]
 fn empty_and_junk_input_do_not_panic() {
-    for input in [&b""[..], b"\n\n\n", b";only a comment", b"G1", b"G1 X", b"G2 X1", b"\xff\xfe\x00garbage\nG1 Xnan Yinf E-\n", b"M106 P1 S255\nUNKNOWN_MACRO A=B\nT0\n"] {
+    for input in [
+        &b""[..],
+        b"\n\n\n",
+        b";only a comment",
+        b"G1",
+        b"G1 X",
+        b"G2 X1",
+        b"\xff\xfe\x00garbage\nG1 Xnan Yinf E-\n",
+        b"M106 P1 S255\nUNKNOWN_MACRO A=B\nT0\n",
+    ] {
         let p = parse_bytes(input);
         assert_eq!(p.times.len(), p.moves.len());
         assert!(p.stats.time.is_finite());

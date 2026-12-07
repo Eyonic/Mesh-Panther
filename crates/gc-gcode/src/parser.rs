@@ -63,7 +63,9 @@ pub fn parse_file(path: &Path, progress: &Progress) -> Result<Print, ParseError>
 
 pub fn parse_bytes(data: &[u8]) -> Print {
     let progress = Progress::default();
-    progress.bytes_total.store(data.len() as u64, Ordering::Relaxed);
+    progress
+        .bytes_total
+        .store(data.len() as u64, Ordering::Relaxed);
     parse_reader(data, &progress).expect("parsing from memory cannot fail unless cancelled")
 }
 
@@ -202,8 +204,8 @@ impl State {
         }
 
         let letter = code[0].to_ascii_uppercase();
-        let classic = matches!(letter, b'G' | b'M' | b'T')
-            && code.get(1).is_some_and(|b| b.is_ascii_digit());
+        let classic =
+            matches!(letter, b'G' | b'M' | b'T') && code.get(1).is_some_and(|b| b.is_ascii_digit());
         if !classic {
             self.extended(code);
             return;
@@ -231,12 +233,10 @@ impl State {
                     self.dwell_pending += sec;
                 }
             }
-            (b'G', 10) => {
-                // G10 without parameters is a firmware retraction; with
-                // parameters it is a RepRapFirmware tool offset command.
-                if trim(args).is_empty() {
-                    self.push_filament_only(-1.0, Kind::Retract);
-                }
+            // G10 without parameters is a firmware retraction; with
+            // parameters it is a RepRapFirmware tool offset command.
+            (b'G', 10) if trim(args).is_empty() => {
+                self.push_filament_only(-1.0, Kind::Retract);
             }
             (b'G', 11) => self.push_filament_only(1.0, Kind::Unretract),
             (b'G', 20) => self.unit = 25.4,
@@ -285,7 +285,11 @@ impl State {
                 if p.get(b'P').unwrap_or(0.0) == 0.0 {
                     let s = p.get(b'S').unwrap_or(255.0);
                     // RepRapFirmware accepts 0..1 as well as 0..255.
-                    let s = if s > 0.0 && s <= 1.0 && self.rrf_hits > 0 { s * 255.0 } else { s };
+                    let s = if s > 0.0 && s <= 1.0 && self.rrf_hits > 0 {
+                        s * 255.0
+                    } else {
+                        s
+                    };
                     self.fan = s.clamp(0.0, 255.0) as u8;
                 }
             }
@@ -317,7 +321,9 @@ impl State {
         let arg = |key: &str| -> Option<f32> {
             text.split_ascii_whitespace().skip(1).find_map(|kv| {
                 let (k, v) = kv.split_once('=')?;
-                k.eq_ignore_ascii_case(key).then(|| v.parse().ok()).flatten()
+                k.eq_ignore_ascii_case(key)
+                    .then(|| v.parse().ok())
+                    .flatten()
             })
         };
         match name.as_str() {
@@ -335,7 +341,10 @@ impl State {
                 self.klipper_hits += 1;
                 let heater = text
                     .split_ascii_whitespace()
-                    .find_map(|kv| kv.split_once('=').filter(|(k, _)| k.eq_ignore_ascii_case("HEATER")))
+                    .find_map(|kv| {
+                        kv.split_once('=')
+                            .filter(|(k, _)| k.eq_ignore_ascii_case("HEATER"))
+                    })
                     .map(|(_, v)| v.to_ascii_lowercase())
                     .unwrap_or_default();
                 if let Some(t) = arg("TARGET") {
@@ -348,7 +357,14 @@ impl State {
             }
             "START_PRINT" | "PRINT_START" => {
                 self.klipper_hits += 1;
-                for key in ["EXTRUDER_TEMP", "EXTRUDER", "HOTEND", "HOTEND_TEMP", "NOZZLE_TEMP", "TOOL_TEMP"] {
+                for key in [
+                    "EXTRUDER_TEMP",
+                    "EXTRUDER",
+                    "HOTEND",
+                    "HOTEND_TEMP",
+                    "NOZZLE_TEMP",
+                    "TOOL_TEMP",
+                ] {
                     if let Some(t) = arg(key) {
                         self.set_nozzle_temp(t);
                         break;
@@ -361,10 +377,19 @@ impl State {
                     }
                 }
             }
-            "SET_FAN_SPEED" | "SET_PRESSURE_ADVANCE" | "SET_PRINT_STATS_INFO" | "END_PRINT"
-            | "PRINT_END" | "EXCLUDE_OBJECT_DEFINE" | "EXCLUDE_OBJECT_START"
-            | "EXCLUDE_OBJECT_END" | "BED_MESH_CALIBRATE" | "BED_MESH_PROFILE"
-            | "SET_GCODE_OFFSET" | "TIMELAPSE_TAKE_FRAME" | "SET_RETRACTION" => {
+            "SET_FAN_SPEED"
+            | "SET_PRESSURE_ADVANCE"
+            | "SET_PRINT_STATS_INFO"
+            | "END_PRINT"
+            | "PRINT_END"
+            | "EXCLUDE_OBJECT_DEFINE"
+            | "EXCLUDE_OBJECT_START"
+            | "EXCLUDE_OBJECT_END"
+            | "BED_MESH_CALIBRATE"
+            | "BED_MESH_PROFILE"
+            | "SET_GCODE_OFFSET"
+            | "TIMELAPSE_TAKE_FRAME"
+            | "SET_RETRACTION" => {
                 self.klipper_hits += 1;
             }
             _ => {}
@@ -446,7 +471,10 @@ impl State {
                     let end = tail
                         .char_indices()
                         .skip(name.len())
-                        .find(|(_, ch)| !(ch.is_ascii_alphanumeric() || matches!(ch, '.' | ' ' | '-' | '+' | '_')))
+                        .find(|(_, ch)| {
+                            !(ch.is_ascii_alphanumeric()
+                                || matches!(ch, '.' | ' ' | '-' | '+' | '_'))
+                        })
                         .map(|(i, _)| i)
                         .unwrap_or(tail.len());
                     let mut found = tail[..end].trim().to_string();
@@ -552,7 +580,9 @@ impl State {
 
     fn push_planner_change(&mut self) {
         let at = self.print.moves.len() as u32;
-        self.planner.changes.push((at, self.planner.accel, self.planner.square_corner_velocity));
+        self.planner
+            .changes
+            .push((at, self.planner.accel, self.planner.square_corner_velocity));
     }
 
     fn linear(&mut self, args: &[u8]) {
@@ -660,7 +690,11 @@ impl State {
         }
         // Segments so the chord stays within 0.02 mm of the true arc.
         let tol = 0.02f64;
-        let step = if radius > tol { 2.0 * (1.0 - tol / radius).acos() } else { tau / 8.0 };
+        let step = if radius > tol {
+            2.0 * (1.0 - tol / radius).acos()
+        } else {
+            tau / 8.0
+        };
         let n = ((sweep / step).ceil() as usize).clamp(2, 720);
         let z0 = self.pos[2];
         let dir = if clockwise { -1.0 } else { 1.0 };
@@ -728,7 +762,11 @@ impl State {
             height: 0,
         };
         if !moving {
-            m.kind = if de < 0.0 { Kind::Retract } else { Kind::Unretract };
+            m.kind = if de < 0.0 {
+                Kind::Retract
+            } else {
+                Kind::Unretract
+            };
             self.filament_retracted = de < 0.0;
         } else if de > 1e-7 && (d[0].abs() > 1e-6 || d[1].abs() > 1e-6) {
             // An extrusion. Decide the layer from its Z.
@@ -766,6 +804,7 @@ impl State {
             };
             m.height = (h * 100.0).round().clamp(1.0, 255.0) as u8;
             m.width = (w * 100.0).round().clamp(5.0, 255.0) as u8;
+            #[allow(clippy::needless_range_loop)]
             for a in 0..3 {
                 let lo = target[a].min(self.pos[a]);
                 let hi = target[a].max(self.pos[a]);
@@ -782,7 +821,8 @@ impl State {
 
     fn push(&mut self, m: Move) {
         if self.dwell_pending > 0.0 {
-            self.dwells.push((self.print.moves.len() as u32, self.dwell_pending));
+            self.dwells
+                .push((self.print.moves.len() as u32, self.dwell_pending));
             self.dwell_pending = 0.0;
         }
         self.print.moves.push(m);
@@ -792,13 +832,15 @@ impl State {
         let mut print = std::mem::take(&mut self.print);
         let n = print.moves.len();
 
-        print.meta.flavor = self.flavor_from_comment.unwrap_or(if self.klipper_hits > 0 {
-            Flavor::Klipper
-        } else if self.rrf_hits > 0 {
-            Flavor::RepRapFirmware
-        } else {
-            Flavor::Marlin
-        });
+        print.meta.flavor = self
+            .flavor_from_comment
+            .unwrap_or(if self.klipper_hits > 0 {
+                Flavor::Klipper
+            } else if self.rrf_hits > 0 {
+                Flavor::RepRapFirmware
+            } else {
+                Flavor::Marlin
+            });
 
         // Layers: comment markers win when the file has them.
         if print.meta.has_layer_comments && !self.markers.is_empty() {
@@ -825,7 +867,11 @@ impl State {
         }
 
         // Layer table and totals.
-        let layer_count = print.moves.last().map(|m| m.layer as usize + 1).unwrap_or(0);
+        let layer_count = print
+            .moves
+            .last()
+            .map(|m| m.layer as usize + 1)
+            .unwrap_or(0);
         let mut layers = vec![Layer::default(); layer_count];
         let mut seen = vec![false; layer_count];
         let mut stats = crate::Stats::default();
@@ -842,7 +888,8 @@ impl State {
             }
             l.end = i as u32 + 1;
             l.time += t;
-            let len = ((m.x - prev[0]).powi(2) + (m.y - prev[1]).powi(2) + (m.z - prev[2]).powi(2)).sqrt();
+            let len = ((m.x - prev[0]).powi(2) + (m.y - prev[1]).powi(2) + (m.z - prev[2]).powi(2))
+                .sqrt();
             let ks = &mut stats.per_kind[m.kind as usize];
             ks.time += t;
             ks.moves += 1;
@@ -930,7 +977,11 @@ struct Params {
 
 impl Params {
     fn parse(mut s: &[u8]) -> Params {
-        let mut p = Params { values: [0.0; 26], present: 0, count: 0 };
+        let mut p = Params {
+            values: [0.0; 26],
+            present: 0,
+            count: 0,
+        };
         loop {
             while let [first, rest @ ..] = s {
                 if first.is_ascii_whitespace() {
@@ -971,6 +1022,7 @@ impl Params {
     }
 
     fn get(&self, letter: u8) -> Option<f32> {
-        self.has(letter).then(|| self.values[(letter - b'A') as usize])
+        self.has(letter)
+            .then(|| self.values[(letter - b'A') as usize])
     }
 }

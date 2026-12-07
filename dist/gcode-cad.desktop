@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=gcode-cad
+GenericName=G-code Viewer
+Comment=View G-code toolpaths, layers and print estimates
+Exec=gcode-cad %f
+Icon=gcode-cad
+Terminal=false
+Categories=Graphics;3DGraphics;Engineering;
+MimeType=text/x.gcode;text/x-gcode;application/x-gcode;
+StartupWMClass=gcode-cad

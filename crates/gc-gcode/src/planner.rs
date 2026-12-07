@@ -145,7 +145,13 @@ mod tests {
 
     #[test]
     fn reversal_stops_and_straight_does_not_limit() {
-        assert_eq!(junction_speed2([1.0, 0.0, 0.0], [-1.0, 0.0, 0.0], 3000.0, 5.0), 0.0);
-        assert_eq!(junction_speed2([1.0, 0.0, 0.0], [1.0, 0.0, 0.0], 3000.0, 5.0), f32::MAX);
+        assert_eq!(
+            junction_speed2([1.0, 0.0, 0.0], [-1.0, 0.0, 0.0], 3000.0, 5.0),
+            0.0
+        );
+        assert_eq!(
+            junction_speed2([1.0, 0.0, 0.0], [1.0, 0.0, 0.0], 3000.0, 5.0),
+            f32::MAX
+        );
     }
 }
