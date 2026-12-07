@@ -13,6 +13,8 @@ path = "src/main.rs"
 gc-gcode.workspace = true
 gc-view.workspace = true
 gc-edit.workspace = true
+gc-blueprint.workspace = true
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "gif"] }
 glam.workspace = true
 wgpu.workspace = true
 eframe = { version = "0.38", default-features = false, features = ["wgpu", "wayland", "x11", "default_fonts", "persistence"] }

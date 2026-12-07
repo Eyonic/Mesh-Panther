@@ -37,8 +37,29 @@ Editor (every change can be undone, and the estimates update after each)
 - Save, Save as; asks before throwing away unsaved changes.
 - The same edits from the terminal with `--edit`.
 
-Not built yet: sending to the printer, the CAD kernel, the slicer (so no
-STL import), the AI assistant, section view, measuring, autosave.
+Photo to part ("From photo…", or drop a picture on the window)
+
+![A photo traced into a blueprint](docs/img/blueprint.png)
+
+- The object in the photo is found against its background and traced into
+  a drawing with as few points as its shape needs.
+- The blueprint is three drawings (front, side, top) and three sizes in
+  mm. Every point can be dragged, added (click a line) or removed
+  (right-click); holes, presets (rectangle, rounded, round), mirroring, and
+  a photo per drawing.
+- The part is what fits inside all three drawings, or the front drawing
+  turned round like on a lathe. It is rebuilt live in the 3D view.
+- "Taken from above" lays a flat part down on the bed.
+- Save as STL, or make G-code with an installed PrusaSlicer. The G-code
+  keeps the blueprint in comment lines, so "Edit blueprint" reopens it.
+
+This is outline tracing, not a neural network: one photo gives one
+outline, and the thickness and the other two drawings start as plain
+rectangles for you to shape. It works best with a photo taken straight on
+against a plain background.
+
+Not built yet: sending to the printer, the CAD kernel, its own slicer (so
+no STL import; G-code from a blueprint needs PrusaSlicer installed), the AI assistant, section view, measuring, autosave.
 
 ## Build and install
 
@@ -53,6 +74,7 @@ or C++ is compiled in; the binary links only to libc.
 
     gcode-cad part.gcode                  # open the window
     gcode-cad --info part.gcode           # estimates in the terminal
+    gcode-cad photo.jpg                   # trace a photo into a blueprint
     gcode-cad --render out.png part.gcode # picture without a window
     gcode-cad --edit part.gcode -o out.gcode centre=125,105 layers=1-3 speed=60 pause=50
     gcode-cad --help
@@ -69,6 +91,7 @@ time), Home/End first/last layer.
 |---|---|
 | `crates/gc-gcode` | Streaming parser, layers, line types, time and filament estimates |
 | `crates/gc-edit` | Edits on the G-code text: transform, speed, flow, temperature, fan, insertions |
+| `crates/gc-blueprint` | Photo tracing, the three-drawing blueprint, solid mesh, STL, storage in G-code comments |
 | `crates/gc-view` | wgpu renderer, camera, colour modes, picking |
 | `crates/gc-app` | The window (egui) and command-line modes |
 

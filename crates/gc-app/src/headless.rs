@@ -109,6 +109,9 @@ pub struct RenderArgs {
     pub save_as: Option<PathBuf>,
     pub line: Option<usize>,
     pub seams: bool,
+    pub stl: Option<PathBuf>,
+    pub turned: bool,
+    pub flat: bool,
 }
 
 impl RenderArgs {
@@ -130,6 +133,9 @@ impl RenderArgs {
             save_as: None,
             line: None,
             seams: false,
+            stl: None,
+            turned: false,
+            flat: false,
         };
         let mut it = args.iter();
         while let Some(arg) = it.next() {
@@ -175,6 +181,9 @@ impl RenderArgs {
                 "--no-travel" => r.travel = false,
                 "--light" => r.light = true,
                 "--seams" => r.seams = true,
+                "--turned" => r.turned = true,
+                "--flat" => r.flat = true,
+                "--stl" => r.stl = Some(PathBuf::from(value("--stl")?)),
                 "--tab" => r.tab = Some(value("--tab")?.to_string()),
                 "--do" => {
                     r.ops = value("--do")?
@@ -292,6 +301,7 @@ pub fn render(args: &RenderArgs) -> Result<(), String> {
             highlight: None,
             show_markers: false,
             show_bed: true,
+            show_mesh: false,
             max_moves: None,
         },
     );

@@ -1,0 +1,282 @@
+//! Blueprints: a part described by three flat drawings (front, side, top)
+//! and three sizes. A photo is traced into the front drawing; the solid is
+//! whatever fits inside all three drawings at once, or the front drawing
+//! turned around its middle like on a lathe.
+//!
+//! Everything in a drawing is a point that can be moved, so the model stays
+//! simple enough to change by hand.
+
+mod embed;
+mod solid;
+mod trace;
+
+use serde::{Deserialize, Serialize};
+
+pub use embed::{embed, extract, strip};
+pub use solid::{auto_cell, build, Mesh};
+pub use trace::{trace, TraceOptions, Traced};
+
+pub type Point = [f32; 2];
+
+/// A flat drawing: closed outlines with points in 0..=1 across the view
+/// (x to the right, y up). The first outline is the outside; the others
+/// are holes. A point is inside when it is inside an odd number of them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Shape {
+    pub loops: Vec<Vec<Point>>,
+}
+
+impl Shape {
+    pub fn rectangle() -> Self {
+        Shape {
+            loops: vec![vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]],
+        }
+    }
+
+    pub fn ellipse() -> Self {
+        let n = 48;
+        let outline = (0..n)
+            .map(|i| {
+                let a = i as f32 / n as f32 * std::f32::consts::TAU;
+                [0.5 + 0.5 * a.cos(), 0.5 + 0.5 * a.sin()]
+            })
+            .collect();
+        Shape {
+            loops: vec![outline],
+        }
+    }
+
+    /// A rectangle with rounded corners; `radius` is a fraction of the
+    /// view (0..=0.5).
+    pub fn rounded(radius: f32) -> Self {
+        let r = radius.clamp(0.01, 0.5);
+        let per_corner = 8;
+        let mut outline = Vec::new();
+        for (corner, (cx, cy)) in [(1.0 - r, 1.0 - r), (r, 1.0 - r), (r, r), (1.0 - r, r)]
+            .into_iter()
+            .enumerate()
+        {
+            for i in 0..=per_corner {
+                let a =
+                    (corner as f32 + i as f32 / per_corner as f32) * std::f32::consts::FRAC_PI_2;
+                outline.push([cx + r * a.cos(), cy + r * a.sin()]);
+            }
+        }
+        Shape {
+            loops: vec![outline],
+        }
+    }
+
+    /// The left half mirrored onto the right, for parts that should be
+    /// exactly symmetric.
+    pub fn mirrored(&self) -> Self {
+        let mut loops = Vec::new();
+        for outline in &self.loops {
+            let left = clip_left(outline);
+            if left.len() < 2 {
+                continue;
+            }
+            let mut full = left.clone();
+            full.extend(left.iter().rev().map(|p| [1.0 - p[0], p[1]]));
+            full.dedup_by(|a, b| (a[0] - b[0]).abs() < 1e-5 && (a[1] - b[1]).abs() < 1e-5);
+            if full.len() >= 3 {
+                loops.push(full);
+            }
+        }
+        if loops.is_empty() {
+            self.clone()
+        } else {
+            Shape { loops }
+        }
+    }
+
+    pub fn point_count(&self) -> usize {
+        self.loops.iter().map(Vec::len).sum()
+    }
+
+    pub fn contains(&self, p: Point) -> bool {
+        let mut inside = false;
+        for outline in &self.loops {
+            let n = outline.len();
+            for i in 0..n {
+                let (a, b) = (outline[i], outline[(i + 1) % n]);
+                if (a[1] > p[1]) != (b[1] > p[1])
+                    && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0])
+                {
+                    inside = !inside;
+                }
+            }
+        }
+        inside
+    }
+
+    /// Stretch the drawing so its outside outline touches all four edges
+    /// of the view again.
+    pub fn fit_to_view(&mut self) {
+        let Some(outer) = self.loops.first() else {
+            return;
+        };
+        let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+        for p in outer {
+            for k in 0..2 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+        if hi[0] - lo[0] < 1e-4 || hi[1] - lo[1] < 1e-4 {
+            return;
+        }
+        for p in self.loops.iter_mut().flatten() {
+            for k in 0..2 {
+                p[k] = (p[k] - lo[k]) / (hi[k] - lo[k]);
+            }
+        }
+    }
+}
+
+/// The part of a closed outline with x <= 0.5, as an open run of points
+/// from its top crossing of the middle line to its bottom crossing.
+fn clip_left(outline: &[Point]) -> Vec<Point> {
+    let n = outline.len();
+    let mut runs: Vec<Vec<Point>> = Vec::new();
+    let mut current: Vec<Point> = Vec::new();
+    // Start at a point on the right so runs are not split by the seam.
+    let Some(start) = (0..n).find(|&i| outline[i][0] > 0.5) else {
+        return Vec::new();
+    };
+    for step in 0..=n {
+        let a = outline[(start + step) % n];
+        let b = outline[(start + step + 1) % n];
+        if a[0] <= 0.5 {
+            current.push(a);
+        }
+        if (a[0] <= 0.5) != (b[0] <= 0.5) {
+            let t = (0.5 - a[0]) / (b[0] - a[0]);
+            let cross = [0.5, a[1] + (b[1] - a[1]) * t];
+            if a[0] <= 0.5 {
+                current.push(cross);
+                runs.push(std::mem::take(&mut current));
+            } else {
+                current.push(cross);
+            }
+        }
+    }
+    let mut longest = runs.into_iter().max_by_key(Vec::len).unwrap_or_default();
+    // Top to bottom, so mirroring gives one closed outline.
+    if longest.first().map(|p| p[1]) < longest.last().map(|p| p[1]) {
+        longest.reverse();
+    }
+    longest
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum View {
+    Front,
+    Side,
+    Top,
+}
+
+impl View {
+    pub const ALL: [View; 3] = [View::Front, View::Side, View::Top];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            View::Front => "Front",
+            View::Side => "Side",
+            View::Top => "Top",
+        }
+    }
+}
+
+/// How the drawings become a solid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Build {
+    /// Everything that fits inside the front, side and top drawings.
+    Views,
+    /// The front drawing turned around its vertical middle line (a vase, a
+    /// knob, a wheel). The side and top drawings are not used.
+    Turned,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Blueprint {
+    /// Size in mm: X (left-right in the front view), Y (front-back), Z (up).
+    pub width: f32,
+    pub depth: f32,
+    pub height: f32,
+    pub front: Shape,
+    pub side: Shape,
+    pub top: Shape,
+    pub build: Build,
+}
+
+impl Default for Blueprint {
+    fn default() -> Self {
+        Blueprint {
+            width: 60.0,
+            depth: 20.0,
+            height: 40.0,
+            front: Shape::rectangle(),
+            side: Shape::rectangle(),
+            top: Shape::rectangle(),
+            build: Build::Views,
+        }
+    }
+}
+
+impl Blueprint {
+    pub fn shape(&self, view: View) -> &Shape {
+        match view {
+            View::Front => &self.front,
+            View::Side => &self.side,
+            View::Top => &self.top,
+        }
+    }
+
+    pub fn shape_mut(&mut self, view: View) -> &mut Shape {
+        match view {
+            View::Front => &mut self.front,
+            View::Side => &mut self.side,
+            View::Top => &mut self.top,
+        }
+    }
+
+    /// Width and height of a view in mm.
+    pub fn view_size(&self, view: View) -> [f32; 2] {
+        match view {
+            View::Front => [self.width, self.height],
+            View::Side => [self.depth, self.height],
+            View::Top => [self.width, self.depth],
+        }
+    }
+
+    /// Keep sizes and drawings within what can be built.
+    pub fn sanitize(&mut self) {
+        for size in [&mut self.width, &mut self.depth, &mut self.height] {
+            *size = if size.is_finite() {
+                size.clamp(1.0, 1000.0)
+            } else {
+                20.0
+            };
+        }
+        if self.build == Build::Turned {
+            self.depth = self.width;
+        }
+        for view in View::ALL {
+            let shape = self.shape_mut(view);
+            shape.loops.retain(|l| l.len() >= 3);
+            for p in shape.loops.iter_mut().flatten() {
+                for c in p.iter_mut() {
+                    *c = if c.is_finite() {
+                        c.clamp(0.0, 1.0)
+                    } else {
+                        0.5
+                    };
+                }
+            }
+            if shape.loops.is_empty() {
+                *shape = Shape::rectangle();
+            }
+        }
+    }
+}

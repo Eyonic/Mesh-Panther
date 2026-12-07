@@ -1,0 +1,238 @@
+use gc_blueprint::*;
+
+/// A picture of a dark shape on a light background.
+fn picture(w: usize, h: usize, inside: impl Fn(f32, f32) -> bool) -> Vec<u8> {
+    let mut rgba = Vec::with_capacity(w * h * 4);
+    for y in 0..h {
+        for x in 0..w {
+            // A little texture so the background is not perfectly flat.
+            let noise = ((x * 7 + y * 13) % 5) as u8;
+            let v = if inside(x as f32 + 0.5, y as f32 + 0.5) {
+                40 + noise
+            } else {
+                230 + noise
+            };
+            rgba.extend_from_slice(&[v, v, v.saturating_sub(4), 255]);
+        }
+    }
+    rgba
+}
+
+fn shape_area(shape: &Shape) -> f32 {
+    // Even-odd area by sampling.
+    let n = 200;
+    let mut inside = 0;
+    for j in 0..n {
+        for i in 0..n {
+            inside +=
+                shape.contains([(i as f32 + 0.5) / n as f32, (j as f32 + 0.5) / n as f32]) as u32;
+        }
+    }
+    inside as f32 / (n * n) as f32
+}
+
+#[test]
+fn traces_a_rectangle_with_few_points() {
+    let rgba = picture(600, 400, |x, y| {
+        (100.0..500.0).contains(&x) && (100.0..300.0).contains(&y)
+    });
+    let t = trace(&rgba, 600, 400, &TraceOptions::default()).unwrap();
+    assert_eq!(t.shape.loops.len(), 1);
+    assert!(
+        t.shape.loops[0].len() <= 8,
+        "{} points",
+        t.shape.loops[0].len()
+    );
+    assert!((t.aspect - 0.5).abs() < 0.02, "aspect {}", t.aspect);
+    assert!(shape_area(&t.shape) > 0.97);
+}
+
+#[test]
+fn traces_a_ring_with_its_hole() {
+    let ring = |x: f32, y: f32| {
+        let r = ((x - 400.0).powi(2) + (y - 300.0).powi(2)).sqrt();
+        (100.0..220.0).contains(&r)
+    };
+    let rgba = picture(800, 600, ring);
+    let t = trace(&rgba, 800, 600, &TraceOptions::default()).unwrap();
+    assert_eq!(t.shape.loops.len(), 2, "outside and hole");
+    assert!((t.aspect - 1.0).abs() < 0.03);
+    let expected = (220.0f32.powi(2) - 100.0f32.powi(2)) * std::f32::consts::PI / 440.0f32.powi(2);
+    assert!(
+        (shape_area(&t.shape) - expected).abs() < 0.03,
+        "{} vs {expected}",
+        shape_area(&t.shape)
+    );
+    assert!(t.shape.point_count() <= 90);
+
+    let no_holes = trace(
+        &rgba,
+        800,
+        600,
+        &TraceOptions {
+            holes: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(no_holes.shape.loops.len(), 1);
+}
+
+#[test]
+fn light_object_on_dark_background_and_cutouts_work() {
+    let disc = |x: f32, y: f32| (x - 150.0).powi(2) + (y - 150.0).powi(2) < 100.0f32.powi(2);
+    let mut rgba = picture(300, 300, disc);
+    for px in rgba.chunks_mut(4) {
+        for c in &mut px[..3] {
+            *c = 255 - *c;
+        }
+    }
+    let t = trace(&rgba, 300, 300, &TraceOptions::default()).unwrap();
+    assert!((shape_area(&t.shape) - std::f32::consts::PI / 4.0).abs() < 0.03);
+
+    // Transparent background.
+    let mut cut = picture(300, 300, disc);
+    for (i, px) in cut.chunks_mut(4).enumerate() {
+        let (x, y) = ((i % 300) as f32, (i / 300) as f32);
+        px[..3].copy_from_slice(&[128, 128, 128]);
+        px[3] = if disc(x, y) { 255 } else { 0 };
+    }
+    let t = trace(&cut, 300, 300, &TraceOptions::default()).unwrap();
+    assert!((shape_area(&t.shape) - std::f32::consts::PI / 4.0).abs() < 0.03);
+}
+
+#[test]
+fn an_empty_picture_is_an_error() {
+    let rgba = picture(200, 200, |_, _| false);
+    assert!(trace(&rgba, 200, 200, &TraceOptions::default()).is_err());
+}
+
+/// Every edge of a closed mesh is used by exactly two triangles, once in
+/// each direction.
+fn is_closed(mesh: &Mesh) -> bool {
+    let mut edges = std::collections::HashMap::new();
+    for t in &mesh.triangles {
+        for k in 0..3 {
+            *edges.entry((t[k], t[(k + 1) % 3])).or_insert(0i32) += 1;
+        }
+    }
+    edges
+        .iter()
+        .all(|(&(a, b), &n)| n == 1 && edges.get(&(b, a)) == Some(&1))
+}
+
+#[test]
+fn a_box_has_the_right_size_and_volume() {
+    let bp = Blueprint {
+        width: 40.0,
+        depth: 20.0,
+        height: 10.0,
+        ..Default::default()
+    };
+    let mesh = build(&bp, 0.5);
+    assert!(is_closed(&mesh));
+    let (lo, hi) = mesh.bounds().unwrap();
+    for (k, size) in [40.0, 20.0, 10.0].into_iter().enumerate() {
+        assert!(
+            lo[k].abs() < 0.3 && (hi[k] - size).abs() < 0.3,
+            "axis {k}: {} .. {}",
+            lo[k],
+            hi[k]
+        );
+    }
+    let v = mesh.volume();
+    assert!(v > 0.0, "normals point outwards");
+    assert!((v - 8000.0).abs() < 8000.0 * 0.03, "volume {v}");
+    assert_eq!(mesh.to_stl([0.0; 3]).len(), 84 + mesh.triangles.len() * 50);
+}
+
+#[test]
+fn views_cut_the_solid_and_turning_makes_a_cylinder() {
+    // Round top view: a cylinder standing up.
+    let bp = Blueprint {
+        width: 30.0,
+        depth: 30.0,
+        height: 20.0,
+        top: Shape::ellipse(),
+        ..Default::default()
+    };
+    let mesh = build(&bp, 0.5);
+    assert!(is_closed(&mesh));
+    let expected = std::f64::consts::PI * 15.0 * 15.0 * 20.0;
+    assert!(
+        (mesh.volume() - expected).abs() < expected * 0.03,
+        "{} vs {expected}",
+        mesh.volume()
+    );
+
+    // A hole in the front view goes all the way through.
+    let mut front = Shape::rectangle();
+    front
+        .loops
+        .push(vec![[0.25, 0.25], [0.75, 0.25], [0.75, 0.75], [0.25, 0.75]]);
+    let bp = Blueprint {
+        width: 40.0,
+        depth: 10.0,
+        height: 40.0,
+        front,
+        ..Default::default()
+    };
+    let mesh = build(&bp, 0.5);
+    assert!(is_closed(&mesh));
+    let expected = (1600.0 - 400.0) * 10.0;
+    assert!(
+        (mesh.volume() - expected).abs() < expected * 0.04,
+        "{} vs {expected}",
+        mesh.volume()
+    );
+
+    // Turned rectangle: a cylinder as well.
+    let bp = Blueprint {
+        width: 30.0,
+        depth: 30.0,
+        height: 20.0,
+        build: Build::Turned,
+        ..Default::default()
+    };
+    let mesh = build(&bp, 0.5);
+    assert!(is_closed(&mesh));
+    let expected = std::f64::consts::PI * 15.0 * 15.0 * 20.0;
+    assert!(
+        (mesh.volume() - expected).abs() < expected * 0.03,
+        "{} vs {expected}",
+        mesh.volume()
+    );
+}
+
+#[test]
+fn the_blueprint_survives_a_trip_through_gcode() {
+    let mut bp = Blueprint {
+        width: 33.5,
+        top: Shape::rounded(0.2),
+        build: Build::Views,
+        ..Default::default()
+    };
+    bp.front
+        .loops
+        .push(vec![[0.4, 0.4], [0.6, 0.4], [0.5, 0.6]]);
+    let gcode = format!("G28\nG1 X10 Y10 E1\n{}M84\n", embed(&bp));
+    assert!(gcode.lines().all(|l| l.len() < 200));
+    assert_eq!(extract(gcode.as_bytes()), Some(bp));
+    assert_eq!(strip(&gcode), "G28\nG1 X10 Y10 E1\nM84\n");
+    assert_eq!(extract(b"G28\nG1 X1\n"), None);
+}
+
+#[test]
+fn mirroring_makes_the_drawing_symmetric() {
+    let lopsided = Shape {
+        loops: vec![vec![[0.0, 0.0], [0.9, 0.0], [0.7, 1.0], [0.2, 1.0]]],
+    };
+    let m = lopsided.mirrored();
+    for j in 0..20 {
+        for i in 0..20 {
+            let p = [(i as f32 + 0.5) / 40.0, (j as f32 + 0.5) / 20.0];
+            assert_eq!(m.contains(p), m.contains([1.0 - p[0], p[1]]));
+            assert_eq!(m.contains(p), lopsided.contains(p), "left half is kept");
+        }
+    }
+}

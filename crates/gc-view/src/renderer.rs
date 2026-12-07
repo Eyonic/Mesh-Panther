@@ -103,6 +103,8 @@ pub struct FrameParams<'a> {
     /// Draw the markers set with `set_markers` (seams).
     pub show_markers: bool,
     pub show_bed: bool,
+    /// Draw the solid model set with `set_mesh`.
+    pub show_mesh: bool,
     /// Draw at most this many moves, skipping evenly, to stay fluid while
     /// the camera is moving. `None` draws everything in `range`.
     pub max_moves: Option<u32>,
@@ -145,6 +147,8 @@ pub struct Renderer {
     segment_pipeline: wgpu::RenderPipeline,
     line_pipeline: wgpu::RenderPipeline,
     plate_pipeline: wgpu::RenderPipeline,
+    mesh_pipeline: wgpu::RenderPipeline,
+    mesh: Option<(wgpu::Buffer, u32)>,
     target: Option<Target>,
     chunks: Vec<Chunk>,
     move_count: u32,
@@ -303,6 +307,8 @@ impl Renderer {
             false,
         );
 
+        let mesh_pipeline = plain("gc-view mesh", wgpu::PrimitiveTopology::TriangleList, true);
+
         let highlight_geometry = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("gc-view highlight geometry"),
             size: 2 * std::mem::size_of::<Instance>() as u64,
@@ -324,6 +330,8 @@ impl Renderer {
             segment_pipeline,
             line_pipeline,
             plate_pipeline,
+            mesh_pipeline,
+            mesh: None,
             target: None,
             chunks: Vec::new(),
             move_count: 0,
@@ -332,6 +340,32 @@ impl Renderer {
             markers: None,
             bed: None,
         }
+    }
+
+    /// Show a solid model: triangles as three corners each, with one colour
+    /// per triangle (already shaded). An empty list removes it.
+    pub fn set_mesh(&mut self, triangles: &[[[f32; 3]; 3]], colors: &[[u8; 4]]) {
+        if triangles.is_empty() {
+            self.mesh = None;
+            return;
+        }
+        let mut vertices = Vec::with_capacity(triangles.len() * 3);
+        for (tri, color) in triangles.iter().zip(colors) {
+            for pos in tri {
+                vertices.push(PlainVertex {
+                    pos: *pos,
+                    color: *color,
+                });
+            }
+        }
+        let buffer = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("gc-view mesh"),
+                contents: bytemuck::cast_slice(&vertices),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+        self.mesh = Some((buffer, vertices.len() as u32));
     }
 
     pub fn move_count(&self) -> u32 {
@@ -672,6 +706,12 @@ impl Renderer {
                     pass.set_vertex_buffer(1, markers.colors.slice(..));
                     pass.draw(0..36, lo..hi);
                 }
+            }
+
+            if let (true, Some((buffer, count))) = (frame.show_mesh, &self.mesh) {
+                pass.set_pipeline(&self.mesh_pipeline);
+                pass.set_vertex_buffer(0, buffer.slice(..));
+                pass.draw(0..*count, 0..1);
             }
 
             if let (true, Some(bed)) = (frame.show_bed, &self.bed) {

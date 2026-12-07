@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["crates/gc-gcode", "crates/gc-edit", "crates/gc-view", "crates/gc-app"]
+members = ["crates/gc-gcode", "crates/gc-edit",
+    "crates/gc-blueprint", "crates/gc-view", "crates/gc-app"]
 
 [workspace.package]
 version = "0.1.0"
@@ -11,6 +12,7 @@ license = "MIT"
 gc-gcode = { path = "crates/gc-gcode" }
 gc-view = { path = "crates/gc-view" }
 gc-edit = { path = "crates/gc-edit" }
+gc-blueprint = { path = "crates/gc-blueprint" }
 bytemuck = { version = "1", features = ["derive"] }
 glam = "0.34"
 wgpu = "30"

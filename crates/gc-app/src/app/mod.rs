@@ -1,6 +1,7 @@
 //! The window: toolbar, line-type list, 3D viewport, the info / edit /
 //! G-code panels and the layer and move sliders.
 
+mod blueprint_view;
 mod code_view;
 mod edit_panel;
 mod overlays;
@@ -91,6 +92,10 @@ enum Confirm {
 enum DialogPurpose {
     Open,
     SaveAs,
+    /// A photo for one drawing, or for a new blueprint.
+    Photo(Option<gc_blueprint::View>),
+    SaveStl,
+    BlueprintGcode,
 }
 
 /// Everything that decides what the 3D image looks like. A frame is only
@@ -103,6 +108,7 @@ struct RenderKey {
     highlight: Option<u32>,
     show_bed: bool,
     show_seams: bool,
+    show_mesh: bool,
     dark: bool,
     budget: Option<u32>,
     generation: u64,
@@ -119,7 +125,12 @@ pub struct App {
     /// A short note about the last action, shown in the bottom bar.
     status: Option<(String, Instant)>,
     file_dialog: FileDialog,
+    photo_dialog: FileDialog,
     dialog_purpose: DialogPurpose,
+    /// The blueprint screen, when it is open.
+    blueprint: Option<blueprint_view::Session>,
+    /// The blueprint stored in the open G-code file.
+    doc_blueprint: Option<gc_blueprint::Blueprint>,
     confirm: Option<Confirm>,
     allow_close: bool,
     /// Top layer shown (0-based) and, with `single_layer`, the only one.
@@ -180,6 +191,17 @@ impl App {
         if let Some(dir) = settings.last_dir.clone().filter(|d| d.is_dir()) {
             file_dialog = file_dialog.initial_directory(dir);
         }
+        let mut photo_dialog = FileDialog::new()
+            .id(egui::Id::unique("photo-dialog"))
+            .title("Choose a photo")
+            .add_file_filter_extensions(
+                "Pictures",
+                vec!["png", "jpg", "jpeg", "webp", "bmp", "gif"],
+            )
+            .default_file_filter("Pictures");
+        if let Some(dir) = settings.last_dir.clone().filter(|d| d.is_dir()) {
+            photo_dialog = photo_dialog.initial_directory(dir);
+        }
         let bed = Bed {
             min: [0.0, 0.0],
             max: [settings.bed[0], settings.bed[1]],
@@ -200,7 +222,10 @@ impl App {
             error: None,
             status: None,
             file_dialog,
+            photo_dialog,
             dialog_purpose: DialogPurpose::Open,
+            blueprint: None,
+            doc_blueprint: None,
             confirm: None,
             allow_close: false,
             layer: 0,
@@ -240,7 +265,7 @@ impl App {
 
     /// Open a file, asking first when there are unsaved changes.
     fn request_open(&mut self, path: &Path, ctx: &egui::Context) {
-        if self.doc.as_ref().is_some_and(|d| d.dirty) {
+        if self.doc.as_ref().is_some_and(|d| d.dirty) && !blueprint_view::is_picture(path) {
             self.confirm = Some(Confirm::Open(path.to_path_buf()));
         } else {
             self.open(path, ctx);
@@ -248,6 +273,13 @@ impl App {
     }
 
     fn open(&mut self, path: &Path, ctx: &egui::Context) {
+        if blueprint_view::is_picture(path) {
+            self.blueprint_from_photo(path);
+            return;
+        }
+        if self.blueprint.is_some() {
+            self.leave_blueprint();
+        }
         if let Some(old) = &self.job {
             old.loading.cancel();
         }
@@ -389,6 +421,9 @@ impl App {
 
     fn finish_job(&mut self, kind: JobKind, loaded: Loaded, ctx: &egui::Context) {
         self.install(&loaded);
+        // A stored blueprint sits at the end of the file.
+        let tail = &loaded.text[loaded.text.len().saturating_sub(256 * 1024)..];
+        self.doc_blueprint = gc_blueprint::extract(tail);
         // Colours were computed for the settings at the time loading began.
         let stale = loaded.color_mode != self.settings.color_mode()
             || loaded.visible != self.settings.visible();
@@ -534,6 +569,10 @@ impl App {
     }
 
     fn fit(&mut self, aspect: f32) {
+        if let Some((min, max)) = self.blueprint_bounds() {
+            self.camera.fit(min, max, aspect);
+            return;
+        }
         let (min, max) = match self.doc.as_ref().and_then(|d| d.print.stats.bounds) {
             Some((min, max)) => (glam::Vec3::new(min[0], min[1], 0.0), glam::Vec3::from(max)),
             None => {
@@ -549,6 +588,9 @@ impl App {
     /// Moves `start..end` currently shown, and the scrubber's move if it is
     /// not at the very end of the print.
     fn shown_range(&self) -> (u32, u32, Option<u32>) {
+        if self.blueprint.is_some() {
+            return (0, 0, None);
+        }
         let Some(doc) = &self.doc else {
             return (0, 0, None);
         };
@@ -664,6 +706,10 @@ impl App {
                 self.save(ctx);
             }
         }
+        if self.blueprint.is_some() {
+            self.blueprint_keys(ctx);
+            return;
+        }
         if ctx.egui_wants_keyboard_input() {
             return;
         }
@@ -768,6 +814,35 @@ impl App {
                     }
                 });
             });
+            if ui
+                .button("From photo…")
+                .on_hover_text("Turn a photo of a part into a blueprint and a 3D model")
+                .clicked()
+            {
+                self.dialog_purpose = DialogPurpose::Photo(None);
+                self.photo_dialog.pick_file();
+            }
+            if let Some(bp) = self.doc_blueprint.clone() {
+                if ui
+                    .button("Edit blueprint")
+                    .on_hover_text(
+                        "This file was made from a blueprint; open it to change the part",
+                    )
+                    .clicked()
+                {
+                    let name = self
+                        .doc
+                        .as_ref()
+                        .map(|d| {
+                            d.path
+                                .file_stem()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_default()
+                        })
+                        .unwrap_or_default();
+                    self.enter_blueprint(blueprint_view::Session::new(bp, name));
+                }
+            }
             let (has_doc, dirty, can_undo, can_redo) = match &self.doc {
                 Some(d) => (true, d.dirty, !d.undo.is_empty(), !d.redo.is_empty()),
                 None => (false, false, false, false),
@@ -1289,6 +1364,7 @@ impl App {
             highlight,
             show_bed: self.settings.show_bed,
             show_seams: self.settings.show_seams,
+            show_mesh: self.blueprint.is_some(),
             dark,
             budget,
             generation: self.generation,
@@ -1312,6 +1388,7 @@ impl App {
                     highlight: highlight_instance,
                     show_markers: self.settings.show_seams,
                     show_bed: self.settings.show_bed,
+                    show_mesh: self.blueprint.is_some(),
                     max_moves: budget,
                 },
             );
@@ -1353,7 +1430,6 @@ impl App {
         self.file_dialog.update(ctx);
         if let Some(path) = self.file_dialog.take_picked() {
             match self.dialog_purpose {
-                DialogPurpose::Open => self.request_open(&path, ctx),
                 DialogPurpose::SaveAs => {
                     let path = if path.extension().is_none() {
                         path.with_extension("gcode")
@@ -1362,7 +1438,18 @@ impl App {
                     };
                     self.save_to(&path, ctx);
                 }
+                DialogPurpose::SaveStl => self.export_stl(&path),
+                DialogPurpose::BlueprintGcode => self.make_gcode(&path, ctx),
+                DialogPurpose::Open | DialogPurpose::Photo(_) => self.request_open(&path, ctx),
             }
+        }
+        self.photo_dialog.update(ctx);
+        if let Some(path) = self.photo_dialog.take_picked() {
+            let view = match self.dialog_purpose {
+                DialogPurpose::Photo(view) => view,
+                _ => None,
+            };
+            self.photo_picked(view, &path);
         }
 
         // Closing the window with unsaved changes asks first.
@@ -1440,6 +1527,26 @@ impl eframe::App for App {
         self.advance_playback(&ctx);
         self.run_selftest(&ctx);
 
+        if self.blueprint.is_some() {
+            egui::Panel::top("toolbar").show(ui, |ui| {
+                ui.add_space(3.0);
+                self.blueprint_toolbar(ui);
+                ui.add_space(3.0);
+            });
+            egui::Panel::left("blueprint-panel")
+                .default_size(330.0)
+                .show(ui, |ui| {
+                    egui::ScrollArea::vertical().show(ui, |ui| self.blueprint_panel(ui));
+                });
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| {
+                    if self.blueprint.is_some() {
+                        self.blueprint_workspace(ui, frame);
+                    }
+                });
+            return;
+        }
         egui::Panel::top("toolbar").show(ui, |ui| {
             ui.add_space(3.0);
             self.toolbar(ui);

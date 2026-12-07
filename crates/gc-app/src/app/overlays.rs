@@ -217,7 +217,7 @@ impl App {
         let font = egui::FontId::proportional(13.0);
 
         // Gradient legend.
-        if let (Some(legend), Some(_)) = (self.legend, &self.doc) {
+        if let (Some(legend), Some(_), None) = (self.legend, &self.doc, &self.blueprint) {
             let mode = self.settings.color_mode();
             let bar = egui::Rect::from_min_size(
                 rect.left_bottom() + egui::vec2(16.0, -196.0),
@@ -262,7 +262,7 @@ impl App {
             );
         }
 
-        if self.outside_bed() {
+        if self.outside_bed() && self.blueprint.is_none() {
             painter.text(
                 rect.center_top() + egui::vec2(0.0, 14.0),
                 egui::Align2::CENTER_TOP,
@@ -293,11 +293,11 @@ impl App {
             if cancel {
                 job.loading.cancel();
             }
-        } else if self.doc.is_none() {
+        } else if self.doc.is_none() && self.blueprint.is_none() {
             painter.text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
-                "Drop a G-code file here, or press Ctrl+O",
+                "Drop a G-code file or a photo here, or press Ctrl+O",
                 egui::FontId::proportional(20.0),
                 weak,
             );

@@ -26,6 +26,11 @@ pub struct SelfTestOptions {
     /// Select this line (1-based) in the G-code tab.
     pub line: Option<usize>,
     pub seams: bool,
+    /// In blueprint mode: save the solid here.
+    pub stl: Option<PathBuf>,
+    pub turned: bool,
+    /// In blueprint mode: the photo was taken from above.
+    pub flat: bool,
     /// Set to an error message when a step fails.
     pub outcome: Arc<Mutex<Result<(), String>>>,
 }
@@ -73,6 +78,10 @@ impl App {
             return;
         }
         if self.busy() {
+            return;
+        }
+        if self.blueprint.is_some() {
+            self.run_blueprint_selftest(ctx);
             return;
         }
         if self.doc.is_none() {
@@ -190,6 +199,79 @@ impl App {
                     }),
                 ));
             }
+        }
+    }
+}
+
+impl App {
+    /// A photo was opened: optionally make it a turned part, save the STL,
+    /// take the picture and close.
+    fn run_blueprint_selftest(&mut self, ctx: &egui::Context) {
+        let test = self.selftest.as_mut().unwrap();
+        if let Some(Ok(image)) = test.image.as_ref().map(|rx| rx.try_recv()) {
+            let path = test.opts.out.clone();
+            let bp = &self.blueprint.as_ref().unwrap().bp;
+            println!(
+                "{}: {}x{}, blueprint {:.1} x {:.1} x {:.1} mm, {} points in the front drawing",
+                path.display(),
+                image.width(),
+                image.height(),
+                bp.width,
+                bp.depth,
+                bp.height,
+                bp.front.point_count()
+            );
+            if let Err(e) = save_png(&path, &image) {
+                self.fail_selftest(ctx, format!("{}: {e}", path.display()));
+                return;
+            }
+            self.selftest = None;
+            self.allow_close = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+        if test.image.is_some() || self.blueprint.as_ref().is_some_and(|s| s.is_slicing()) {
+            return;
+        }
+        let test = self.selftest.as_mut().unwrap();
+        test.frames += 1;
+        let (frames, turned, stl, gcode) = (
+            test.frames,
+            test.opts.turned,
+            test.opts.stl.clone(),
+            test.opts.save_as.clone(),
+        );
+        if frames == 5 && self.selftest.as_ref().unwrap().opts.flat {
+            self.blueprint.as_mut().unwrap().lay_flat();
+            self.pending_fit = true;
+        }
+        if frames == 5 && turned {
+            let session = self.blueprint.as_mut().unwrap();
+            session.bp.build = gc_blueprint::Build::Turned;
+            session.bp.front = session.bp.front.mirrored();
+            session.bp.sanitize();
+            self.pending_fit = true;
+        }
+        if frames == 20 {
+            if let Some(path) = stl {
+                self.export_stl(&path);
+            }
+        }
+        if frames == 30 {
+            // Slice it; the window then carries on with the G-code it made.
+            if let Some(path) = gcode {
+                self.make_gcode(&path, ctx);
+                return;
+            }
+        }
+        if frames == 40 {
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.selftest.as_mut().unwrap().image = Some(rx);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(
+                egui::ScreenshotCallback::new(move |image| {
+                    let _ = tx.send(image);
+                }),
+            ));
         }
     }
 }
