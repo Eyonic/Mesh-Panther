@@ -131,3 +131,39 @@ pub fn roundness(outline: &[Point], size: [f32; 2]) -> f32 {
         .sum();
     2.0 * std::f32::consts::PI * area2(&mm).abs() / (around * around).max(1e-9)
 }
+
+/// If the outline is a circle (in millimetres), its centre and radius in mm.
+pub fn as_circle(outline: &[Point], size: [f32; 2]) -> Option<(Point, f32)> {
+    let n = outline.len();
+    if n < 12 {
+        return None;
+    }
+    let mm: Vec<Point> = outline
+        .iter()
+        .map(|p| [p[0] * size[0], p[1] * size[1]])
+        .collect();
+    let centre = [
+        mm.iter().map(|p| p[0]).sum::<f32>() / n as f32,
+        mm.iter().map(|p| p[1]).sum::<f32>() / n as f32,
+    ];
+    let radii: Vec<f32> = mm
+        .iter()
+        .map(|p| ((p[0] - centre[0]).powi(2) + (p[1] - centre[1]).powi(2)).sqrt())
+        .collect();
+    let radius = radii.iter().sum::<f32>() / n as f32;
+    let off = radii.iter().map(|r| (r - radius).abs()).fold(0.0, f32::max);
+    (radius > 0.0 && off < radius * 0.01 + 0.005).then_some((centre, radius))
+}
+
+/// A circle with its centre and radius in mm, kept inside the view.
+pub fn circle_at(centre: Point, radius: f32, size: [f32; 2]) -> Vec<Point> {
+    let radius = radius.clamp(0.25, size[0].min(size[1]) / 2.0);
+    let c = [
+        centre[0].clamp(radius, size[0] - radius),
+        centre[1].clamp(radius, size[1] - radius),
+    ];
+    ring(c, [radius, radius])
+        .into_iter()
+        .map(|p| [p[0] / size[0], p[1] / size[1]])
+        .collect()
+}

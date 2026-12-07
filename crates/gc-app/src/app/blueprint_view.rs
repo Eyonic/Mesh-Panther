@@ -30,6 +30,72 @@ struct Photo {
     /// Where the object is in the picture: left, top, right, bottom, 0..1.
     bounds: [f32; 4],
     texture: Option<egui::TextureHandle>,
+    /// Corrections painted over the photo, oldest first.
+    strokes: Vec<BrushStroke>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum BrushMode {
+    Off,
+    Draw,
+    Erase,
+}
+
+struct BrushStroke {
+    /// 1 object, 2 not object, 3 detail, 4 not detail.
+    code: u8,
+    /// Brush radius as a fraction of the photo's width.
+    radius: f32,
+    /// Path in photo coordinates, 0..1 from the top left.
+    points: Vec<[f32; 2]>,
+}
+
+/// Handles of an outline that is a circle: its middle and a point on the rim.
+const CENTRE: usize = usize::MAX - 1;
+const RIM: usize = usize::MAX;
+
+/// The strokes as one byte per photo pixel (empty when there are none).
+fn paint_mask(photo: &Photo) -> Vec<u8> {
+    if photo.strokes.is_empty() {
+        return Vec::new();
+    }
+    let [w, h] = photo.size;
+    let mut mask = vec![0u8; w * h];
+    for stroke in &photo.strokes {
+        let r = (stroke.radius * w as f32).max(1.0);
+        let mut stamp = |u: [f32; 2]| {
+            let (cx, cy) = (u[0] * w as f32, u[1] * h as f32);
+            let (x0, x1) = (
+                (cx - r).floor().max(0.0) as usize,
+                ((cx + r).ceil() as usize).min(w.saturating_sub(1)),
+            );
+            let (y0, y1) = (
+                (cy - r).floor().max(0.0) as usize,
+                ((cy + r).ceil() as usize).min(h.saturating_sub(1)),
+            );
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    if (x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2) <= r * r {
+                        mask[y * w + x] = stroke.code;
+                    }
+                }
+            }
+        };
+        for pair in stroke.points.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            let len =
+                (((b[0] - a[0]) * w as f32).powi(2) + ((b[1] - a[1]) * h as f32).powi(2)).sqrt();
+            let steps = (len / (r * 0.5)).ceil().max(1.0) as usize;
+            for s in 0..=steps {
+                let t = s as f32 / steps as f32;
+                stamp([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+            }
+        }
+        if let [only] = stroke.points[..] {
+            stamp(only);
+        }
+    }
+    mask
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -59,6 +125,13 @@ pub struct Session {
     outline: Option<(View, usize)>,
     /// A hole or detail being moved as a whole, with the last mouse position.
     drag_whole: Option<(View, usize, [f32; 2])>,
+    brush: BrushMode,
+    /// The brush works on details instead of the part's outline.
+    brush_detail: bool,
+    /// Brush radius on screen.
+    brush_size: f32,
+    /// Something that went wrong while drawing, to show in the window.
+    pending_error: Option<String>,
     /// Which step of the guide is open (0..STEPS.len()).
     step: usize,
     /// The drawing shown large.
@@ -86,6 +159,10 @@ impl Session {
             selected: None,
             outline: None,
             drag_whole: None,
+            brush: BrushMode::Off,
+            brush_detail: false,
+            brush_size: 14.0,
+            pending_error: None,
             step: 0,
             shown: View::Front,
             built: None,
@@ -192,6 +269,9 @@ impl Session {
     }
 
     fn remove_point(&mut self, (view, outline, index): PointRef) {
+        if index >= CENTRE {
+            return; // a circle's handles are not points
+        }
         let own = self.bp.shape(view).loops.len();
         let Some(points) = loop_mut(&mut self.bp, view, outline) else {
             return;
@@ -316,6 +396,7 @@ fn trace_into(session: &mut Session, view: View, path: &Path) -> Result<(), Stri
         view,
         bounds: [0.0, 0.0, 1.0, 1.0],
         texture: None,
+        strokes: Vec::new(),
     });
     retrace(session, true)
 }
@@ -326,7 +407,14 @@ fn retrace(session: &mut Session, resize: bool) -> Result<(), String> {
     let Some(photo) = &mut session.photo else {
         return Ok(());
     };
-    let traced = gc_blueprint::trace(&photo.rgba, photo.size[0], photo.size[1], &session.trace)?;
+    let paint = paint_mask(photo);
+    let traced = gc_blueprint::trace_painted(
+        &photo.rgba,
+        photo.size[0],
+        photo.size[1],
+        &session.trace,
+        &paint,
+    )?;
     photo.bounds = traced.bounds;
     let view = photo.view;
     *session.bp.shape_mut(view) = traced.shape;
@@ -667,6 +755,10 @@ impl App {
             }
         });
         ui.separator();
+        if session.step != 0 {
+            // The brush belongs to the photo step; elsewhere the mouse edits points.
+            session.brush = BrushMode::Off;
+        }
         let from_above = session.bp.detail_view == View::Top;
         let turned = session.bp.build == Build::Turned;
         let big = |ui: &mut egui::Ui, text: &str| {
@@ -747,6 +839,60 @@ impl App {
                             );
                         });
                     ui.checkbox(&mut session.show_photo, "Show the photo behind the drawing");
+                    ui.add_space(10.0);
+                    ui.strong("Fix the photo with a brush");
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(&mut session.brush, BrushMode::Off, "Off");
+                        ui.selectable_value(&mut session.brush, BrushMode::Draw, "Draw");
+                        ui.selectable_value(&mut session.brush, BrushMode::Erase, "Erase");
+                    });
+                    if session.brush != BrushMode::Off {
+                        let verb = if session.brush == BrushMode::Draw {
+                            "Draw"
+                        } else {
+                            "Erase"
+                        };
+                        ui.radio_value(
+                            &mut session.brush_detail,
+                            false,
+                            format!("{verb} the part itself"),
+                        );
+                        ui.radio_value(
+                            &mut session.brush_detail,
+                            true,
+                            format!("{verb} a detail (camera, button)"),
+                        );
+                        ui.add(
+                            egui::Slider::new(&mut session.brush_size, 3.0..=60.0)
+                                .text("brush size")
+                                .show_value(false),
+                        );
+                        ui.weak("Paint on the photo in the middle. Draw adds what the tracing missed; Erase removes what does not belong. Every stroke traces the photo again, so use the brush before moving points by hand.");
+                    }
+                    let strokes = session.photo.as_ref().map_or(0, |p| p.strokes.len());
+                    if strokes > 0 {
+                        let mut redo_trace = false;
+                        ui.horizontal(|ui| {
+                            if ui.button("Undo last stroke").clicked() {
+                                if let Some(photo) = &mut session.photo {
+                                    photo.strokes.pop();
+                                }
+                                redo_trace = true;
+                            }
+                            if ui.button("Remove all strokes").clicked() {
+                                if let Some(photo) = &mut session.photo {
+                                    photo.strokes.clear();
+                                }
+                                redo_trace = true;
+                            }
+                        });
+                        if redo_trace {
+                            session.checkpoint();
+                            if let Err(e) = retrace(&mut session, false) {
+                                error = Some(e);
+                            }
+                        }
+                    }
                 }
             }
 
@@ -1140,7 +1286,31 @@ impl App {
             };
             ui.add_space(10.0);
             ui.separator();
-            ui.strong(format!("Selected: {what} ({} points)", current.len()));
+            let round = tidy::as_circle(&current, size);
+            match round {
+                Some(_) => ui.strong(format!("Selected: {what} (a circle)")),
+                None => ui.strong(format!("Selected: {what} ({} points)", current.len())),
+            };
+            if let Some((c, r)) = round {
+                ui.horizontal(|ui| {
+                    ui.label("Diameter");
+                    let mut d = r * 2.0;
+                    let widest = size[0].min(size[1]);
+                    if ui
+                        .add(
+                            egui::DragValue::new(&mut d)
+                                .speed(0.1)
+                                .range(0.5..=widest)
+                                .suffix(" mm"),
+                        )
+                        .changed()
+                    {
+                        if let Some(points) = loop_mut(&mut session.bp, view, l) {
+                            *points = tidy::circle_at(c, d / 2.0, size);
+                        }
+                    }
+                });
+            }
             let mut replacement = None;
             let mut delete = false;
             ui.horizontal_wrapped(|ui| {
@@ -1238,6 +1408,9 @@ impl App {
                 session.undo.push(before);
                 session.redo.clear();
             }
+        }
+        if let Some(e) = session.pending_error.take() {
+            error = Some(e);
         }
         let name = session.name.clone();
         self.blueprint = Some(session);
@@ -1396,6 +1569,8 @@ impl App {
             ]
         };
 
+        let brushing = session.brush != BrushMode::Off
+            && session.photo.as_ref().is_some_and(|p| p.view == view);
         // Paper, photo, grid, sizes.
         painter.rect_filled(paper, 0.0, visuals.faint_bg_color);
         if let Some(photo) = session
@@ -1409,13 +1584,35 @@ impl App {
                     .load_texture("blueprint-photo", image, egui::TextureOptions::LINEAR)
             });
             let b = photo.bounds;
-            let uv = egui::Rect::from_min_max(egui::pos2(b[0], b[1]), egui::pos2(b[2], b[3]));
-            painter.image(
-                texture.id(),
-                paper,
-                uv,
-                egui::Color32::from_white_alpha(110),
-            );
+            if brushing {
+                // The whole photo, so things outside the outline can be added.
+                let (bw, bh) = ((b[2] - b[0]).max(1e-4), (b[3] - b[1]).max(1e-4));
+                let whole = egui::Rect::from_min_max(
+                    egui::pos2(
+                        paper.left() - b[0] / bw * paper.width(),
+                        paper.top() - b[1] / bh * paper.height(),
+                    ),
+                    egui::pos2(
+                        paper.left() + (1.0 - b[0]) / bw * paper.width(),
+                        paper.top() + (1.0 - b[1]) / bh * paper.height(),
+                    ),
+                );
+                let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+                painter.image(
+                    texture.id(),
+                    whole,
+                    uv,
+                    egui::Color32::from_white_alpha(215),
+                );
+            } else {
+                let uv = egui::Rect::from_min_max(egui::pos2(b[0], b[1]), egui::pos2(b[2], b[3]));
+                painter.image(
+                    texture.id(),
+                    paper,
+                    uv,
+                    egui::Color32::from_white_alpha(110),
+                );
+            }
         }
         let grid = visuals.weak_text_color().gamma_multiply(0.25);
         let step = if size[0].max(size[1]) > 200.0 {
@@ -1477,6 +1674,88 @@ impl App {
             egui::Sense::click_and_drag(),
         );
         let pointer = response.interact_pointer_pos().or(response.hover_pos());
+        if brushing {
+            let code = match (session.brush, session.brush_detail) {
+                (BrushMode::Draw, false) => 1,
+                (BrushMode::Erase, false) => 2,
+                (BrushMode::Draw, true) => 3,
+                _ => 4,
+            };
+            let size_px = session.brush_size;
+            let mut finished = false;
+            if let Some(photo) = &mut session.photo {
+                let b = photo.bounds;
+                let (bw, bh) = ((b[2] - b[0]).max(1e-4), (b[3] - b[1]).max(1e-4));
+                let to_uv = |p: egui::Pos2| {
+                    [
+                        (b[0] + (p.x - paper.left()) / paper.width() * bw).clamp(0.0, 1.0),
+                        (b[1] + (p.y - paper.top()) / paper.height() * bh).clamp(0.0, 1.0),
+                    ]
+                };
+                let from_uv = |u: [f32; 2]| {
+                    egui::pos2(
+                        paper.left() + (u[0] - b[0]) / bw * paper.width(),
+                        paper.top() + (u[1] - b[1]) / bh * paper.height(),
+                    )
+                };
+                if let Some(at) = response.interact_pointer_pos() {
+                    if response.drag_started() || response.clicked() {
+                        photo.strokes.push(BrushStroke {
+                            code,
+                            radius: size_px / paper.width() * bw,
+                            points: vec![to_uv(at)],
+                        });
+                    } else if response.dragged() {
+                        if let Some(stroke) = photo.strokes.last_mut() {
+                            stroke.points.push(to_uv(at));
+                        }
+                    }
+                }
+                finished = response.drag_stopped() || response.clicked();
+                for stroke in &photo.strokes {
+                    let color = match stroke.code {
+                        1 => egui::Color32::from_rgba_unmultiplied(60, 140, 255, 110),
+                        3 => egui::Color32::from_rgba_unmultiplied(70, 220, 110, 120),
+                        _ => egui::Color32::from_rgba_unmultiplied(255, 70, 70, 110),
+                    };
+                    let width = stroke.radius / bw * paper.width() * 2.0;
+                    let points: Vec<egui::Pos2> =
+                        stroke.points.iter().map(|u| from_uv(*u)).collect();
+                    if let [only] = points[..] {
+                        painter.circle_filled(only, width / 2.0, color);
+                    } else {
+                        painter.add(egui::Shape::line(points, egui::Stroke::new(width, color)));
+                    }
+                }
+                if let Some(at) = response.hover_pos() {
+                    painter.circle_stroke(
+                        at,
+                        size_px,
+                        egui::Stroke::new(1.5, egui::Color32::WHITE),
+                    );
+                    painter.circle_stroke(
+                        at,
+                        size_px + 1.5,
+                        egui::Stroke::new(1.0, egui::Color32::BLACK),
+                    );
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::None);
+                }
+            }
+            if finished {
+                // Trace the photo again with the new stroke.
+                session.checkpoint();
+                let backup = session.bp.clone();
+                if let Err(e) = retrace(session, false) {
+                    if let Some(photo) = &mut session.photo {
+                        photo.strokes.pop();
+                    }
+                    session.bp = backup;
+                    session.pending_error = Some(e);
+                }
+            }
+        }
+        // While brushing, the mouse does not touch the points.
+        let pointer = if brushing { None } else { pointer };
         // Holes and details show their points only while selected; until
         // then a click inside selects them.
         let active = session.outline.filter(|o| o.0 == view).map(|o| o.1);
@@ -1484,6 +1763,16 @@ impl App {
             let mut best = (HANDLE_REACH, None);
             for (l, outline) in shape.loops.iter().enumerate() {
                 if l > 0 && active != Some(l) {
+                    continue;
+                }
+                if let Some((c, r)) = gc_blueprint::tidy::as_circle(outline, size) {
+                    // A circle is held by its middle and one point on the rim.
+                    let middle = to_screen([c[0] / size[0], c[1] / size[1]]);
+                    for (i, p) in [(RIM, middle + egui::vec2(r * scale, 0.0)), (CENTRE, middle)] {
+                        if p.distance(at) < best.0 {
+                            best = (p.distance(at), Some((l, i)));
+                        }
+                    }
                     continue;
                 }
                 for (i, p) in outline.iter().enumerate() {
@@ -1499,6 +1788,9 @@ impl App {
         let nearest_edge = |shape: &Shape, at: egui::Pos2| -> Option<(usize, usize, [f32; 2])> {
             let mut best = (EDGE_REACH, None);
             for (l, outline) in shape.loops.iter().enumerate() {
+                if gc_blueprint::tidy::as_circle(outline, size).is_some() {
+                    continue; // no extra points on a circle
+                }
                 if l > 0 && active != Some(l) {
                     continue;
                 }
@@ -1580,7 +1872,22 @@ impl App {
         }
         if let (Some((v, l, i)), Some(at)) = (session.drag, response.interact_pointer_pos()) {
             if v == view && response.dragged() {
-                if let Some(p) = loop_mut(&mut session.bp, view, l).and_then(|o| o.get_mut(i)) {
+                if i >= CENTRE {
+                    let u = from_screen(at);
+                    let m = [u[0] * size[0], u[1] * size[1]];
+                    if let Some(points) = loop_mut(&mut session.bp, view, l) {
+                        if let Some((c, r)) = gc_blueprint::tidy::as_circle(points, size) {
+                            *points = if i == CENTRE {
+                                gc_blueprint::tidy::circle_at(m, r, size)
+                            } else {
+                                let radius = ((m[0] - c[0]).powi(2) + (m[1] - c[1]).powi(2)).sqrt();
+                                gc_blueprint::tidy::circle_at(c, radius, size)
+                            };
+                        }
+                    }
+                } else if let Some(p) =
+                    loop_mut(&mut session.bp, view, l).and_then(|o| o.get_mut(i))
+                {
                     *p = from_screen(at);
                 }
             }
@@ -1616,7 +1923,7 @@ impl App {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Move);
         }
         if response.secondary_clicked() {
-            if let Some((l, i)) = hover_handle {
+            if let Some((l, i)) = hover_handle.filter(|h| h.1 < CENTRE) {
                 session.checkpoint();
                 session.remove_point((view, l, i));
             }
@@ -1640,6 +1947,48 @@ impl App {
             } else {
                 detail_line
             };
+            if let Some((c, r)) = gc_blueprint::tidy::as_circle(outline, size) {
+                // Drawn as what it is: a circle with a middle and a size.
+                let chosen = session.outline == Some((view, l));
+                let middle = to_screen([c[0] / size[0], c[1] / size[1]]);
+                let rim = middle + egui::vec2(r * scale, 0.0);
+                painter.circle_stroke(
+                    middle,
+                    r * scale,
+                    egui::Stroke::new(if chosen { 3.5 } else { 2.0 }, stroke.color),
+                );
+                if l == 0 || chosen {
+                    painter.line_segment(
+                        [middle, rim],
+                        egui::Stroke::new(1.0, stroke.color.gamma_multiply(0.6)),
+                    );
+                    for (i, at) in [(CENTRE, middle), (RIM, rim)] {
+                        let hot = hover_handle == Some((l, i)) && response.hovered();
+                        painter.circle(
+                            at,
+                            if hot { 7.0 } else { 5.0 },
+                            visuals.extreme_bg_color,
+                            egui::Stroke::new(1.5, stroke.color),
+                        );
+                    }
+                    painter.text(
+                        middle - egui::vec2(0.0, r * scale + 6.0),
+                        egui::Align2::CENTER_BOTTOM,
+                        format!("Ø {:.1} mm", r * 2.0),
+                        egui::FontId::proportional(12.0),
+                        stroke.color,
+                    );
+                } else if l >= own_loops {
+                    painter.text(
+                        middle,
+                        egui::Align2::CENTER_CENTER,
+                        l - own_loops + 1,
+                        egui::FontId::proportional(12.0),
+                        stroke.color,
+                    );
+                }
+                continue;
+            }
             let points: Vec<egui::Pos2> = outline.iter().map(|p| to_screen(*p)).collect();
             let chosen = session.outline == Some((view, l));
             let stroke = if chosen {

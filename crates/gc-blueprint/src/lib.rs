@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 pub use embed::{embed, extract, strip};
 pub use solid::{auto_cell, build, Mesh};
-pub use trace::{trace, TraceOptions, Traced};
+pub use trace::{trace, trace_painted, TraceOptions, Traced};
 
 pub type Point = [f32; 2];
 

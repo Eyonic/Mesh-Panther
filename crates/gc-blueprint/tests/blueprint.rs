@@ -372,3 +372,61 @@ fn details_in_a_photo_are_found_and_change_the_solid() {
     assert!(is_closed(&mesh));
     assert!((mesh.bounds().unwrap().0[1] + 3.0).abs() < 0.3);
 }
+
+#[test]
+fn painting_on_the_photo_changes_what_is_traced() {
+    // A light plate with one dark disc, on mid-grey.
+    let (w, h) = (600usize, 400usize);
+    let mut rgba = Vec::new();
+    for y in 0..h {
+        for x in 0..w {
+            let (fx, fy) = (x as f32, y as f32);
+            let plate = (100.0..500.0).contains(&fx) && (100.0..300.0).contains(&fy);
+            let disc = (fx - 200.0).powi(2) + (fy - 200.0).powi(2) < 50.0 * 50.0;
+            let v = if !plate {
+                120
+            } else if disc {
+                25
+            } else {
+                235
+            };
+            rgba.extend_from_slice(&[v, v, v, 255]);
+        }
+    }
+    let options = TraceOptions::default();
+    let plain = trace(&rgba, w, h, &options).unwrap();
+    assert_eq!(plain.details.len(), 1);
+    let paint_box = |code: u8, xs: std::ops::Range<usize>, ys: std::ops::Range<usize>| {
+        let mut paint = vec![0u8; w * h];
+        for y in ys {
+            for x in xs.clone() {
+                paint[y * w + x] = code;
+            }
+        }
+        paint
+    };
+    // Erase the detail.
+    let t = trace_painted(&rgba, w, h, &options, &paint_box(4, 140..260, 140..260)).unwrap();
+    assert!(t.details.is_empty());
+    // Draw a second detail on the plain half.
+    let t = trace_painted(&rgba, w, h, &options, &paint_box(3, 380..440, 170..230)).unwrap();
+    assert_eq!(t.details.len(), 2);
+    // Erase the right half of the plate: the part gets half as wide.
+    let t = trace_painted(&rgba, w, h, &options, &paint_box(2, 300..600, 0..400)).unwrap();
+    assert!((t.aspect - 1.0).abs() < 0.03, "aspect {}", t.aspect);
+    // Draw an extension to the left of the plate.
+    let t = trace_painted(&rgba, w, h, &options, &paint_box(1, 20..110, 150..250)).unwrap();
+    assert!((t.bounds[0] - 20.0 / 600.0).abs() < 0.01, "{:?}", t.bounds);
+
+    // The round detail is a circle: one middle, one radius.
+    let size = [40.0, 20.0];
+    let (c, r) = tidy::as_circle(&plain.details[0], size).expect("a circle");
+    assert!(
+        (r - 5.0).abs() < 0.2 && (c[0] - 10.0).abs() < 0.2 && (c[1] - 10.0).abs() < 0.2,
+        "{c:?} {r}"
+    );
+    let moved = tidy::circle_at([20.0, 10.0], 3.0, size);
+    let (c, r) = tidy::as_circle(&moved, size).unwrap();
+    assert!((r - 3.0).abs() < 0.01 && (c[0] - 20.0).abs() < 0.01);
+    assert!(tidy::as_circle(&Shape::rectangle().loops[0], size).is_none());
+}

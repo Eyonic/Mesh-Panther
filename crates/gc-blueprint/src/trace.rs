@@ -53,6 +53,19 @@ pub fn trace(
     height: usize,
     options: &TraceOptions,
 ) -> Result<Traced, String> {
+    trace_painted(rgba, width, height, options, &[])
+}
+
+/// Like `trace`, with corrections painted over the picture: one byte per
+/// pixel, 0 nothing, 1 this is the object, 2 this is not the object,
+/// 3 this is a detail, 4 this is not a detail. An empty slice means none.
+pub fn trace_painted(
+    rgba: &[u8],
+    width: usize,
+    height: usize,
+    options: &TraceOptions,
+    paint: &[u8],
+) -> Result<Traced, String> {
     if width < 8 || height < 8 || rgba.len() < width * height * 4 {
         return Err("The picture is too small to trace.".into());
     }
@@ -132,12 +145,47 @@ pub fn trace(
         otsu(&blurred)
     };
 
+    // The painted corrections at working size.
+    let mut painted = vec![0u8; w * h];
+    if paint.len() == width * height {
+        for y in 0..h {
+            let (y0, y1) = (
+                y * height / h,
+                ((y + 1) * height / h).max(y * height / h + 1),
+            );
+            for x in 0..w {
+                let (x0, x1) = (x * width / w, ((x + 1) * width / w).max(x * width / w + 1));
+                let centre =
+                    paint[((y0 + y1) / 2).min(height - 1) * width + ((x0 + x1) / 2).min(width - 1)];
+                painted[y * w + x] = if centre != 0 {
+                    centre
+                } else {
+                    // A thin stroke can miss the middle of the block.
+                    (y0..y1)
+                        .flat_map(|sy| (x0..x1).map(move |sx| (sx, sy)))
+                        .map(|(sx, sy)| paint[sy * width + sx])
+                        .find(|v| *v != 0)
+                        .unwrap_or(0)
+                };
+            }
+        }
+    }
+
     // Mask with a one-pixel empty frame.
     let (mw, mh) = (w + 2, h + 2);
     let mut mask = vec![false; mw * mh];
     for y in 0..h {
         for x in 0..w {
             mask[(y + 1) * mw + x + 1] = (blurred[y * w + x] > threshold) != options.invert;
+        }
+    }
+    for y in 0..h {
+        for x in 0..w {
+            match painted[y * w + x] {
+                1 | 3 => mask[(y + 1) * mw + x + 1] = true,
+                2 => mask[(y + 1) * mw + x + 1] = false,
+                _ => {}
+            }
         }
     }
     keep_largest(&mut mask, mw, mh);
@@ -203,7 +251,7 @@ pub fn trace(
         (hi[0] - 1.0) / w as f32,
         (hi[1] - 1.0) / h as f32,
     ];
-    let details = details(&small, w, h, &mask, mw, object, tolerance)
+    let details = details(&small, w, h, &mask, mw, object, tolerance, &painted)
         .iter()
         .map(|outline| outline.iter().map(unit).collect())
         .collect();
@@ -435,6 +483,7 @@ fn segment_dist2(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
 }
 
 /// Parts inside the object whose brightness stands apart from the rest.
+#[allow(clippy::too_many_arguments)]
 fn details(
     small: &[[f32; 4]],
     w: usize,
@@ -443,6 +492,7 @@ fn details(
     mw: usize,
     object: usize,
     tolerance: f32,
+    painted: &[u8],
 ) -> Vec<Vec<[f32; 2]>> {
     let mh = mask.len() / mw;
     let brightness = |x: usize, y: usize| {
@@ -457,31 +507,43 @@ fn details(
             }
         }
     }
-    if values.len() < 200 {
-        return Vec::new();
-    }
-    let split = otsu(&values);
-    let (mut dark, mut dark_sum, mut light_sum) = (0usize, 0.0f32, 0.0f32);
-    for v in &values {
-        if *v < split {
-            dark += 1;
-            dark_sum += v;
-        } else {
-            light_sum += v;
+    let mut marked = vec![false; mw * mh];
+    if values.len() >= 200 {
+        let split = otsu(&values);
+        let (mut dark, mut dark_sum, mut light_sum) = (0usize, 0.0f32, 0.0f32);
+        for v in &values {
+            if *v < split {
+                dark += 1;
+                dark_sum += v;
+            } else {
+                light_sum += v;
+            }
+        }
+        let light = values.len() - dark;
+        // Evenly coloured objects have nothing that stands out.
+        if dark > 0 && light > 0 && light_sum / light as f32 - dark_sum / dark as f32 >= 0.22 {
+            // The smaller group is the detail; the larger is the body.
+            let want_dark = dark <= light;
+            for y in 0..h {
+                for x in 0..w {
+                    let at = (y + 1) * mw + x + 1;
+                    marked[at] = mask[at] && ((brightness(x, y) < split) == want_dark);
+                }
+            }
         }
     }
-    let light = values.len() - dark;
-    if dark == 0 || light == 0 || light_sum / light as f32 - dark_sum / (dark as f32) < 0.22 {
-        return Vec::new(); // evenly coloured: nothing stands out
-    }
-    // The smaller group is the detail; the larger is the body.
-    let want_dark = dark <= light;
-    let mut marked = vec![false; mw * mh];
     for y in 0..h {
         for x in 0..w {
             let at = (y + 1) * mw + x + 1;
-            marked[at] = mask[at] && ((brightness(x, y) < split) == want_dark);
+            match painted[y * w + x] {
+                3 => marked[at] = mask[at],
+                4 => marked[at] = false,
+                _ => {}
+            }
         }
+    }
+    if !marked.iter().any(|m| *m) {
+        return Vec::new();
     }
     let (label, sizes) = regions(&marked, mw, mh, true);
     let mut ids: Vec<usize> = (1..sizes.len())
