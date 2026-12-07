@@ -121,6 +121,14 @@ pub struct Session {
     redo: Vec<Blueprint>,
     drag: Option<PointRef>,
     selected: Option<PointRef>,
+    /// Several points selected together (with a box or Shift-click).
+    multi: Vec<PointRef>,
+    /// A selection box being dragged, from where it started on screen.
+    band: Option<(View, egui::Pos2)>,
+    /// The selected points being moved together, with the last mouse position.
+    drag_multi: Option<(View, [f32; 2])>,
+    /// A second outline picked with Shift-click, to set a distance to it.
+    second: Option<(View, usize)>,
     /// The outline being worked on: view and index in `all_loops`.
     outline: Option<(View, usize)>,
     /// A hole or detail being moved as a whole, with the last mouse position.
@@ -159,6 +167,10 @@ impl Session {
             selected: None,
             outline: None,
             drag_whole: None,
+            multi: Vec::new(),
+            second: None,
+            band: None,
+            drag_multi: None,
             brush: BrushMode::Off,
             brush_detail: false,
             brush_size: 14.0,
@@ -202,6 +214,7 @@ impl Session {
         if let Some(old) = self.undo.pop() {
             self.redo.push(std::mem::replace(&mut self.bp, old));
             self.selected = None;
+            self.multi.clear();
         }
     }
 
@@ -209,6 +222,7 @@ impl Session {
         if let Some(new) = self.redo.pop() {
             self.undo.push(std::mem::replace(&mut self.bp, new));
             self.selected = None;
+            self.multi.clear();
         }
     }
 
@@ -264,6 +278,80 @@ impl Session {
         self.step = n.clamp(1, STEPS.len()) - 1;
     }
 
+    /// Remove all the points selected together. An outline keeps at least
+    /// three points; a hole or detail that would have fewer goes entirely.
+    fn remove_selected_points(&mut self) {
+        let mut groups: std::collections::BTreeMap<(usize, usize), Vec<usize>> =
+            std::collections::BTreeMap::new();
+        let view_index = |v: View| View::ALL.iter().position(|x| *x == v).unwrap_or(0);
+        for &(view, l, i) in &self.multi {
+            if i < CENTRE {
+                groups.entry((view_index(view), l)).or_default().push(i);
+            }
+        }
+        // Later outlines first, so removing one does not renumber the rest.
+        for ((v, l), mut indices) in groups.into_iter().rev() {
+            let view = View::ALL[v];
+            let own = self.bp.shape(view).loops.len();
+            indices.sort_unstable();
+            indices.dedup();
+            let Some(points) = loop_mut(&mut self.bp, view, l) else {
+                continue;
+            };
+            if points.len() - indices.len().min(points.len()) >= 3 {
+                for i in indices.into_iter().rev() {
+                    if i < points.len() {
+                        points.remove(i);
+                    }
+                }
+            } else if l >= own {
+                self.bp.details.remove(l - own);
+            } else if l > 0 {
+                self.bp.shape_mut(view).loops.remove(l);
+            } else {
+                for i in indices.into_iter().rev() {
+                    if points.len() > 3 && i < points.len() {
+                        points.remove(i);
+                    }
+                }
+            }
+        }
+        self.multi.clear();
+        self.selected = None;
+        self.outline = None;
+    }
+
+    /// What measurements apply to: two things (the distance between them,
+    /// the second one moves) or one thing (its place on the paper).
+    fn picked(&self) -> Vec<Thing> {
+        let as_thing = |(v, l, i): PointRef| {
+            if i >= CENTRE {
+                Thing::Outline(v, l)
+            } else {
+                Thing::Point(v, l, i)
+            }
+        };
+        let things: Vec<Thing> = if let [a, b] = self.multi[..] {
+            vec![as_thing(a), as_thing(b)]
+        } else if self.multi.len() > 2 {
+            Vec::new()
+        } else if let (Some(a), Some(b)) = (self.outline, self.second) {
+            vec![Thing::Outline(a.0, a.1), Thing::Outline(b.0, b.1)]
+        } else if let Some(point) = self.selected {
+            vec![as_thing(point)]
+        } else if let Some((v, l)) = self.outline.filter(|o| o.1 > 0) {
+            vec![Thing::Outline(v, l)]
+        } else {
+            Vec::new()
+        };
+        let same_view = things.windows(2).all(|w| w[0].view() == w[1].view());
+        if same_view && things.iter().all(|t| thing_pos(&self.bp, *t).is_some()) {
+            things
+        } else {
+            Vec::new()
+        }
+    }
+
     pub fn is_slicing(&self) -> bool {
         self.slicing.is_some()
     }
@@ -314,6 +402,72 @@ fn loop_mut(bp: &mut Blueprint, view: View, index: usize) -> Option<&mut Vec<[f3
 
 /// How far a detail found in a photo is raised to begin with.
 const DETAIL_RAISE: f32 = 1.5;
+
+/// Something a measurement can be taken from: a point, or a whole outline
+/// (measured at its middle).
+#[derive(Clone, Copy, PartialEq)]
+enum Thing {
+    Point(View, usize, usize),
+    Outline(View, usize),
+}
+
+impl Thing {
+    fn view(self) -> View {
+        match self {
+            Thing::Point(v, ..) | Thing::Outline(v, _) => v,
+        }
+    }
+}
+
+/// Where a thing is in its drawing, in mm from the bottom left.
+fn thing_pos(bp: &Blueprint, thing: Thing) -> Option<[f32; 2]> {
+    let size = bp.view_size(thing.view());
+    let loops = all_loops(bp, thing.view()).loops;
+    match thing {
+        Thing::Point(_, l, i) => loops
+            .get(l)?
+            .get(i)
+            .map(|p| [p[0] * size[0], p[1] * size[1]]),
+        Thing::Outline(_, l) => {
+            let outline = loops.get(l)?;
+            if let Some((c, _)) = gc_blueprint::tidy::as_circle(outline, size) {
+                return Some(c);
+            }
+            let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+            for p in outline {
+                for k in 0..2 {
+                    lo[k] = lo[k].min(p[k] * size[k]);
+                    hi[k] = hi[k].max(p[k] * size[k]);
+                }
+            }
+            Some([(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0])
+        }
+    }
+}
+
+/// Move a thing by `delta` mm, stopping at the edge of the paper.
+fn move_thing(bp: &mut Blueprint, thing: Thing, delta: [f32; 2]) {
+    let size = bp.view_size(thing.view());
+    let (mut dx, mut dy) = (delta[0] / size[0], delta[1] / size[1]);
+    match thing {
+        Thing::Point(view, l, i) => {
+            if let Some(p) = loop_mut(bp, view, l).and_then(|o| o.get_mut(i)) {
+                *p = [(p[0] + dx).clamp(0.0, 1.0), (p[1] + dy).clamp(0.0, 1.0)];
+            }
+        }
+        Thing::Outline(view, l) => {
+            if let Some(points) = loop_mut(bp, view, l) {
+                for q in points.iter() {
+                    dx = dx.clamp(-q[0], 1.0 - q[0]);
+                    dy = dy.clamp(-q[1], 1.0 - q[1]);
+                }
+                for q in points.iter_mut() {
+                    *q = [q[0] + dx, q[1] + dy];
+                }
+            }
+        }
+    }
+}
 
 const STEPS: [&str; 5] = ["Photo", "Shape", "Details", "Size", "Print"];
 
@@ -484,7 +638,8 @@ impl App {
         let Some(session) = &mut self.blueprint else {
             return;
         };
-        let coarse = session.drag.is_some() || session.drag_whole.is_some();
+        let coarse =
+            session.drag.is_some() || session.drag_whole.is_some() || session.drag_multi.is_some();
         if session
             .built
             .as_ref()
@@ -663,8 +818,26 @@ impl App {
             }
         } else if cmd && pressed(egui::Key::Y) {
             session.redo();
+        } else if cmd && pressed(egui::Key::A) {
+            // Every point of the drawing on screen (circles keep their handles).
+            let view = session.shown;
+            let size = session.bp.view_size(view);
+            session.multi.clear();
+            for (l, outline) in session.bp.shape(view).loops.iter().enumerate() {
+                if gc_blueprint::tidy::as_circle(outline, size).is_none() {
+                    session
+                        .multi
+                        .extend((0..outline.len()).map(|i| (view, l, i)));
+                }
+            }
+        } else if pressed(egui::Key::Escape) {
+            session.multi.clear();
+            session.selected = None;
         } else if pressed(egui::Key::Delete) || pressed(egui::Key::Backspace) {
-            if let Some(point) = session.selected {
+            if session.multi.len() > 1 {
+                session.checkpoint();
+                session.remove_selected_points();
+            } else if let Some(point) = session.selected {
                 session.checkpoint();
                 session.remove_point(point);
             }
@@ -900,7 +1073,7 @@ impl App {
             1 => {
                 ui.heading("2. The shape");
                 ui.label("The blue line is the outside of the part.");
-                ui.weak("• Drag a point to move it\n• Click the line to add a point\n• Right-click a point to remove it");
+                ui.weak("• Drag a point to move it\n• Click the line to add a point\n• Right-click a point to remove it\n• Drag a box over empty space to select several points (Shift-click adds one), then drag one to move them all or press Delete");
                 ui.add_space(8.0);
                 let view = session.shown;
                 ui.strong(format!("Tidy the {} drawing", view.label().to_lowercase()));
@@ -1269,6 +1442,110 @@ impl App {
             }
         }
 
+        if session.multi.len() > 1 && (session.step == 1 || session.step == 2) {
+            ui.add_space(10.0);
+            ui.separator();
+            ui.strong(format!("{} points selected", session.multi.len()));
+            ui.weak("Drag one of them to move them all.");
+            ui.horizontal(|ui| {
+                if ui
+                    .button("Delete these points")
+                    .on_hover_text("Or press Delete")
+                    .clicked()
+                {
+                    session.remove_selected_points();
+                }
+                if ui
+                    .button("Deselect")
+                    .on_hover_text("Or press Esc")
+                    .clicked()
+                {
+                    session.multi.clear();
+                }
+            });
+        }
+
+        // Measurements, like dimensions in a CAD sketch.
+        let things = session.picked();
+        if session.step == 1 || session.step == 2 {
+            let positions: Vec<[f32; 2]> = things
+                .iter()
+                .filter_map(|t| thing_pos(&session.bp, *t))
+                .collect();
+            let number = |ui: &mut egui::Ui, label: &str, value: &mut f32| -> bool {
+                ui.label(label);
+                let changed = ui
+                    .add(
+                        egui::DragValue::new(value)
+                            .speed(0.1)
+                            .suffix(" mm")
+                            .min_decimals(1)
+                            .max_decimals(2),
+                    )
+                    .changed();
+                ui.end_row();
+                changed
+            };
+            match positions[..] {
+                [a, b] => {
+                    ui.add_space(10.0);
+                    ui.separator();
+                    ui.strong("Distance between the two");
+                    ui.weak("Type a number; the second one you picked moves.");
+                    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                    let d = (dx * dx + dy * dy).sqrt();
+                    let mut delta = None;
+                    egui::Grid::new("bp-distance")
+                        .num_columns(2)
+                        .spacing([14.0, 6.0])
+                        .show(ui, |ui| {
+                            let mut straight = d;
+                            if number(ui, "Straight", &mut straight) && d > 0.01 {
+                                let k = straight.max(0.0) / d - 1.0;
+                                delta = Some([dx * k, dy * k]);
+                            }
+                            let mut across = dx.abs();
+                            if number(ui, "Across", &mut across) {
+                                let sign = if dx < 0.0 { -1.0 } else { 1.0 };
+                                delta = Some([sign * across.max(0.0) - dx, 0.0]);
+                            }
+                            let mut up = dy.abs();
+                            if number(ui, "Up and down", &mut up) {
+                                let sign = if dy < 0.0 { -1.0 } else { 1.0 };
+                                delta = Some([0.0, sign * up.max(0.0) - dy]);
+                            }
+                        });
+                    if let Some(delta) = delta {
+                        move_thing(&mut session.bp, things[1], delta);
+                    }
+                }
+                [a] => {
+                    ui.add_space(10.0);
+                    ui.separator();
+                    ui.strong("Where it is");
+                    let mut delta = None;
+                    egui::Grid::new("bp-place")
+                        .num_columns(2)
+                        .spacing([14.0, 6.0])
+                        .show(ui, |ui| {
+                            let mut x = a[0];
+                            if number(ui, "From the left edge", &mut x) {
+                                delta = Some([x - a[0], 0.0]);
+                            }
+                            let mut y = a[1];
+                            if number(ui, "From the bottom edge", &mut y) {
+                                delta = Some([0.0, y - a[1]]);
+                            }
+                        });
+                    if let Some(delta) = delta {
+                        move_thing(&mut session.bp, things[0], delta);
+                    }
+                    ui.weak("Shift-click a second shape (or select two points) to set the distance between them.");
+                }
+                _ => {}
+            }
+        }
+
         // Tools for the outline that is selected in the drawing.
         let chosen = session
             .outline
@@ -1348,33 +1625,6 @@ impl App {
                 session.selected = None;
                 session.outline = None;
             }
-            if let Some((v, o, index)) = session.selected.filter(|s| s.0 == view && s.1 == l) {
-                if let Some(p) = current.get(index).copied() {
-                    ui.horizontal(|ui| {
-                        ui.label("Selected point");
-                        let mut mm = [p[0] * size[0], p[1] * size[1]];
-                        let a = ui.add(
-                            egui::DragValue::new(&mut mm[0])
-                                .speed(0.1)
-                                .range(0.0..=size[0])
-                                .suffix(" mm"),
-                        );
-                        let b = ui.add(
-                            egui::DragValue::new(&mut mm[1])
-                                .speed(0.1)
-                                .range(0.0..=size[1])
-                                .suffix(" mm"),
-                        );
-                        if a.changed() || b.changed() {
-                            if let Some(point) =
-                                loop_mut(&mut session.bp, v, o).and_then(|pts| pts.get_mut(index))
-                            {
-                                *point = [mm[0] / size[0], mm[1] / size[1]];
-                            }
-                        }
-                    });
-                }
-            }
         }
 
         // Back / Next.
@@ -1404,6 +1654,7 @@ impl App {
             if session.undo.last() != Some(&before)
                 && session.drag.is_none()
                 && session.drag_whole.is_none()
+                && session.drag_multi.is_none()
             {
                 session.undo.push(before);
                 session.redo.clear();
@@ -1492,6 +1743,7 @@ impl App {
                             if ui.selectable_label(session.shown == view, label).clicked() {
                                 session.shown = view;
                                 session.selected = None;
+                                session.multi.clear();
                                 session.outline = None;
                             }
                         }
@@ -1839,19 +2091,42 @@ impl App {
                         span(&shape_now.loops[a]).total_cmp(&span(&shape_now.loops[b]))
                     })
             });
+        let adding = ui.input(|i| i.modifiers.shift || i.modifiers.command);
         if response.drag_started() || response.clicked() {
             if let Some((l, i)) = hover_handle {
-                if response.drag_started() {
+                let me = (view, l, i);
+                let in_group = session.multi.len() > 1 && session.multi.contains(&me);
+                if response.clicked() && adding && i < CENTRE {
+                    // Shift-click adds a point to the selection, or takes it out.
+                    if let Some(at) = session.multi.iter().position(|p| *p == me) {
+                        session.multi.remove(at);
+                    } else {
+                        if session.multi.is_empty() {
+                            session
+                                .multi
+                                .extend(session.selected.filter(|s| s.0 == view && s.2 < CENTRE));
+                        }
+                        session.multi.push(me);
+                    }
+                } else if response.drag_started() && in_group {
+                    // Dragging one of the selected points moves them all.
                     session.checkpoint();
-                    session.drag = Some((view, l, i));
+                    session.drag_multi = pointer.map(|at| (view, from_screen(at)));
+                } else {
+                    if response.drag_started() {
+                        session.checkpoint();
+                        session.drag = Some(me);
+                    }
+                    session.multi.clear();
                 }
-                session.selected = Some((view, l, i));
+                session.selected = Some(me);
                 session.outline = Some((view, l));
             } else if let Some((l, i, p)) = hover_edge {
                 session.checkpoint();
                 if let Some(points) = loop_mut(&mut session.bp, view, l) {
                     points.insert(i, p);
                 }
+                session.multi.clear();
                 session.selected = Some((view, l, i));
                 session.outline = Some((view, l));
                 if response.drag_started() {
@@ -1859,16 +2134,92 @@ impl App {
                 }
             } else if let (Some(l), Some(at)) = (hover_inside, pointer) {
                 // Inside a hole or detail: select it, and move it when dragged.
+                session.multi.clear();
                 session.selected = None;
-                session.outline = Some((view, l));
+                let first = session
+                    .outline
+                    .filter(|o| o.0 == view && o.1 != l && o.1 > 0);
+                if let (true, Some(_)) = (response.clicked() && adding, first) {
+                    // Shift-click a second shape: measure between the two.
+                    session.second = Some((view, l));
+                } else {
+                    session.outline = Some((view, l));
+                    session.second = None;
+                }
                 if response.drag_started() {
                     session.checkpoint();
                     session.drag_whole = Some((view, l, from_screen(at)));
                 }
+            } else if response.drag_started() && pointer.is_some() {
+                // Empty paper: pull a box around the points to select.
+                if !adding {
+                    session.multi.clear();
+                }
+                let start = ui.input(|i| i.pointer.press_origin()).or(pointer);
+                session.band = start.map(|at| (view, at));
+                session.selected = None;
             } else if response.clicked() {
+                session.multi.clear();
                 session.selected = None;
                 session.outline = None;
+                session.second = None;
             }
+        }
+        if let (Some((v, start)), Some(at)) = (session.band, response.interact_pointer_pos()) {
+            if v == view {
+                let band = egui::Rect::from_two_pos(start, at);
+                painter.rect(
+                    band,
+                    0.0,
+                    visuals.selection.bg_fill.gamma_multiply(0.25),
+                    egui::Stroke::new(1.0, visuals.selection.bg_fill),
+                    egui::StrokeKind::Inside,
+                );
+                if response.drag_stopped() {
+                    for (l, outline) in shape_now.loops.iter().enumerate() {
+                        if (l > 0 && active != Some(l))
+                            || gc_blueprint::tidy::as_circle(outline, size).is_some()
+                        {
+                            continue;
+                        }
+                        for (i, p) in outline.iter().enumerate() {
+                            if band.contains(to_screen(*p))
+                                && !session.multi.contains(&(view, l, i))
+                            {
+                                session.multi.push((view, l, i));
+                            }
+                        }
+                    }
+                    if let [only] = session.multi[..] {
+                        session.selected = Some(only);
+                        session.outline = Some((only.0, only.1));
+                    }
+                }
+            }
+        }
+        if let (Some((v, last)), Some(at)) = (session.drag_multi, response.interact_pointer_pos()) {
+            if v == view && response.dragged() {
+                let now = from_screen(at);
+                let (mut dx, mut dy) = (now[0] - last[0], now[1] - last[1]);
+                let chosen: Vec<PointRef> = session.multi.clone();
+                // Stop at the edge of the paper instead of squashing the group.
+                for &(pv, l, i) in &chosen {
+                    if let Some(q) = loop_mut(&mut session.bp, pv, l).and_then(|o| o.get(i)) {
+                        dx = dx.clamp(-q[0], 1.0 - q[0]);
+                        dy = dy.clamp(-q[1], 1.0 - q[1]);
+                    }
+                }
+                for &(pv, l, i) in &chosen {
+                    if let Some(q) = loop_mut(&mut session.bp, pv, l).and_then(|o| o.get_mut(i)) {
+                        *q = [q[0] + dx, q[1] + dy];
+                    }
+                }
+                session.drag_multi = Some((view, now));
+            }
+        }
+        if response.drag_stopped() {
+            session.band = None;
+            session.drag_multi = None;
         }
         if let (Some((v, l, i)), Some(at)) = (session.drag, response.interact_pointer_pos()) {
             if v == view && response.dragged() {
@@ -2001,7 +2352,8 @@ impl App {
                 if l > 0 && !chosen {
                     break;
                 }
-                let selected = session.selected == Some((view, l, i));
+                let selected =
+                    session.selected == Some((view, l, i)) || session.multi.contains(&(view, l, i));
                 let hot = selected || (hover_handle == Some((l, i)) && response.hovered());
                 let radius = if hot {
                     7.0
@@ -2031,6 +2383,46 @@ impl App {
                     egui::FontId::proportional(12.0),
                     stroke.color,
                 );
+            }
+        }
+        // Measurements for what is selected.
+        let things = session.picked();
+        if things.first().is_some_and(|t| t.view() == view) {
+            let dim = egui::Stroke::new(1.0, visuals.strong_text_color());
+            let font = egui::FontId::proportional(12.0);
+            let at = |m: [f32; 2]| to_screen([m[0] / size[0], m[1] / size[1]]);
+            let label = |pos: egui::Pos2, text: String| {
+                let galley =
+                    painter.layout_no_wrap(text, font.clone(), visuals.strong_text_color());
+                let rect = egui::Rect::from_center_size(pos, galley.size() + egui::vec2(8.0, 4.0));
+                painter.rect_filled(rect, 3.0, visuals.extreme_bg_color.gamma_multiply(0.9));
+                painter.galley(
+                    rect.min + egui::vec2(4.0, 2.0),
+                    galley,
+                    visuals.strong_text_color(),
+                );
+            };
+            let positions: Vec<[f32; 2]> = things
+                .iter()
+                .filter_map(|t| thing_pos(&session.bp, *t))
+                .collect();
+            match positions[..] {
+                [a, b] => {
+                    let d = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
+                    painter.line_segment([at(a), at(b)], dim);
+                    painter.circle_filled(at(a), 3.0, dim.color);
+                    painter.circle_filled(at(b), 3.0, dim.color);
+                    label(at(a) + (at(b) - at(a)) * 0.5, format!("{d:.1} mm"));
+                }
+                [a] => {
+                    let faint =
+                        egui::Stroke::new(1.0, visuals.strong_text_color().gamma_multiply(0.5));
+                    painter.line_segment([at([0.0, a[1]]), at(a)], faint);
+                    painter.line_segment([at([a[0], 0.0]), at(a)], faint);
+                    label(at([a[0] / 2.0, a[1]]), format!("{:.1}", a[0]));
+                    label(at([a[0], a[1] / 2.0]), format!("{:.1}", a[1]));
+                }
+                _ => {}
             }
         }
         if let (Some((_, _, p)), true) = (hover_edge, response.hovered()) {
