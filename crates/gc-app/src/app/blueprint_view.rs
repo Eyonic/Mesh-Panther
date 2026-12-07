@@ -759,6 +759,30 @@ impl App {
                         {
                             new_shape = Some(session.bp.shape(view).mirrored());
                         }
+                        if ui
+                            .small_button("Smooth")
+                            .on_hover_text("Round the corners of every outline in this drawing")
+                            .clicked()
+                        {
+                            let mut shape = session.bp.shape(view).clone();
+                            for outline in &mut shape.loops {
+                                *outline = gc_blueprint::tidy::smooth(outline);
+                            }
+                            new_shape = Some(shape);
+                        }
+                        if ui
+                            .small_button("Fewer points")
+                            .on_hover_text(
+                                "Drop the points that matter least; click again for fewer",
+                            )
+                            .clicked()
+                        {
+                            let mut shape = session.bp.shape(view).clone();
+                            for outline in &mut shape.loops {
+                                *outline = gc_blueprint::tidy::fewer_points(outline);
+                            }
+                            new_shape = Some(shape);
+                        }
                         if ui.small_button("Add hole").clicked() {
                             let mut shape = session.bp.shape(view).clone();
                             shape
@@ -783,6 +807,72 @@ impl App {
                         session.selected = None;
                     }
                     ui.add_space(4.0);
+                }
+                if let Some((view, outline, _)) = session.selected {
+                    if let Some(current) = all_loops(&session.bp, view).loops.get(outline).cloned()
+                    {
+                        use gc_blueprint::tidy;
+                        let own = session.bp.shape(view).loops.len();
+                        let size = session.bp.view_size(view);
+                        let mut replacement = None;
+                        let mut delete = false;
+                        ui.separator();
+                        ui.label(format!("Selected outline ({} points)", current.len()));
+                        ui.horizontal_wrapped(|ui| {
+                            if ui
+                                .small_button("Smooth")
+                                .on_hover_text("Round its corners")
+                                .clicked()
+                            {
+                                replacement = Some(tidy::smooth(&current));
+                            }
+                            if ui
+                                .small_button("Fewer points")
+                                .on_hover_text("Drop the points that matter least")
+                                .clicked()
+                            {
+                                replacement = Some(tidy::fewer_points(&current));
+                            }
+                            if ui
+                                .small_button("Circle")
+                                .on_hover_text("A plain circle of the same size")
+                                .clicked()
+                            {
+                                replacement = Some(tidy::circle(&current, size));
+                            }
+                            if ui
+                                .small_button("Oval")
+                                .on_hover_text("An oval filling the same box")
+                                .clicked()
+                            {
+                                replacement = Some(tidy::oval(&current));
+                            }
+                            if ui
+                                .small_button("Box")
+                                .on_hover_text("A rectangle around it")
+                                .clicked()
+                            {
+                                replacement = Some(tidy::rectangle(&current));
+                            }
+                            if outline > 0 && ui.small_button("Remove outline").clicked() {
+                                delete = true;
+                            }
+                        });
+                        if let Some(new) = replacement {
+                            if let Some(points) = loop_mut(&mut session.bp, view, outline) {
+                                *points = new;
+                            }
+                            session.selected = Some((view, outline, 0));
+                        }
+                        if delete {
+                            if outline >= own {
+                                session.bp.details.remove(outline - own);
+                            } else {
+                                session.bp.shape_mut(view).loops.remove(outline);
+                            }
+                            session.selected = None;
+                        }
+                    }
                 }
                 if let Some((view, outline, index)) = session.selected {
                     let size = session.bp.view_size(view);
@@ -840,10 +930,15 @@ impl App {
                 ));
                 let mut remove = None;
                 let mut all: Option<f32> = None;
+                let detail_size = session.bp.view_size(session.bp.detail_view);
                 for (i, detail) in session.bp.details.iter_mut().enumerate() {
                     ui.horizontal(|ui| {
                         ui.label(format!("{}", i + 1));
                         ui.add(egui::DragValue::new(&mut detail.raise).speed(0.1).range(-50.0..=50.0).suffix(" mm"));
+                        ui.weak(format!("{} points", detail.outline.len()));
+                        if ui.small_button("Circle").on_hover_text("Replace by a plain circle of the same size").clicked() {
+                            detail.outline = gc_blueprint::tidy::circle(&detail.outline, detail_size);
+                        }
                         if ui.small_button("Remove").clicked() {
                             remove = Some(i);
                         }
@@ -861,6 +956,11 @@ impl App {
                         });
                     }
                     if !session.bp.details.is_empty() {
+                        if ui.small_button("All circles").clicked() {
+                            for detail in &mut session.bp.details {
+                                detail.outline = gc_blueprint::tidy::circle(&detail.outline, detail_size);
+                            }
+                        }
                         if ui.small_button("All raised").clicked() {
                             all = Some(DETAIL_RAISE);
                         }

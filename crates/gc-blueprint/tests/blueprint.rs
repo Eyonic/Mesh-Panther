@@ -223,6 +223,48 @@ fn the_blueprint_survives_a_trip_through_gcode() {
 }
 
 #[test]
+fn outlines_can_be_made_simpler() {
+    // A lumpy 40-point blob, 30 x 20 mm.
+    let size = [30.0, 20.0];
+    let blob: Vec<[f32; 2]> = (0..40)
+        .map(|i| {
+            let a = i as f32 / 40.0 * std::f32::consts::TAU;
+            let r = 0.2 + 0.03 * (a * 7.0).sin();
+            [0.5 + r * a.cos() * 20.0 / 30.0, 0.5 + r * a.sin()]
+        })
+        .collect();
+    let fewer = tidy::fewer_points(&blob);
+    assert_eq!(fewer.len(), 27);
+    assert_eq!(
+        tidy::fewer_points(&[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]).len(),
+        3
+    );
+
+    let circle = tidy::circle(&blob, size);
+    assert!(tidy::roundness(&circle, size) > 0.99);
+    assert!(tidy::roundness(&blob, size) < 0.97);
+    // A true circle in mm although the view is not square, of the same area.
+    let n = circle.len() as f32;
+    let mid = [
+        circle.iter().map(|p| p[0]).sum::<f32>() / n,
+        circle.iter().map(|p| p[1]).sum::<f32>() / n,
+    ];
+    let radii: Vec<f32> = circle
+        .iter()
+        .map(|p| (((p[0] - mid[0]) * 30.0).powi(2) + ((p[1] - mid[1]) * 20.0).powi(2)).sqrt())
+        .collect();
+    let (lo, hi) = radii
+        .iter()
+        .fold((f32::MAX, f32::MIN), |(lo, hi), r| (lo.min(*r), hi.max(*r)));
+    assert!(hi - lo < 0.02 && (lo - 4.0).abs() < 0.2, "{lo} .. {hi}");
+    assert!((mid[0] - 0.5).abs() < 0.02 && (mid[1] - 0.5).abs() < 0.02);
+
+    assert_eq!(tidy::rectangle(&blob).len(), 4);
+    assert_eq!(tidy::smooth(&tidy::rectangle(&blob)).len(), 8);
+    assert_eq!(tidy::oval(&blob).len(), 32);
+}
+
+#[test]
 fn mirroring_makes_the_drawing_symmetric() {
     let lopsided = Shape {
         loops: vec![vec![[0.0, 0.0], [0.9, 0.0], [0.7, 1.0], [0.2, 1.0]]],

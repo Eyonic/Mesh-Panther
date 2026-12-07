@@ -1,0 +1,133 @@
+//! Making an outline simpler: fewer points, smoother corners, or replaced
+//! by a plain circle, oval or box of the same size.
+
+use crate::Point;
+
+fn area2(o: &[Point]) -> f32 {
+    let n = o.len();
+    (0..n)
+        .map(|i| o[i][0] * o[(i + 1) % n][1] - o[(i + 1) % n][0] * o[i][1])
+        .sum()
+}
+
+fn bounds(o: &[Point]) -> (Point, Point) {
+    o.iter()
+        .fold(([f32::MAX; 2], [f32::MIN; 2]), |(mut lo, mut hi), p| {
+            for k in 0..2 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+            (lo, hi)
+        })
+}
+
+fn clamp(p: Point) -> Point {
+    [p[0].clamp(0.0, 1.0), p[1].clamp(0.0, 1.0)]
+}
+
+/// Remove the points that matter least until about two thirds are left
+/// (never fewer than three). Each point's weight is the area of the
+/// triangle it makes with its neighbours.
+pub fn fewer_points(outline: &[Point]) -> Vec<Point> {
+    let mut o = outline.to_vec();
+    let target = ((o.len() * 2).div_ceil(3)).max(3);
+    while o.len() > target {
+        let n = o.len();
+        let weight = |i: usize| {
+            let (a, b, c) = (o[(i + n - 1) % n], o[i], o[(i + 1) % n]);
+            ((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])).abs()
+        };
+        let least = (0..n)
+            .min_by(|&a, &b| weight(a).total_cmp(&weight(b)))
+            .unwrap_or(0);
+        o.remove(least);
+    }
+    o
+}
+
+/// Round every corner by cutting it (each pass doubles the points, up to
+/// about 200).
+pub fn smooth(outline: &[Point]) -> Vec<Point> {
+    let n = outline.len();
+    if !(3..=100).contains(&n) {
+        // Already fine-grained: average each point with its neighbours.
+        return (0..n)
+            .map(|i| {
+                let (a, b, c) = (outline[(i + n - 1) % n], outline[i], outline[(i + 1) % n]);
+                [
+                    0.25 * a[0] + 0.5 * b[0] + 0.25 * c[0],
+                    0.25 * a[1] + 0.5 * b[1] + 0.25 * c[1],
+                ]
+            })
+            .collect();
+    }
+    let mut out = Vec::with_capacity(n * 2);
+    for i in 0..n {
+        let (a, b) = (outline[i], outline[(i + 1) % n]);
+        out.push([0.75 * a[0] + 0.25 * b[0], 0.75 * a[1] + 0.25 * b[1]]);
+        out.push([0.25 * a[0] + 0.75 * b[0], 0.25 * a[1] + 0.75 * b[1]]);
+    }
+    out
+}
+
+/// A true circle (in millimetres) with the same middle and area. `size` is
+/// the view's width and height in mm.
+pub fn circle(outline: &[Point], size: [f32; 2]) -> Vec<Point> {
+    let mm: Vec<Point> = outline
+        .iter()
+        .map(|p| [p[0] * size[0], p[1] * size[1]])
+        .collect();
+    let (lo, hi) = bounds(&mm);
+    let centre = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+    let radius = (area2(&mm).abs() / 2.0 / std::f32::consts::PI)
+        .sqrt()
+        .max(0.2);
+    ring(centre, [radius, radius])
+        .into_iter()
+        .map(|p| clamp([p[0] / size[0], p[1] / size[1]]))
+        .collect()
+}
+
+/// An oval that fills the outline's box.
+pub fn oval(outline: &[Point]) -> Vec<Point> {
+    let (lo, hi) = bounds(outline);
+    ring(
+        [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0],
+        [(hi[0] - lo[0]) / 2.0, (hi[1] - lo[1]) / 2.0],
+    )
+}
+
+/// The outline's box.
+pub fn rectangle(outline: &[Point]) -> Vec<Point> {
+    let (lo, hi) = bounds(outline);
+    vec![lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]]
+}
+
+pub(crate) fn ring(centre: Point, radius: Point) -> Vec<Point> {
+    let n = 32;
+    (0..n)
+        .map(|i| {
+            let a = i as f32 / n as f32 * std::f32::consts::TAU;
+            [
+                centre[0] + radius[0] * a.cos(),
+                centre[1] + radius[1] * a.sin(),
+            ]
+        })
+        .collect()
+}
+
+/// How round an outline is, in mm: 1 for a circle, less for anything else.
+pub fn roundness(outline: &[Point], size: [f32; 2]) -> f32 {
+    let mm: Vec<Point> = outline
+        .iter()
+        .map(|p| [p[0] * size[0], p[1] * size[1]])
+        .collect();
+    let n = mm.len();
+    let around: f32 = (0..n)
+        .map(|i| {
+            ((mm[i][0] - mm[(i + 1) % n][0]).powi(2) + (mm[i][1] - mm[(i + 1) % n][1]).powi(2))
+                .sqrt()
+        })
+        .sum();
+    2.0 * std::f32::consts::PI * area2(&mm).abs() / (around * around).max(1e-9)
+}

@@ -509,7 +509,21 @@ fn details(
             .sum();
         let compact =
             4.0 * std::f32::consts::PI * area(&simple).abs() / (around * around).max(1e-6);
-        if n >= 3 && compact > 0.3 {
+        if n >= 3 && compact > 0.82 {
+            // Round enough to be meant as a circle (a lens, a button).
+            let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+            for q in &simple {
+                for k in 0..2 {
+                    lo[k] = lo[k].min(q[k]);
+                    hi[k] = hi[k].max(q[k]);
+                }
+            }
+            let r = (area(&simple).abs() / std::f32::consts::PI).sqrt();
+            result.push(crate::tidy::ring(
+                [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0],
+                [r, r],
+            ));
+        } else if n >= 3 && compact > 0.3 {
             result.push(simple);
         }
     }

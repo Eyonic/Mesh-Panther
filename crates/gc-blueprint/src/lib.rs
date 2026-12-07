@@ -8,6 +8,7 @@
 
 mod embed;
 mod solid;
+pub mod tidy;
 mod trace;
 
 use serde::{Deserialize, Serialize};
