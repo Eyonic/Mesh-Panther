@@ -248,6 +248,12 @@ impl App {
             self.blueprint.as_mut().unwrap().lay_flat();
             self.pending_fit = true;
         }
+        if frames == 7 {
+            // In blueprint mode, --line picks the step of the guide.
+            if let Some(step) = self.selftest.as_ref().unwrap().opts.line {
+                self.blueprint.as_mut().unwrap().set_step(step);
+            }
+        }
         if frames == 6 {
             let (width, thickness) = {
                 let o = &self.selftest.as_ref().unwrap().opts;

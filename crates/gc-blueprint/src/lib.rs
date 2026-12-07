@@ -286,7 +286,7 @@ impl Blueprint {
         self.details.retain(|d| d.outline.len() >= 3);
         for detail in &mut self.details {
             detail.raise = if detail.raise.is_finite() {
-                detail.raise.clamp(-50.0, 50.0)
+                detail.raise.clamp(-1000.0, 50.0)
             } else {
                 0.0
             };

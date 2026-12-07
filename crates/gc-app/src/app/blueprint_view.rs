@@ -10,7 +10,7 @@ use gc_blueprint::{Blueprint, Build, Detail, Mesh, Shape, TraceOptions, View};
 use super::{App, DialogPurpose};
 
 const PICTURES: [&str; 6] = ["png", "jpg", "jpeg", "webp", "bmp", "gif"];
-const HANDLE_REACH: f32 = 10.0;
+const HANDLE_REACH: f32 = 12.0;
 const EDGE_REACH: f32 = 7.0;
 /// Density used for the weight shown (PLA).
 const DENSITY: f64 = 1.24;
@@ -55,6 +55,14 @@ pub struct Session {
     redo: Vec<Blueprint>,
     drag: Option<PointRef>,
     selected: Option<PointRef>,
+    /// The outline being worked on: view and index in `all_loops`.
+    outline: Option<(View, usize)>,
+    /// A hole or detail being moved as a whole, with the last mouse position.
+    drag_whole: Option<(View, usize, [f32; 2])>,
+    /// Which step of the guide is open (0..STEPS.len()).
+    step: usize,
+    /// The drawing shown large.
+    shown: View,
     /// What the mesh on screen was built from, and how finely.
     built: Option<(Blueprint, bool)>,
     mesh: Mesh,
@@ -76,6 +84,10 @@ impl Session {
             redo: Vec::new(),
             drag: None,
             selected: None,
+            outline: None,
+            drag_whole: None,
+            step: 0,
+            shown: View::Front,
             built: None,
             mesh: Mesh::default(),
             slice: SliceSettings {
@@ -134,6 +146,8 @@ impl Session {
         } else {
             View::Top
         };
+        self.shown = bp.detail_view;
+        self.outline = None;
         if let Some(photo) = &mut self.photo {
             photo.view = match photo.view {
                 View::Front => View::Top,
@@ -166,6 +180,11 @@ impl Session {
             }
         }
         bp.sanitize();
+    }
+
+    /// Open step `n` (1-based) of the guide.
+    pub fn set_step(&mut self, n: usize) {
+        self.step = n.clamp(1, STEPS.len()) - 1;
     }
 
     pub fn is_slicing(&self) -> bool {
@@ -215,6 +234,44 @@ fn loop_mut(bp: &mut Blueprint, view: View, index: usize) -> Option<&mut Vec<[f3
 
 /// How far a detail found in a photo is raised to begin with.
 const DETAIL_RAISE: f32 = 1.5;
+
+const STEPS: [&str; 5] = ["Photo", "Shape", "Details", "Size", "Print"];
+
+/// What a detail does to the surface.
+#[derive(Clone, Copy, PartialEq)]
+enum DetailKind {
+    Raised,
+    Flat,
+    Sunk,
+    Hole,
+}
+
+/// A pocket this deep goes through any part.
+const THROUGH: f32 = -1000.0;
+
+fn detail_kind(raise: f32) -> DetailKind {
+    if raise > 0.0 {
+        DetailKind::Raised
+    } else if raise == 0.0 {
+        DetailKind::Flat
+    } else if raise <= THROUGH / 2.0 {
+        DetailKind::Hole
+    } else {
+        DetailKind::Sunk
+    }
+}
+
+/// Size of an outline's box, to pick the innermost of nested shapes.
+fn span(outline: &[[f32; 2]]) -> f32 {
+    let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+    for p in outline {
+        for k in 0..2 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    (hi[0] - lo[0]) * (hi[1] - lo[1])
+}
 
 fn find_slicer() -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
@@ -311,6 +368,7 @@ impl App {
             Ok(()) => {
                 // A sensible first guess for the thickness.
                 session.bp.depth = (session.bp.width.min(session.bp.height) * 0.4).max(2.0);
+                session.shown = View::Front;
                 self.error = None;
                 self.enter_blueprint(session);
                 self.say("Traced the photo. Drag the points to correct the drawing.");
@@ -338,7 +396,7 @@ impl App {
         let Some(session) = &mut self.blueprint else {
             return;
         };
-        let coarse = session.drag.is_some();
+        let coarse = session.drag.is_some() || session.drag_whole.is_some();
         if session
             .built
             .as_ref()
@@ -531,7 +589,7 @@ impl App {
         let has_doc = self.doc.is_some();
         ui.horizontal(|ui| {
             let back = if has_doc {
-                "← Back to the G-code"
+                "< Back to the G-code"
             } else {
                 "Close the blueprint"
             };
@@ -581,409 +639,416 @@ impl App {
         });
     }
 
-    /// The settings column of the blueprint screen.
+    /// The guide column of the blueprint screen: five steps, one open at a time.
     pub(super) fn blueprint_panel(&mut self, ui: &mut egui::Ui) {
+        use gc_blueprint::tidy;
         let Some(mut session) = self.blueprint.take() else {
             return;
         };
         let before = session.bp.clone();
         let mut error = None;
-        let mut pick_photo: Option<View> = None;
+        let mut pick_photo: Option<Option<View>> = None;
         let mut save_stl = false;
         let mut make_gcode = false;
-        let mut flip_fit = false;
+        let mut refit = false;
+        let bed = self.bed;
 
-        ui.heading("Blueprint");
-        ui.weak("Drag a point to move it. Click a line to add a point. Right-click a point to remove it.");
-        ui.add_space(6.0);
-
-        egui::CollapsingHeader::new("Photo").default_open(true).show(ui, |ui| {
-            match &session.photo {
-                Some(photo) => {
-                    let name = photo.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    ui.label(format!("{name}, traced into the {} drawing", photo.view.label().to_lowercase()));
-                    // A part lying on a table was photographed from above.
-                    if photo.view != View::Side && session.bp.build == Build::Views {
-                        let mut from_above = photo.view == View::Top;
-                        ui.horizontal(|ui| {
-                            ui.label("Taken from");
-                            ui.radio_value(&mut from_above, false, "the front");
-                            ui.radio_value(&mut from_above, true, "above (part lies flat)");
-                        });
-                        if from_above != (photo.view == View::Top) {
-                            session.checkpoint();
-                            session.lay_flat();
-                            flip_fit = true;
-                        }
-                    }
-                    let Some(photo) = &session.photo else { return };
-                    let _ = photo;
-                    let old = session.trace;
-                    let mut auto = session.trace.threshold == 0.0;
-                    ui.checkbox(&mut auto, "Find the object automatically");
-                    if auto {
-                        session.trace.threshold = 0.0;
-                    } else {
-                        if session.trace.threshold == 0.0 {
-                            session.trace.threshold = 0.25;
-                        }
-                        ui.add(egui::Slider::new(&mut session.trace.threshold, 0.02..=0.9).text("sensitivity"))
-                            .on_hover_text("How different from the background a spot must be to belong to the object");
-                    }
-                    ui.add(egui::Slider::new(&mut session.trace.tolerance, 0.5..=12.0).text("simplify"))
-                        .on_hover_text("Higher gives fewer points, which is easier to edit");
-                    ui.checkbox(&mut session.trace.invert, "The object looks like the edge of the photo")
-                        .on_hover_text("Swap object and background");
-                    ui.checkbox(&mut session.trace.holes, "Keep holes");
-                    ui.checkbox(&mut session.show_photo, "Show the photo behind the drawing");
-                    if old != session.trace {
-                        // Tracing again replaces hand edits in that view,
-                        // so it goes on the undo list first.
-                        session.checkpoint();
-                        if let Err(e) = retrace(&mut session, false) {
-                            session.trace = old;
-                            error = Some(e);
-                        }
-                    }
-                }
-                None => {
-                    ui.weak("No photo. Pick one for a view below, or draw by hand.");
+        // Step buttons.
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for (i, name) in STEPS.iter().enumerate() {
+                if ui
+                    .selectable_label(session.step == i, format!("{}  {name}", i + 1))
+                    .clicked()
+                {
+                    session.step = i;
                 }
             }
         });
+        ui.separator();
+        let from_above = session.bp.detail_view == View::Top;
+        let turned = session.bp.build == Build::Turned;
+        let big = |ui: &mut egui::Ui, text: &str| {
+            ui.add_sized([ui.available_width(), 30.0], egui::Button::new(text))
+        };
 
-        egui::CollapsingHeader::new("Size")
-            .default_open(true)
-            .show(ui, |ui| {
+        match session.step {
+            // ---- 1. Photo ------------------------------------------------
+            0 => {
+                ui.heading("1. The photo");
+                match &session.photo {
+                    Some(photo) => {
+                        let name = photo
+                            .path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        ui.label(name);
+                    }
+                    None => {
+                        ui.label("No photo: this blueprint is drawn by hand.");
+                    }
+                }
+                if big(ui, "Choose another photo…").clicked() {
+                    pick_photo = Some(None);
+                }
+                ui.add_space(10.0);
+                if session.photo.is_some() && !turned {
+                    ui.strong("How was the photo taken?");
+                    let mut above = from_above;
+                    ui.radio_value(&mut above, true, "From above: the part lies flat")
+                        .on_hover_text(
+                            "For flat things: a bracket, a phone, a key. It is printed lying down.",
+                        );
+                    ui.radio_value(&mut above, false, "From the front: the part stands up")
+                        .on_hover_text("For things that stand: a vase, a figure, a bottle.");
+                    if above != from_above {
+                        session.checkpoint();
+                        session.lay_flat();
+                        refit = true;
+                    }
+                    ui.add_space(10.0);
+                }
+                if session.photo.is_some() {
+                    egui::CollapsingHeader::new("The outline is wrong?")
+                        .default_open(false)
+                        .show(ui, |ui| {
+                            let old = session.trace;
+                            let mut auto = session.trace.threshold == 0.0;
+                            ui.checkbox(&mut auto, "Find the object automatically");
+                            if auto {
+                                session.trace.threshold = 0.0;
+                            } else {
+                                if session.trace.threshold == 0.0 {
+                                    session.trace.threshold = 0.25;
+                                }
+                                ui.label("How different from the background must it be?");
+                                ui.add(
+                                    egui::Slider::new(&mut session.trace.threshold, 0.02..=0.9)
+                                        .show_value(false),
+                                );
+                            }
+                            ui.label("Left: fewer points. Right: follow the edge closely.");
+                            let mut close = 12.5 - session.trace.tolerance;
+                            ui.add(egui::Slider::new(&mut close, 0.5..=12.0).show_value(false));
+                            session.trace.tolerance = 12.5 - close;
+                            ui.checkbox(&mut session.trace.invert, "Swap object and background");
+                            ui.checkbox(&mut session.trace.holes, "Keep holes that go through");
+                            if old != session.trace {
+                                session.checkpoint();
+                                if let Err(e) = retrace(&mut session, false) {
+                                    session.trace = old;
+                                    error = Some(e);
+                                }
+                            }
+                            ui.weak(
+                                "Changing these traces the photo again and replaces the drawing.",
+                            );
+                        });
+                    ui.checkbox(&mut session.show_photo, "Show the photo behind the drawing");
+                }
+            }
+
+            // ---- 2. Shape ------------------------------------------------
+            1 => {
+                ui.heading("2. The shape");
+                ui.label("The blue line is the outside of the part.");
+                ui.weak("• Drag a point to move it\n• Click the line to add a point\n• Right-click a point to remove it");
+                ui.add_space(8.0);
+                let view = session.shown;
+                ui.strong(format!("Tidy the {} drawing", view.label().to_lowercase()));
+                let mut new_shape: Option<Shape> = None;
+                let shape = session.bp.shape(view).clone();
+                #[allow(clippy::type_complexity)]
+                let all = |f: &dyn Fn(&[[f32; 2]]) -> Vec<[f32; 2]>| Shape {
+                    loops: shape.loops.iter().map(|o| f(o)).collect(),
+                };
+                ui.columns(2, |cols| {
+                    if big(&mut cols[0], "Smoother")
+                        .on_hover_text("Round the corners")
+                        .clicked()
+                    {
+                        new_shape = Some(all(&|o| tidy::smooth(o)));
+                    }
+                    if big(&mut cols[1], "Fewer points")
+                        .on_hover_text("Keep only the points that matter; click again for fewer")
+                        .clicked()
+                    {
+                        new_shape = Some(all(&|o| tidy::fewer_points(o)));
+                    }
+                    if big(&mut cols[0], "Make symmetric")
+                        .on_hover_text("Copy the left half onto the right")
+                        .clicked()
+                    {
+                        new_shape = Some(shape.mirrored());
+                    }
+                    if big(&mut cols[1], "Add a hole")
+                        .on_hover_text("A hole that goes all the way through; drag it into place")
+                        .clicked()
+                    {
+                        let mut s = shape.clone();
+                        s.loops.push(tidy::circle(
+                            &[[0.4, 0.4], [0.6, 0.4], [0.6, 0.6], [0.4, 0.6]],
+                            session.bp.view_size(view),
+                        ));
+                        new_shape = Some(s);
+                    }
+                });
+                ui.add_space(6.0);
+                ui.label(format!("{} points", shape.point_count()));
+                ui.add_space(8.0);
+                ui.strong("Or start from a plain shape");
+                ui.columns(3, |cols| {
+                    if big(&mut cols[0], "Box").clicked() {
+                        new_shape = Some(Shape::rectangle());
+                    }
+                    if big(&mut cols[1], "Rounded").clicked() {
+                        new_shape = Some(Shape::rounded(0.2));
+                    }
+                    if big(&mut cols[2], "Round").clicked() {
+                        new_shape = Some(Shape::ellipse());
+                    }
+                });
+                if view == View::Side && ui.button("Same as the front drawing").clicked() {
+                    new_shape = Some(session.bp.front.clone());
+                }
+                if ui.button("Trace a photo into this drawing…").clicked() {
+                    pick_photo = Some(Some(view));
+                }
+                if let Some(s) = new_shape {
+                    *session.bp.shape_mut(view) = s;
+                    session.selected = None;
+                    session.outline = None;
+                }
+            }
+
+            // ---- 3. Details ----------------------------------------------
+            2 => {
+                ui.heading("3. Details");
+                if turned {
+                    ui.label("A turned part has no details.");
+                } else {
+                    let face = if from_above { "top" } else { "front" };
+                    ui.label(format!(
+                        "Green shapes on the {face} of the part: bumps, pockets and holes."
+                    ));
+                    ui.weak("• Drag inside a shape to move it\n• Drag its points to reshape it");
+                    ui.add_space(6.0);
+                    if session.shown != session.bp.detail_view {
+                        session.shown = session.bp.detail_view;
+                    }
+                    let size = session.bp.view_size(session.bp.detail_view);
+                    let own = session.bp.shape(session.bp.detail_view).loops.len();
+                    let chosen = session
+                        .outline
+                        .filter(|o| o.0 == session.bp.detail_view && o.1 >= own)
+                        .map(|o| o.1 - own);
+                    let mut remove = None;
+                    let mut choose = None;
+                    for (i, detail) in session.bp.details.iter_mut().enumerate() {
+                        let frame = if chosen == Some(i) {
+                            egui::Frame::group(ui.style()).fill(ui.visuals().faint_bg_color)
+                        } else {
+                            egui::Frame::group(ui.style())
+                        };
+                        frame.show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .selectable_label(
+                                        chosen == Some(i),
+                                        format!("Detail {}", i + 1),
+                                    )
+                                    .clicked()
+                                {
+                                    choose = Some(i);
+                                }
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui.small_button("Delete").clicked() {
+                                            remove = Some(i);
+                                        }
+                                        if tidy::roundness(&detail.outline, size) < 0.995
+                                            && ui.small_button("Make circle").clicked()
+                                        {
+                                            detail.outline = tidy::circle(&detail.outline, size);
+                                        }
+                                    },
+                                );
+                            });
+                            ui.horizontal(|ui| {
+                                let mut kind = detail_kind(detail.raise);
+                                let old = kind;
+                                ui.selectable_value(&mut kind, DetailKind::Raised, "Bump");
+                                ui.selectable_value(&mut kind, DetailKind::Sunk, "Pocket");
+                                ui.selectable_value(&mut kind, DetailKind::Hole, "Hole");
+                                ui.selectable_value(&mut kind, DetailKind::Flat, "Off");
+                                if kind != old {
+                                    let depth = if detail.raise.abs() > 0.0
+                                        && detail.raise > THROUGH / 2.0
+                                    {
+                                        detail.raise.abs()
+                                    } else {
+                                        DETAIL_RAISE
+                                    };
+                                    detail.raise = match kind {
+                                        DetailKind::Raised => depth,
+                                        DetailKind::Sunk => -depth,
+                                        DetailKind::Hole => THROUGH,
+                                        DetailKind::Flat => 0.0,
+                                    };
+                                }
+                                match kind {
+                                    DetailKind::Raised => {
+                                        ui.add(
+                                            egui::DragValue::new(&mut detail.raise)
+                                                .speed(0.1)
+                                                .range(0.1..=50.0)
+                                                .suffix(" mm high"),
+                                        );
+                                    }
+                                    DetailKind::Sunk => {
+                                        let mut deep = -detail.raise;
+                                        ui.add(
+                                            egui::DragValue::new(&mut deep)
+                                                .speed(0.1)
+                                                .range(0.1..=50.0)
+                                                .suffix(" mm deep"),
+                                        );
+                                        detail.raise = -deep;
+                                    }
+                                    _ => {}
+                                }
+                            });
+                        });
+                    }
+                    if let Some(i) = choose {
+                        session.outline = Some((session.bp.detail_view, own + i));
+                        session.selected = None;
+                    }
+                    if let Some(i) = remove {
+                        session.bp.details.remove(i);
+                        session.selected = None;
+                        session.outline = None;
+                    }
+                    if session.bp.details.is_empty() {
+                        ui.weak("No details yet.");
+                    }
+                    ui.add_space(6.0);
+                    if big(ui, "Add a detail")
+                        .on_hover_text("A new round detail in the middle; drag it into place")
+                        .clicked()
+                    {
+                        let outline =
+                            tidy::circle(&[[0.4, 0.4], [0.6, 0.4], [0.6, 0.6], [0.4, 0.6]], size);
+                        session.bp.details.push(Detail {
+                            outline,
+                            raise: DETAIL_RAISE,
+                        });
+                        session.outline =
+                            Some((session.bp.detail_view, own + session.bp.details.len() - 1));
+                    }
+                    if !session.bp.details.is_empty() {
+                        ui.columns(2, |cols| {
+                            if cols[0].button("Make all circles").clicked() {
+                                for d in &mut session.bp.details {
+                                    d.outline = tidy::circle(&d.outline, size);
+                                }
+                            }
+                            if cols[1].button("Delete all").clicked() {
+                                session.bp.details.clear();
+                                session.outline = None;
+                                session.selected = None;
+                            }
+                        });
+                    }
+                }
+            }
+
+            // ---- 4. Size -------------------------------------------------
+            3 => {
+                ui.heading("4. Size");
+                ui.label("Measure the real thing and type it in.");
+                ui.add_space(6.0);
                 let bp = &mut session.bp;
-                let turned = bp.build == Build::Turned;
                 let (w0, h0, d0) = (bp.width, bp.height, bp.depth);
-                let from_above = session.photo.as_ref().is_some_and(|p| p.view == View::Top);
+                let field = |ui: &mut egui::Ui, label: &str, value: &mut f32| {
+                    ui.label(label);
+                    ui.add(
+                        egui::DragValue::new(value)
+                            .speed(0.5)
+                            .range(1.0..=1000.0)
+                            .suffix(" mm")
+                            .min_decimals(1)
+                            .max_decimals(1),
+                    );
+                    ui.end_row();
+                };
                 egui::Grid::new("bp-size")
                     .num_columns(2)
-                    .spacing([10.0, 6.0])
+                    .spacing([14.0, 8.0])
                     .show(ui, |ui| {
-                        ui.label(if turned { "Diameter" } else { "Width" });
-                        ui.add(
-                            egui::DragValue::new(&mut bp.width)
-                                .speed(0.5)
-                                .range(1.0..=1000.0)
-                                .suffix(" mm"),
-                        );
-                        ui.end_row();
-                        if !turned {
-                            ui.label("Depth");
-                            ui.add(
-                                egui::DragValue::new(&mut bp.depth)
-                                    .speed(0.5)
-                                    .range(1.0..=1000.0)
-                                    .suffix(" mm"),
-                            );
-                            ui.end_row();
+                        if turned {
+                            field(ui, "Diameter", &mut bp.width);
+                            field(ui, "Height", &mut bp.height);
+                        } else if from_above {
+                            field(ui, "Width  (left to right)", &mut bp.width);
+                            field(ui, "Length  (bottom to top of the photo)", &mut bp.depth);
+                            field(ui, "Thickness", &mut bp.height);
+                        } else {
+                            field(ui, "Width  (left to right)", &mut bp.width);
+                            field(ui, "Height", &mut bp.height);
+                            field(ui, "Thickness  (front to back)", &mut bp.depth);
                         }
-                        ui.label("Height");
-                        ui.add(
-                            egui::DragValue::new(&mut bp.height)
-                                .speed(0.5)
-                                .range(1.0..=1000.0)
-                                .suffix(" mm"),
-                        );
-                        ui.end_row();
                     });
                 ui.checkbox(
                     &mut session.keep_proportions,
-                    if from_above {
-                        "Width and depth change together"
-                    } else {
-                        "Width and height change together"
-                    },
+                    "Keep the shape of the photo (the two sizes change together)",
                 );
-                if session.keep_proportions && from_above {
-                    if bp.width != w0 {
-                        bp.depth = d0 * bp.width / w0;
-                    } else if bp.depth != d0 {
-                        bp.width = w0 * bp.depth / d0;
-                    }
-                } else if session.keep_proportions {
-                    if bp.width != w0 {
+                if session.keep_proportions && !turned {
+                    if from_above {
+                        if bp.width != w0 {
+                            bp.depth = d0 * bp.width / w0;
+                        } else if bp.depth != d0 {
+                            bp.width = w0 * bp.depth / d0;
+                        }
+                    } else if bp.width != w0 {
                         bp.height = h0 * bp.width / w0;
                     } else if bp.height != h0 {
                         bp.width = w0 * bp.height / h0;
                     }
                 }
-            });
+                if bp.width > bed.max[0] - bed.min[0]
+                    || bp.depth > bed.max[1] - bed.min[1]
+                    || bp.height > bed.height
+                {
+                    ui.colored_label(
+                        ui.visuals().warn_fg_color,
+                        "This is larger than the printer bed.",
+                    );
+                }
+                ui.add_space(12.0);
+                ui.strong("Kind of part");
+                ui.radio_value(&mut bp.build, Build::Views, "Normal")
+                    .on_hover_text(
+                        "The outline with a thickness; the other two drawings can cut it further",
+                    );
+                ui.radio_value(&mut bp.build, Build::Turned, "Round, like a vase or a knob")
+                    .on_hover_text("The front drawing is turned around its middle");
+                if bp.build == Build::Turned && !turned {
+                    if from_above {
+                        session.lay_flat();
+                    }
+                    session.bp.front = session.bp.front.mirrored();
+                    session.shown = View::Front;
+                    refit = true;
+                }
+            }
 
-        egui::CollapsingHeader::new("How the drawings become a part")
-            .default_open(true)
-            .show(ui, |ui| {
-                ui.radio_value(
-                    &mut session.bp.build,
-                    Build::Views,
-                    "What fits inside all three drawings",
-                );
-                ui.radio_value(
-                    &mut session.bp.build,
-                    Build::Turned,
-                    "The front drawing turned round (vase, knob, wheel)",
-                );
-            });
-
-        egui::CollapsingHeader::new("Drawings")
-            .default_open(true)
-            .show(ui, |ui| {
-                let turned = session.bp.build == Build::Turned;
-                for view in View::ALL {
-                    if turned && view != View::Front {
-                        continue;
-                    }
-                    ui.label(format!(
-                        "{} ({} points)",
-                        view.label(),
-                        session.bp.shape(view).point_count()
-                    ));
-                    let mut new_shape: Option<Shape> = None;
-                    ui.horizontal_wrapped(|ui| {
-                        if ui.small_button("Rectangle").clicked() {
-                            new_shape = Some(Shape::rectangle());
-                        }
-                        if ui.small_button("Rounded").clicked() {
-                            new_shape = Some(Shape::rounded(0.2));
-                        }
-                        if ui.small_button("Round").clicked() {
-                            new_shape = Some(Shape::ellipse());
-                        }
-                        if ui
-                            .small_button("Mirror")
-                            .on_hover_text("Copy the left half onto the right")
-                            .clicked()
-                        {
-                            new_shape = Some(session.bp.shape(view).mirrored());
-                        }
-                        if ui
-                            .small_button("Smooth")
-                            .on_hover_text("Round the corners of every outline in this drawing")
-                            .clicked()
-                        {
-                            let mut shape = session.bp.shape(view).clone();
-                            for outline in &mut shape.loops {
-                                *outline = gc_blueprint::tidy::smooth(outline);
-                            }
-                            new_shape = Some(shape);
-                        }
-                        if ui
-                            .small_button("Fewer points")
-                            .on_hover_text(
-                                "Drop the points that matter least; click again for fewer",
-                            )
-                            .clicked()
-                        {
-                            let mut shape = session.bp.shape(view).clone();
-                            for outline in &mut shape.loops {
-                                *outline = gc_blueprint::tidy::fewer_points(outline);
-                            }
-                            new_shape = Some(shape);
-                        }
-                        if ui.small_button("Add hole").clicked() {
-                            let mut shape = session.bp.shape(view).clone();
-                            shape
-                                .loops
-                                .push(vec![[0.4, 0.4], [0.6, 0.4], [0.6, 0.6], [0.4, 0.6]]);
-                            new_shape = Some(shape);
-                        }
-                        if view == View::Side && ui.small_button("Same as front").clicked() {
-                            new_shape = Some(session.bp.front.clone());
-                        }
-                        if ui
-                            .small_button("Photo…")
-                            .on_hover_text("Trace a photo into this drawing")
-                            .clicked()
-                        {
-                            pick_photo = Some(view);
-                        }
-                    });
-                    if let Some(shape) = new_shape {
-                        session.checkpoint();
-                        *session.bp.shape_mut(view) = shape;
-                        session.selected = None;
-                    }
-                    ui.add_space(4.0);
-                }
-                if let Some((view, outline, _)) = session.selected {
-                    if let Some(current) = all_loops(&session.bp, view).loops.get(outline).cloned()
-                    {
-                        use gc_blueprint::tidy;
-                        let own = session.bp.shape(view).loops.len();
-                        let size = session.bp.view_size(view);
-                        let mut replacement = None;
-                        let mut delete = false;
-                        ui.separator();
-                        ui.label(format!("Selected outline ({} points)", current.len()));
-                        ui.horizontal_wrapped(|ui| {
-                            if ui
-                                .small_button("Smooth")
-                                .on_hover_text("Round its corners")
-                                .clicked()
-                            {
-                                replacement = Some(tidy::smooth(&current));
-                            }
-                            if ui
-                                .small_button("Fewer points")
-                                .on_hover_text("Drop the points that matter least")
-                                .clicked()
-                            {
-                                replacement = Some(tidy::fewer_points(&current));
-                            }
-                            if ui
-                                .small_button("Circle")
-                                .on_hover_text("A plain circle of the same size")
-                                .clicked()
-                            {
-                                replacement = Some(tidy::circle(&current, size));
-                            }
-                            if ui
-                                .small_button("Oval")
-                                .on_hover_text("An oval filling the same box")
-                                .clicked()
-                            {
-                                replacement = Some(tidy::oval(&current));
-                            }
-                            if ui
-                                .small_button("Box")
-                                .on_hover_text("A rectangle around it")
-                                .clicked()
-                            {
-                                replacement = Some(tidy::rectangle(&current));
-                            }
-                            if outline > 0 && ui.small_button("Remove outline").clicked() {
-                                delete = true;
-                            }
-                        });
-                        if let Some(new) = replacement {
-                            if let Some(points) = loop_mut(&mut session.bp, view, outline) {
-                                *points = new;
-                            }
-                            session.selected = Some((view, outline, 0));
-                        }
-                        if delete {
-                            if outline >= own {
-                                session.bp.details.remove(outline - own);
-                            } else {
-                                session.bp.shape_mut(view).loops.remove(outline);
-                            }
-                            session.selected = None;
-                        }
-                    }
-                }
-                if let Some((view, outline, index)) = session.selected {
-                    let size = session.bp.view_size(view);
-                    if let Some(mut p) = all_loops(&session.bp, view)
-                        .loops
-                        .get(outline)
-                        .and_then(|l| l.get(index))
-                        .copied()
-                    {
-                        ui.separator();
-                        ui.horizontal(|ui| {
-                            ui.label("Selected point");
-                            let mut mm = [p[0] * size[0], p[1] * size[1]];
-                            let a = ui.add(
-                                egui::DragValue::new(&mut mm[0])
-                                    .speed(0.1)
-                                    .range(0.0..=size[0])
-                                    .suffix(" mm"),
-                            );
-                            let b = ui.add(
-                                egui::DragValue::new(&mut mm[1])
-                                    .speed(0.1)
-                                    .range(0.0..=size[1])
-                                    .suffix(" mm"),
-                            );
-                            if a.changed() || b.changed() {
-                                if a.drag_started()
-                                    || b.drag_started()
-                                    || a.gained_focus()
-                                    || b.gained_focus()
-                                {
-                                    session.checkpoint();
-                                }
-                                p = [mm[0] / size[0], mm[1] / size[1]];
-                                if let Some(point) = loop_mut(&mut session.bp, view, outline)
-                                    .and_then(|o| o.get_mut(index))
-                                {
-                                    *point = p;
-                                }
-                            }
-                            if ui.small_button("Remove").clicked() {
-                                session.checkpoint();
-                                session.remove_point((view, outline, index));
-                            }
-                        });
-                    }
-                }
-            });
-
-        if session.bp.build == Build::Views {
-            egui::CollapsingHeader::new("Details (raised or sunk)").default_open(true).show(ui, |ui| {
-                let face = if session.bp.detail_view == View::Front { "front" } else { "top" };
-                ui.weak(format!(
-                    "Green outlines in the {face} drawing. Above 0 stands out of the part, below 0 is a pocket, 0 is flat."
-                ));
-                let mut remove = None;
-                let mut all: Option<f32> = None;
-                let detail_size = session.bp.view_size(session.bp.detail_view);
-                for (i, detail) in session.bp.details.iter_mut().enumerate() {
-                    ui.horizontal(|ui| {
-                        ui.label(format!("{}", i + 1));
-                        ui.add(egui::DragValue::new(&mut detail.raise).speed(0.1).range(-50.0..=50.0).suffix(" mm"));
-                        ui.weak(format!("{} points", detail.outline.len()));
-                        if ui.small_button("Circle").on_hover_text("Replace by a plain circle of the same size").clicked() {
-                            detail.outline = gc_blueprint::tidy::circle(&detail.outline, detail_size);
-                        }
-                        if ui.small_button("Remove").clicked() {
-                            remove = Some(i);
-                        }
-                    });
-                }
-                if let Some(i) = remove {
-                    session.bp.details.remove(i);
-                    session.selected = None;
-                }
-                ui.horizontal_wrapped(|ui| {
-                    if ui.small_button("Add detail").clicked() {
-                        session.bp.details.push(Detail {
-                            outline: vec![[0.4, 0.4], [0.6, 0.4], [0.6, 0.6], [0.4, 0.6]],
-                            raise: DETAIL_RAISE,
-                        });
-                    }
-                    if !session.bp.details.is_empty() {
-                        if ui.small_button("All circles").clicked() {
-                            for detail in &mut session.bp.details {
-                                detail.outline = gc_blueprint::tidy::circle(&detail.outline, detail_size);
-                            }
-                        }
-                        if ui.small_button("All raised").clicked() {
-                            all = Some(DETAIL_RAISE);
-                        }
-                        if ui.small_button("All sunk").clicked() {
-                            all = Some(-DETAIL_RAISE);
-                        }
-                        if ui.small_button("Remove all").clicked() {
-                            session.bp.details.clear();
-                            session.selected = None;
-                        }
-                    }
-                });
-                if let Some(raise) = all {
-                    for detail in &mut session.bp.details {
-                        detail.raise = raise;
-                    }
-                }
-            });
-        }
-
-        egui::CollapsingHeader::new("Result")
-            .default_open(true)
-            .show(ui, |ui| {
+            // ---- 5. Print ------------------------------------------------
+            _ => {
+                ui.heading("5. Print");
                 let bp = &session.bp;
                 let volume = session.mesh.volume() / 1000.0;
                 ui.label(format!(
@@ -991,79 +1056,199 @@ impl App {
                     bp.width, bp.depth, bp.height
                 ));
                 ui.label(format!(
-                    "{volume:.1} cm³, about {:.0} g solid in PLA",
+                    "{volume:.1} cm³, about {:.0} g if printed solid in PLA",
                     volume * DENSITY
                 ));
-                ui.weak(format!("{} triangles", session.mesh.triangles.len()));
-                let bed = self.bed;
-                if bp.width > bed.max[0] - bed.min[0]
-                    || bp.depth > bed.max[1] - bed.min[1]
-                    || bp.height > bed.height
-                {
-                    ui.colored_label(
-                        ui.visuals().warn_fg_color,
-                        "The part is larger than the printer bed.",
-                    );
+                ui.add_space(8.0);
+                if session.slicer.is_some() {
+                    let s = &mut session.slice;
+                    egui::Grid::new("bp-slice")
+                        .num_columns(2)
+                        .spacing([14.0, 8.0])
+                        .show(ui, |ui| {
+                            ui.label("Layer height");
+                            ui.add(
+                                egui::DragValue::new(&mut s.layer)
+                                    .speed(0.01)
+                                    .range(0.05..=0.6)
+                                    .suffix(" mm"),
+                            );
+                            ui.end_row();
+                            ui.label("Infill");
+                            ui.add(
+                                egui::DragValue::new(&mut s.infill)
+                                    .speed(1.0)
+                                    .range(0.0..=100.0)
+                                    .suffix(" %"),
+                            );
+                            ui.end_row();
+                            ui.label("Nozzle");
+                            ui.add(
+                                egui::DragValue::new(&mut s.nozzle)
+                                    .speed(1.0)
+                                    .range(150.0..=320.0)
+                                    .suffix(" °C"),
+                            );
+                            ui.end_row();
+                            ui.label("Bed");
+                            ui.add(
+                                egui::DragValue::new(&mut s.bed)
+                                    .speed(1.0)
+                                    .range(0.0..=120.0)
+                                    .suffix(" °C"),
+                            );
+                            ui.end_row();
+                        });
+                    ui.checkbox(&mut s.supports, "Supports (for overhanging parts)");
+                    ui.add_space(6.0);
+                    if session.slicing.is_some() {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label("Making the G-code…");
+                        });
+                    } else if big(ui, "Make G-code…").clicked() {
+                        make_gcode = true;
+                    }
+                    ui.weak("Sliced by PrusaSlicer with its standard printer settings. The file remembers this blueprint, so you can open it later and click Edit blueprint.");
+                } else {
+                    ui.weak("gcode-cad has no slicer of its own yet. Install PrusaSlicer to make G-code here, or save an STL for your own slicer.");
                 }
-                if ui
-                    .button("Save as STL…")
-                    .on_hover_text("For any slicer")
+                ui.add_space(8.0);
+                if big(ui, "Save as STL…")
+                    .on_hover_text("A 3D model file for any slicer")
                     .clicked()
                 {
                     save_stl = true;
                 }
-            });
+            }
+        }
 
-        egui::CollapsingHeader::new("Make G-code").default_open(true).show(ui, |ui| {
-            if session.slicer.is_none() {
-                ui.weak("gcode-cad has no slicer of its own yet. Install PrusaSlicer to make G-code here, or save an STL for your slicer.");
-                return;
-            }
-            let s = &mut session.slice;
-            egui::Grid::new("bp-slice").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
-                ui.label("Layer height");
-                ui.add(egui::DragValue::new(&mut s.layer).speed(0.01).range(0.05..=0.6).suffix(" mm"));
-                ui.end_row();
-                ui.label("Infill");
-                ui.add(egui::DragValue::new(&mut s.infill).speed(1.0).range(0.0..=100.0).suffix(" %"));
-                ui.end_row();
-                ui.label("Nozzle");
-                ui.add(egui::DragValue::new(&mut s.nozzle).speed(1.0).range(150.0..=320.0).suffix(" °C"));
-                ui.end_row();
-                ui.label("Bed");
-                ui.add(egui::DragValue::new(&mut s.bed).speed(1.0).range(0.0..=120.0).suffix(" °C"));
-                ui.end_row();
+        // Tools for the outline that is selected in the drawing.
+        let chosen = session
+            .outline
+            .filter(|(view, l)| all_loops(&session.bp, *view).loops.len() > *l);
+        if let (Some((view, l)), true) = (chosen, session.step == 1 || session.step == 2) {
+            let own = session.bp.shape(view).loops.len();
+            let current = all_loops(&session.bp, view).loops[l].clone();
+            let size = session.bp.view_size(view);
+            let what = if l == 0 {
+                "the outside".to_string()
+            } else if l < own {
+                "a hole".to_string()
+            } else {
+                format!("detail {}", l - own + 1)
+            };
+            ui.add_space(10.0);
+            ui.separator();
+            ui.strong(format!("Selected: {what} ({} points)", current.len()));
+            let mut replacement = None;
+            let mut delete = false;
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Smoother").clicked() {
+                    replacement = Some(tidy::smooth(&current));
+                }
+                if ui.button("Fewer points").clicked() {
+                    replacement = Some(tidy::fewer_points(&current));
+                }
+                if ui.button("Circle").clicked() {
+                    replacement = Some(tidy::circle(&current, size));
+                }
+                if ui.button("Oval").clicked() {
+                    replacement = Some(tidy::oval(&current));
+                }
+                if ui.button("Box").clicked() {
+                    replacement = Some(tidy::rectangle(&current));
+                }
+                if l > 0 && ui.button("Delete").clicked() {
+                    delete = true;
+                }
             });
-            ui.checkbox(&mut s.supports, "Supports");
-            if session.slicing.is_some() {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label("Slicing…");
-                });
-            } else if ui.button("Make G-code…").on_hover_text("Sliced by the installed PrusaSlicer with its standard settings; the blueprint is stored in the file").clicked() {
-                make_gcode = true;
+            if let Some(new) = replacement {
+                if let Some(points) = loop_mut(&mut session.bp, view, l) {
+                    *points = new;
+                }
+                session.selected = None;
             }
-            ui.weak("Sliced by PrusaSlicer with its standard printer settings. The file keeps the blueprint, so it can be opened and changed again.");
+            if delete {
+                if l >= own {
+                    session.bp.details.remove(l - own);
+                } else {
+                    session.bp.shape_mut(view).loops.remove(l);
+                }
+                session.selected = None;
+                session.outline = None;
+            }
+            if let Some((v, o, index)) = session.selected.filter(|s| s.0 == view && s.1 == l) {
+                if let Some(p) = current.get(index).copied() {
+                    ui.horizontal(|ui| {
+                        ui.label("Selected point");
+                        let mut mm = [p[0] * size[0], p[1] * size[1]];
+                        let a = ui.add(
+                            egui::DragValue::new(&mut mm[0])
+                                .speed(0.1)
+                                .range(0.0..=size[0])
+                                .suffix(" mm"),
+                        );
+                        let b = ui.add(
+                            egui::DragValue::new(&mut mm[1])
+                                .speed(0.1)
+                                .range(0.0..=size[1])
+                                .suffix(" mm"),
+                        );
+                        if a.changed() || b.changed() {
+                            if let Some(point) =
+                                loop_mut(&mut session.bp, v, o).and_then(|pts| pts.get_mut(index))
+                            {
+                                *point = [mm[0] / size[0], mm[1] / size[1]];
+                            }
+                        }
+                    });
+                }
+            }
+        }
+
+        // Back / Next.
+        ui.add_space(14.0);
+        ui.separator();
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(session.step > 0, egui::Button::new("< Back"))
+                .clicked()
+            {
+                session.step -= 1;
+            }
+            if session.step + 1 < STEPS.len() {
+                let next = format!("Next: {} >", STEPS[session.step + 1]);
+                if ui
+                    .add(egui::Button::new(egui::RichText::new(next).strong()))
+                    .clicked()
+                {
+                    session.step += 1;
+                }
+            }
         });
 
         if session.bp != before {
             // A change made with a button or a number box.
             session.bp.sanitize();
-            if session.undo.last() != Some(&before) && session.drag.is_none() {
+            if session.undo.last() != Some(&before)
+                && session.drag.is_none()
+                && session.drag_whole.is_none()
+            {
                 session.undo.push(before);
                 session.redo.clear();
             }
         }
         let name = session.name.clone();
         self.blueprint = Some(session);
-        if flip_fit {
+        if refit {
             self.pending_fit = true;
         }
         if let Some(e) = error {
             self.error = Some(e);
         }
         if let Some(view) = pick_photo {
-            self.dialog_purpose = DialogPurpose::Photo(Some(view));
+            self.dialog_purpose = DialogPurpose::Photo(view);
             self.photo_dialog.pick_file();
         }
         if save_stl {
@@ -1092,43 +1277,67 @@ impl App {
         }
     }
 
-    /// The four-part work area: three drawings and the solid.
+    /// The work area: one large drawing on the left, the solid on the right.
     pub(super) fn blueprint_workspace(&mut self, ui: &mut egui::Ui, frame: &eframe::Frame) {
         self.poll_slicing(ui.ctx());
         let full = ui.available_rect_before_wrap();
-        let mid = full.center();
-        let gap = 1.0;
-        let quads = [
-            (
-                View::Front,
-                egui::Rect::from_min_max(full.min, mid - egui::vec2(gap, gap)),
-            ),
-            (
-                View::Side,
-                egui::Rect::from_min_max(
-                    egui::pos2(mid.x + gap, full.top()),
-                    egui::pos2(full.right(), mid.y - gap),
-                ),
-            ),
-            (
-                View::Top,
-                egui::Rect::from_min_max(
-                    egui::pos2(full.left(), mid.y + gap),
-                    egui::pos2(mid.x - gap, full.bottom()),
-                ),
-            ),
-        ];
-        for (view, rect) in quads {
-            self.drawing(ui, rect, view);
+        let split = full.left() + (full.width() * 0.55).round();
+        let tabs = egui::Rect::from_min_max(full.min, egui::pos2(split - 1.0, full.top() + 34.0));
+        let drawing = egui::Rect::from_min_max(
+            egui::pos2(full.left(), tabs.bottom()),
+            egui::pos2(split - 1.0, full.bottom()),
+        );
+        let solid = egui::Rect::from_min_max(egui::pos2(split + 1.0, full.top()), full.max);
+
+        // Which drawing is shown.
+        if let Some(session) = &mut self.blueprint {
+            let turned = session.bp.build == Build::Turned;
+            if turned {
+                session.shown = View::Front;
+            }
+            ui.painter()
+                .rect_filled(tabs, 0.0, ui.visuals().extreme_bg_color);
+            ui.scope_builder(
+                egui::UiBuilder::new().max_rect(tabs.shrink2(egui::vec2(10.0, 5.0))),
+                |ui| {
+                    ui.horizontal(|ui| {
+                        for view in View::ALL {
+                            if turned && view != View::Front {
+                                continue;
+                            }
+                            let main = session
+                                .photo
+                                .as_ref()
+                                .map(|p| p.view)
+                                .unwrap_or(session.bp.detail_view)
+                                == view;
+                            let label = if main {
+                                format!("{} drawing (the photo)", view.label())
+                            } else {
+                                format!("{} drawing", view.label())
+                            };
+                            if ui.selectable_label(session.shown == view, label).clicked() {
+                                session.shown = view;
+                                session.selected = None;
+                                session.outline = None;
+                            }
+                        }
+                    });
+                },
+            );
         }
+        let shown = self
+            .blueprint
+            .as_ref()
+            .map(|s| s.shown)
+            .unwrap_or(View::Front);
+        self.drawing(ui, drawing, shown);
         self.refresh_mesh();
-        let solid = egui::Rect::from_min_max(mid + egui::vec2(gap, gap), full.max);
         ui.scope_builder(egui::UiBuilder::new().max_rect(solid), |ui| {
             self.viewport(ui, frame)
         });
         let stroke = egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color);
-        ui.painter().hline(full.x_range(), mid.y, stroke);
-        ui.painter().vline(mid.x, full.y_range(), stroke);
+        ui.painter().vline(split, full.y_range(), stroke);
     }
 
     /// One editable drawing.
@@ -1141,9 +1350,9 @@ impl App {
         painter.rect_filled(rect, 0.0, visuals.extreme_bg_color);
         let unused = session.bp.build == Build::Turned && view != View::Front;
         let title = match view {
-            View::Front => "Front  (width × height)",
-            View::Side => "Side  (depth × height)",
-            View::Top => "Top  (width × depth)",
+            View::Front => "Seen from the front: width × height",
+            View::Side => "Seen from the side: depth × height",
+            View::Top => "Seen from above: width × depth",
         };
         painter.text(
             rect.left_top() + egui::vec2(10.0, 8.0),
@@ -1268,9 +1477,15 @@ impl App {
             egui::Sense::click_and_drag(),
         );
         let pointer = response.interact_pointer_pos().or(response.hover_pos());
+        // Holes and details show their points only while selected; until
+        // then a click inside selects them.
+        let active = session.outline.filter(|o| o.0 == view).map(|o| o.1);
         let nearest_handle = |shape: &Shape, at: egui::Pos2| -> Option<(usize, usize)> {
             let mut best = (HANDLE_REACH, None);
             for (l, outline) in shape.loops.iter().enumerate() {
+                if l > 0 && active != Some(l) {
+                    continue;
+                }
                 for (i, p) in outline.iter().enumerate() {
                     let d = to_screen(*p).distance(at);
                     if d < best.0 {
@@ -1284,6 +1499,9 @@ impl App {
         let nearest_edge = |shape: &Shape, at: egui::Pos2| -> Option<(usize, usize, [f32; 2])> {
             let mut best = (EDGE_REACH, None);
             for (l, outline) in shape.loops.iter().enumerate() {
+                if l > 0 && active != Some(l) {
+                    continue;
+                }
                 for i in 0..outline.len() {
                     let (a, b) = (
                         to_screen(outline[i]),
@@ -1313,6 +1531,22 @@ impl App {
             None
         };
 
+        // The smallest hole or detail the mouse is inside of.
+        let hover_inside = pointer
+            .filter(|_| hover_handle.is_none() && hover_edge.is_none())
+            .and_then(|at| {
+                let u = from_screen(at);
+                (1..shape_now.loops.len())
+                    .filter(|&l| {
+                        Shape {
+                            loops: vec![shape_now.loops[l].clone()],
+                        }
+                        .contains(u)
+                    })
+                    .min_by(|&a, &b| {
+                        span(&shape_now.loops[a]).total_cmp(&span(&shape_now.loops[b]))
+                    })
+            });
         if response.drag_started() || response.clicked() {
             if let Some((l, i)) = hover_handle {
                 if response.drag_started() {
@@ -1320,17 +1554,28 @@ impl App {
                     session.drag = Some((view, l, i));
                 }
                 session.selected = Some((view, l, i));
+                session.outline = Some((view, l));
             } else if let Some((l, i, p)) = hover_edge {
                 session.checkpoint();
                 if let Some(points) = loop_mut(&mut session.bp, view, l) {
                     points.insert(i, p);
                 }
                 session.selected = Some((view, l, i));
+                session.outline = Some((view, l));
                 if response.drag_started() {
                     session.drag = Some((view, l, i));
                 }
+            } else if let (Some(l), Some(at)) = (hover_inside, pointer) {
+                // Inside a hole or detail: select it, and move it when dragged.
+                session.selected = None;
+                session.outline = Some((view, l));
+                if response.drag_started() {
+                    session.checkpoint();
+                    session.drag_whole = Some((view, l, from_screen(at)));
+                }
             } else if response.clicked() {
                 session.selected = None;
+                session.outline = None;
             }
         }
         if let (Some((v, l, i)), Some(at)) = (session.drag, response.interact_pointer_pos()) {
@@ -1340,8 +1585,35 @@ impl App {
                 }
             }
         }
-        if response.drag_stopped() && session.drag.is_some_and(|d| d.0 == view) {
-            session.drag = None;
+        if let (Some((v, l, last)), Some(at)) =
+            (session.drag_whole, response.interact_pointer_pos())
+        {
+            if v == view && response.dragged() {
+                let now = from_screen(at);
+                if let Some(points) = loop_mut(&mut session.bp, view, l) {
+                    // Stop at the edge of the paper instead of squashing the shape.
+                    let (mut dx, mut dy) = (now[0] - last[0], now[1] - last[1]);
+                    for q in points.iter() {
+                        dx = dx.clamp(-q[0], 1.0 - q[0]);
+                        dy = dy.clamp(-q[1], 1.0 - q[1]);
+                    }
+                    for q in points.iter_mut() {
+                        *q = [q[0] + dx, q[1] + dy];
+                    }
+                }
+                session.drag_whole = Some((view, l, now));
+            }
+        }
+        if response.drag_stopped() {
+            if session.drag.is_some_and(|d| d.0 == view) {
+                session.drag = None;
+            }
+            if session.drag_whole.is_some_and(|d| d.0 == view) {
+                session.drag_whole = None;
+            }
+        }
+        if hover_inside.is_some() && response.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Move);
         }
         if response.secondary_clicked() {
             if let Some((l, i)) = hover_handle {
@@ -1369,16 +1641,25 @@ impl App {
                 detail_line
             };
             let points: Vec<egui::Pos2> = outline.iter().map(|p| to_screen(*p)).collect();
+            let chosen = session.outline == Some((view, l));
+            let stroke = if chosen {
+                egui::Stroke::new(3.5, stroke.color)
+            } else {
+                stroke
+            };
             painter.add(egui::Shape::closed_line(points.clone(), stroke));
             for (i, at) in points.iter().enumerate() {
+                if l > 0 && !chosen {
+                    break;
+                }
                 let selected = session.selected == Some((view, l, i));
                 let hot = selected || (hover_handle == Some((l, i)) && response.hovered());
                 let radius = if hot {
-                    5.5
-                } else if l < own_loops {
-                    3.5
+                    7.0
+                } else if chosen || l < own_loops {
+                    4.5
                 } else {
-                    2.5
+                    3.0
                 };
                 let fill = if selected {
                     visuals.strong_text_color()

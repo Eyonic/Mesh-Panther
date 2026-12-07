@@ -1533,8 +1533,8 @@ impl eframe::App for App {
                 self.blueprint_toolbar(ui);
                 ui.add_space(3.0);
             });
-            egui::Panel::left("blueprint-panel")
-                .default_size(330.0)
+            egui::Panel::left("blueprint-guide")
+                .default_size(360.0)
                 .show(ui, |ui| {
                     egui::ScrollArea::vertical().show(ui, |ui| self.blueprint_panel(ui));
                 });
