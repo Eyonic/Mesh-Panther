@@ -1,0 +1,214 @@
+//! `--screenshot`: drive the real window through a list of steps, save a
+//! picture of it and close. This is how the window is checked without
+//! anyone at the screen, and it uses the same code paths as the buttons.
+
+use std::path::PathBuf;
+use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex};
+
+use eframe::egui;
+use gc_view::ColorMode;
+
+use super::{App, Tab};
+
+pub struct SelfTestOptions {
+    pub out: PathBuf,
+    pub color: Option<ColorMode>,
+    pub layer: Option<usize>,
+    pub light: bool,
+    pub tab: Option<Tab>,
+    /// Edits to apply, in the `--edit` syntax.
+    pub ops: Vec<String>,
+    /// How many of them to undo again afterwards, and then redo.
+    pub undo: usize,
+    pub redo: usize,
+    pub save_as: Option<PathBuf>,
+    /// Select this line (1-based) in the G-code tab.
+    pub line: Option<usize>,
+    pub seams: bool,
+    /// Set to an error message when a step fails.
+    pub outcome: Arc<Mutex<Result<(), String>>>,
+}
+
+pub struct SelfTest {
+    opts: SelfTestOptions,
+    step: usize,
+    undone: usize,
+    redone: usize,
+    prepared: bool,
+    frames: u32,
+    image: Option<Receiver<Arc<egui::ColorImage>>>,
+}
+
+impl SelfTest {
+    pub fn new(opts: SelfTestOptions) -> Self {
+        SelfTest {
+            opts,
+            step: 0,
+            undone: 0,
+            redone: 0,
+            prepared: false,
+            frames: 0,
+            image: None,
+        }
+    }
+}
+
+impl App {
+    fn fail_selftest(&mut self, ctx: &egui::Context, message: String) {
+        if let Some(test) = self.selftest.take() {
+            *test.opts.outcome.lock().unwrap() = Err(message);
+        }
+        self.allow_close = true;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+
+    pub(super) fn run_selftest(&mut self, ctx: &egui::Context) {
+        if self.selftest.is_none() {
+            return;
+        }
+        ctx.request_repaint();
+        if let Some(error) = self.error.clone() {
+            self.fail_selftest(ctx, error);
+            return;
+        }
+        if self.busy() {
+            return;
+        }
+        if self.doc.is_none() {
+            self.fail_selftest(ctx, "no file was loaded".into());
+            return;
+        }
+
+        // 1. Edits, one per idle frame.
+        let test = self.selftest.as_mut().unwrap();
+        if test.step < test.opts.ops.len() {
+            let word = test.opts.ops[test.step].clone();
+            // "layers=" changes the range for the edits after it, so the
+            // words up to here are parsed together and the last op is taken.
+            let upto: Vec<String> = test.opts.ops[..=test.step].to_vec();
+            test.step += 1;
+            if word.starts_with("layers=") {
+                return;
+            }
+            let flavor = self.doc.as_ref().unwrap().print.meta.flavor;
+            match crate::edits::parse_ops(&upto, flavor) {
+                Ok(ops) => {
+                    let op = ops.last().expect("an edit was parsed").clone();
+                    self.apply_edit(&op, ctx);
+                    if !self.busy() && self.error.is_none() {
+                        self.fail_selftest(ctx, format!("{word}: the edit changed nothing"));
+                    }
+                }
+                Err(e) => self.fail_selftest(ctx, e),
+            }
+            return;
+        }
+        if test.undone < test.opts.undo {
+            test.undone += 1;
+            self.undo(ctx);
+            return;
+        }
+        if test.redone < test.opts.redo {
+            test.redone += 1;
+            self.redo(ctx);
+            return;
+        }
+
+        // 2. Arrange the window as asked.
+        if !test.prepared {
+            test.prepared = true;
+            let (layer, line, tab, seams) = (
+                test.opts.layer,
+                test.opts.line,
+                test.opts.tab,
+                test.opts.seams,
+            );
+            if let Some(tab) = tab {
+                self.tab = tab;
+            }
+            self.settings.show_seams = seams;
+            let doc = self.doc.as_ref().unwrap();
+            if let Some(layer) = layer {
+                let layer = layer.clamp(1, doc.print.layers.len().max(1)) - 1;
+                self.layer = layer;
+                self.move_pos = super::layer_len(&doc.print, layer) * 2 / 3;
+            }
+            if let Some(line) = line {
+                let line = line
+                    .saturating_sub(1)
+                    .min(doc.line_count().saturating_sub(1));
+                self.code.selected = Some(line);
+                self.code.scroll_to = Some(line);
+                if let Some(i) = doc.move_at_line(line) {
+                    self.select_move(i);
+                }
+            }
+            return;
+        }
+
+        // 3. Save, take the picture, close.
+        let test = self.selftest.as_mut().unwrap();
+        if let Some(Ok(image)) = test.image.as_ref().map(|rx| rx.try_recv()) {
+            let path = test.opts.out.clone();
+            let doc = self.doc.as_ref().unwrap();
+            println!(
+                "{}: {}x{}, {} layers, {} lines, undo {} redo {}{}",
+                path.display(),
+                image.width(),
+                image.height(),
+                doc.print.layers.len(),
+                doc.line_count(),
+                doc.undo.len(),
+                doc.redo.len(),
+                if doc.dirty { ", unsaved" } else { "" }
+            );
+            if let Err(e) = save_png(&path, &image) {
+                self.fail_selftest(ctx, format!("{}: {e}", path.display()));
+                return;
+            }
+            self.selftest = None;
+            self.allow_close = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+        if test.image.is_none() {
+            // Give the layout and the full-detail frame a moment to settle.
+            test.frames += 1;
+            if test.frames == 20 {
+                if let Some(path) = test.opts.save_as.clone() {
+                    self.save_to(&path, ctx);
+                }
+            }
+            let test = self.selftest.as_mut().unwrap();
+            if test.frames == 40 {
+                let (tx, rx) = std::sync::mpsc::channel();
+                test.image = Some(rx);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(
+                    egui::ScreenshotCallback::new(move |image| {
+                        let _ = tx.send(image);
+                    }),
+                ));
+            }
+        }
+    }
+}
+
+fn save_png(path: &std::path::Path, image: &egui::ColorImage) -> Result<(), String> {
+    let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
+    let mut encoder = png::Encoder::new(
+        std::io::BufWriter::new(file),
+        image.width() as u32,
+        image.height() as u32,
+    );
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
+    let bytes: Vec<u8> = image
+        .pixels()
+        .iter()
+        .flat_map(|c| c.to_srgba_unmultiplied())
+        .collect();
+    writer.write_image_data(&bytes).map_err(|e| e.to_string())?;
+    writer.finish().map_err(|e| e.to_string())
+}

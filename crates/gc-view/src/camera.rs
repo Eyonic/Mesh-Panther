@@ -19,6 +19,7 @@ pub struct Camera {
 pub enum StandardView {
     Iso,
     Top,
+    Bottom,
     Front,
     Back,
     Left,
@@ -41,7 +42,7 @@ impl Default for Camera {
 
 impl Camera {
     /// Unit vector from the target towards the eye.
-    fn back(&self) -> Vec3 {
+    pub fn back(&self) -> Vec3 {
         let (sy, cy) = self.yaw.sin_cos();
         let (sp, cp) = self.pitch.sin_cos();
         Vec3::new(sy * cp, -cy * cp, sp)
@@ -51,7 +52,7 @@ impl Camera {
         self.target + self.back() * self.distance
     }
 
-    fn up(&self) -> Vec3 {
+    pub fn up(&self) -> Vec3 {
         // Looking straight down, "up" on screen is the direction the camera faces.
         let (sy, cy) = self.yaw.sin_cos();
         let (sp, cp) = self.pitch.sin_cos();
@@ -105,10 +106,8 @@ impl Camera {
     /// Slide the target so the scene follows the mouse.
     pub fn pan(&mut self, dx: f32, dy: f32, viewport_height_px: f32) {
         let scale = self.pixel_scale(viewport_height_px) * self.distance;
-        let back = self.back();
         let up = self.up();
-        let right = up.cross(back).normalize_or_zero();
-        self.target += (-right * dx + up * dy) * scale;
+        self.target += (-self.right() * dx + up * dy) * scale;
     }
 
     /// `factor` below 1 moves closer.
@@ -116,14 +115,42 @@ impl Camera {
         self.distance = (self.distance * factor).clamp(0.5, 20_000.0);
     }
 
-    /// Frame a bounding box, keeping the current viewing direction.
+    /// Unit vector pointing right on screen.
+    pub fn right(&self) -> Vec3 {
+        self.up().cross(self.back()).normalize_or_zero()
+    }
+
+    /// Zoom while keeping the point under the cursor where it is. `ndc` is
+    /// the cursor position in the view, -1..=1 with +y up.
+    pub fn zoom_at(&mut self, factor: f32, ndc: [f32; 2], aspect: f32) {
+        let before = self.distance;
+        self.zoom(factor);
+        let applied = self.distance / before;
+        let half_h = (self.fov * 0.5).tan() * before;
+        let half_w = half_h * aspect;
+        let offset = self.right() * (ndc[0] * half_w) + self.up() * (ndc[1] * half_h);
+        self.target += offset * (1.0 - applied);
+    }
+
+    /// Frame a bounding box as tightly as the viewing direction allows.
     pub fn fit(&mut self, min: Vec3, max: Vec3, aspect: f32) {
         self.target = (min + max) * 0.5;
-        let radius = ((max - min).length() * 0.5).max(1.0);
-        // The narrower of the two field-of-view angles decides the distance.
-        let half_v = self.fov * 0.5;
-        let half_h = (half_v.tan() * aspect.max(0.01)).atan();
-        self.distance = (radius / half_v.min(half_h).sin() * 1.05).clamp(0.5, 20_000.0);
+        let (right, up, back) = (self.right(), self.up(), self.back());
+        let tan_v = (self.fov * 0.5).tan();
+        let tan_h = tan_v * aspect.max(0.01);
+        // The distance at which the corner that needs the most room just fits.
+        let mut distance = 1.0f32;
+        for i in 0..8 {
+            let corner = Vec3::new(
+                if i & 1 == 0 { min.x } else { max.x },
+                if i & 2 == 0 { min.y } else { max.y },
+                if i & 4 == 0 { min.z } else { max.z },
+            ) - self.target;
+            let depth = corner.dot(back);
+            distance = distance.max(corner.dot(right).abs() / tan_h + depth);
+            distance = distance.max(corner.dot(up).abs() / tan_v + depth);
+        }
+        self.distance = (distance * 1.12).clamp(0.5, 20_000.0);
     }
 
     pub fn set_standard_view(&mut self, view: StandardView) {
@@ -131,6 +158,7 @@ impl Camera {
         let (yaw, pitch) = match view {
             StandardView::Iso => (-0.6, 0.6),
             StandardView::Top => (0.0, PITCH_LIMIT),
+            StandardView::Bottom => (0.0, -PITCH_LIMIT),
             StandardView::Front => (0.0, 0.0),
             StandardView::Back => (PI, 0.0),
             StandardView::Left => (-FRAC_PI_2, 0.0),
@@ -198,6 +226,31 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn fit_is_tight() {
+        // A flat square seen from above should nearly fill the shorter side.
+        let mut cam = Camera::default();
+        cam.set_standard_view(StandardView::Top);
+        cam.fit(Vec3::new(0.0, 0.0, 0.0), Vec3::new(100.0, 100.0, 0.0), 1.0);
+        let edge = project(&cam, Vec3::new(100.0, 50.0, 0.0), 1.0);
+        assert!(edge.x > 0.8 && edge.x <= 1.0, "{}", edge.x);
+    }
+
+    #[test]
+    fn zooming_at_the_cursor_keeps_that_point_still() {
+        let mut cam = Camera::default();
+        let aspect = 1.5;
+        // A point on the plane through the target that faces the camera.
+        let world = cam.target + cam.right() * 40.0 + cam.up() * -25.0;
+        let before = project(&cam, world, aspect);
+        cam.zoom_at(0.5, [before.x, before.y], aspect);
+        let after = project(&cam, world, aspect);
+        assert!(
+            (after.x - before.x).abs() < 1e-3 && (after.y - before.y).abs() < 1e-3,
+            "{before:?} {after:?}"
+        );
     }
 
     #[test]

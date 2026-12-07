@@ -832,6 +832,7 @@ version = "0.1.0"
 dependencies = [
  "eframe",
  "egui-file-dialog",
+ "gc-edit",
  "gc-gcode",
  "gc-view",
  "glam",

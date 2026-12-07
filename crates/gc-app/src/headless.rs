@@ -102,6 +102,13 @@ pub struct RenderArgs {
     pub layers: Option<usize>,
     pub travel: bool,
     pub light: bool,
+    pub tab: Option<String>,
+    pub ops: Vec<String>,
+    pub undo: usize,
+    pub redo: usize,
+    pub save_as: Option<PathBuf>,
+    pub line: Option<usize>,
+    pub seams: bool,
 }
 
 impl RenderArgs {
@@ -116,6 +123,13 @@ impl RenderArgs {
             layers: None,
             travel: true,
             light: false,
+            tab: None,
+            ops: Vec::new(),
+            undo: 0,
+            redo: 0,
+            save_as: None,
+            line: None,
+            seams: false,
         };
         let mut it = args.iter();
         while let Some(arg) = it.next() {
@@ -160,6 +174,32 @@ impl RenderArgs {
                 }
                 "--no-travel" => r.travel = false,
                 "--light" => r.light = true,
+                "--seams" => r.seams = true,
+                "--tab" => r.tab = Some(value("--tab")?.to_string()),
+                "--do" => {
+                    r.ops = value("--do")?
+                        .split_whitespace()
+                        .map(String::from)
+                        .collect()
+                }
+                "--undo" => {
+                    r.undo = value("--undo")?
+                        .parse()
+                        .map_err(|_| "--undo wants a number")?
+                }
+                "--redo" => {
+                    r.redo = value("--redo")?
+                        .parse()
+                        .map_err(|_| "--redo wants a number")?
+                }
+                "--save-as" => r.save_as = Some(PathBuf::from(value("--save-as")?)),
+                "--line" => {
+                    r.line = Some(
+                        value("--line")?
+                            .parse()
+                            .map_err(|_| "--line wants a number")?,
+                    )
+                }
                 other if other.starts_with("--") => return Err(format!("unknown option {other}")),
                 other => positional.push(other.to_string()),
             }
@@ -175,7 +215,9 @@ impl RenderArgs {
 
 /// The bed to show for a print: the file's own, else the given default,
 /// grown if the print does not fit on it.
-pub fn bed_for(print: &Print, fallback: [f32; 3], use_file: bool) -> Bed {
+/// With `grow`, the bed is enlarged to hold a print that does not fit (for
+/// pictures); the window instead keeps the real bed and warns.
+pub fn bed_for(print: &Print, fallback: [f32; 3], use_file: bool, grow: bool) -> Bed {
     let mut bed = Bed {
         min: [0.0, 0.0],
         max: [fallback[0], fallback[1]],
@@ -185,7 +227,7 @@ pub fn bed_for(print: &Print, fallback: [f32; 3], use_file: bool) -> Bed {
         bed.min = [b[0], b[1]];
         bed.max = [b[2], b[3]];
     }
-    if let Some((min, max)) = print.stats.bounds {
+    if let (true, Some((min, max))) = (grow, print.stats.bounds) {
         bed.min = [
             bed.min[0].min(min[0].floor()),
             bed.min[1].min(min[1].floor()),
@@ -214,12 +256,17 @@ pub fn render(args: &RenderArgs) -> Result<(), String> {
             visible[k as usize] = false;
         }
     }
-    let loaded = crate::loader::load(&args.file, &Progress::default(), args.color, visible)?;
+    let loaded = crate::loader::load(
+        &crate::loader::Source::File(args.file.clone()),
+        &Progress::default(),
+        args.color,
+        visible,
+    )?;
     let (device, queue) = pollster::block_on(gc_view::headless_device())
         .ok_or("no graphics adapter found (Vulkan or OpenGL is needed to render)")?;
     let mut renderer = Renderer::new(&device, &queue);
     renderer.set_toolpath(&loaded.instances, &loaded.colors);
-    let bed = bed_for(&loaded.print, [250.0, 250.0, 250.0], true);
+    let bed = bed_for(&loaded.print, [250.0, 250.0, 250.0], true, true);
     renderer.set_bed(&bed, !args.light);
 
     let mut camera = Camera::default();
@@ -243,6 +290,7 @@ pub fn render(args: &RenderArgs) -> Result<(), String> {
                 [0.105, 0.118, 0.141]
             },
             highlight: None,
+            show_markers: false,
             show_bed: true,
             max_moves: None,
         },
@@ -268,5 +316,78 @@ pub fn render(args: &RenderArgs) -> Result<(), String> {
         end,
         loaded.seconds
     );
+    Ok(())
+}
+
+/// `--edit IN.gcode -o OUT.gcode name=value ...`: apply edits without a window.
+pub fn edit(args: &[String]) -> Result<(), String> {
+    use crate::edits::{apply, parse_ops, DocView};
+    use crate::loader::{load, Source};
+    use gc_view::ColorMode;
+
+    let mut input = None;
+    let mut output = None;
+    let mut words = Vec::new();
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "-o" | "--output" => {
+                output = Some(PathBuf::from(it.next().ok_or("-o needs a file name")?))
+            }
+            a if a.contains('=') => words.push(a.to_string()),
+            a if input.is_none() => input = Some(PathBuf::from(a)),
+            a => return Err(format!("unexpected argument {a}")),
+        }
+    }
+    let input = input.ok_or("--edit needs a G-code file")?;
+    let output = output.ok_or("--edit needs -o OUT.gcode (it may be the same file)")?;
+    if words.is_empty() {
+        return Err("no edits given, for example: speed=80 layers=3-10 fan=50".into());
+    }
+    let visible = [true; Kind::COUNT];
+    let progress = Progress::default();
+    let mut doc = load(
+        &Source::File(input.clone()),
+        &progress,
+        ColorMode::LineType,
+        visible,
+    )?;
+    let ops = parse_ops(&words, doc.print.meta.flavor)?;
+    let summary = |p: &Print| {
+        let size = match p.stats.bounds {
+            Some((min, max)) => format!(
+                "X{:.1}..{:.1} Y{:.1}..{:.1}",
+                min[0], max[0], min[1], max[1]
+            ),
+            None => "nothing printed".into(),
+        };
+        format!(
+            "{} layers, {}, {:.2} m filament, {size}",
+            p.layers.len(),
+            format_duration(p.stats.time),
+            p.stats.filament_mm / 1000.0
+        )
+    };
+    println!("Before: {}", summary(&doc.print));
+    for op in &ops {
+        let view = DocView {
+            text: &doc.text,
+            starts: &doc.starts,
+            print: &doc.print,
+            sections: &doc.sections,
+        };
+        let (text, what) = apply(&view, op)?;
+        println!("  {what}");
+        doc = load(
+            &Source::Memory(std::sync::Arc::new(text)),
+            &progress,
+            ColorMode::LineType,
+            visible,
+        )?;
+    }
+    println!("After:  {}", summary(&doc.print));
+    crate::document::write_atomically(&output, &doc.text)
+        .map_err(|e| format!("{}: {e}", output.display()))?;
+    println!("Wrote {}", output.display());
     Ok(())
 }

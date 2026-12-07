@@ -97,8 +97,11 @@ pub struct FrameParams<'a> {
     pub range: Range<u32>,
     /// Background colour, gamma-encoded RGB 0..=1.
     pub clear: [f32; 3],
-    /// A move to draw highlighted on top (the scrubber position).
+    /// A move to draw highlighted on top (the scrubber position), with a
+    /// nozzle marker above its end point.
     pub highlight: Option<Instance>,
+    /// Draw the markers set with `set_markers` (seams).
+    pub show_markers: bool,
     pub show_bed: bool,
     /// Draw at most this many moves, skipping evenly, to stay fluid while
     /// the camera is moving. `None` draws everything in `range`.
@@ -147,7 +150,16 @@ pub struct Renderer {
     move_count: u32,
     highlight_geometry: wgpu::Buffer,
     highlight_colors: wgpu::Buffer,
+    markers: Option<Markers>,
     bed: Option<BedBuffers>,
+}
+
+/// Extra instances tied to moves (seams), drawn only for moves in range.
+struct Markers {
+    geometry: wgpu::Buffer,
+    colors: wgpu::Buffer,
+    /// Move index of each marker, ascending.
+    moves: Vec<u32>,
 }
 
 struct BedBuffers {
@@ -293,13 +305,14 @@ impl Renderer {
 
         let highlight_geometry = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("gc-view highlight geometry"),
-            size: std::mem::size_of::<Instance>() as u64,
+            size: 2 * std::mem::size_of::<Instance>() as u64,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        // The highlighted move in white, the nozzle marker in light blue.
         let highlight_colors = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("gc-view highlight colour"),
-            contents: &[255, 255, 255, 255],
+            contents: &[255, 255, 255, 255, 120, 200, 255, 255],
             usage: wgpu::BufferUsages::VERTEX,
         });
 
@@ -316,6 +329,7 @@ impl Renderer {
             move_count: 0,
             highlight_geometry,
             highlight_colors,
+            markers: None,
             bed: None,
         }
     }
@@ -364,6 +378,36 @@ impl Renderer {
     pub fn clear_toolpath(&mut self) {
         self.chunks.clear();
         self.move_count = 0;
+        self.markers = None;
+    }
+
+    /// Markers that belong to moves (seams). `moves[i]` is the move marker
+    /// `i` belongs to and must be ascending; a marker is drawn when its
+    /// move is in the frame's range.
+    pub fn set_markers(&mut self, instances: &[Instance], color: [u8; 4], moves: Vec<u32>) {
+        assert_eq!(instances.len(), moves.len());
+        if instances.is_empty() {
+            self.markers = None;
+            return;
+        }
+        let colors = vec![color; instances.len()];
+        self.markers = Some(Markers {
+            geometry: self
+                .device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("gc-view markers"),
+                    contents: bytemuck::cast_slice(instances),
+                    usage: wgpu::BufferUsages::VERTEX,
+                }),
+            colors: self
+                .device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("gc-view marker colours"),
+                    contents: bytemuck::cast_slice(&colors),
+                    usage: wgpu::BufferUsages::VERTEX,
+                }),
+            moves,
+        });
     }
 
     /// Build the bed plate, grid and build-volume outline.
@@ -618,7 +662,16 @@ impl Renderer {
             if frame.highlight.is_some() {
                 pass.set_vertex_buffer(0, self.highlight_geometry.slice(..));
                 pass.set_vertex_buffer(1, self.highlight_colors.slice(..));
-                pass.draw(0..36, 0..1);
+                pass.draw(0..36, 0..2);
+            }
+            if let (true, Some(markers)) = (frame.show_markers, &self.markers) {
+                let lo = markers.moves.partition_point(|&m| m < start) as u32;
+                let hi = markers.moves.partition_point(|&m| m < end) as u32;
+                if lo < hi {
+                    pass.set_vertex_buffer(0, markers.geometry.slice(..));
+                    pass.set_vertex_buffer(1, markers.colors.slice(..));
+                    pass.draw(0..36, lo..hi);
+                }
             }
 
             if let (true, Some(bed)) = (frame.show_bed, &self.bed) {

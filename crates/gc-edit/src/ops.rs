@@ -252,10 +252,10 @@ impl Transform {
         let (s, c) = self.rotate_deg.to_radians().sin_cos();
         // Exact results for quarter turns.
         let (s, c) = match self.rotate_deg.rem_euclid(360.0) {
-            a if a == 0.0 => (0.0, 1.0),
-            a if a == 90.0 => (1.0, 0.0),
-            a if a == 180.0 => (0.0, -1.0),
-            a if a == 270.0 => (-1.0, 0.0),
+            0.0 => (0.0, 1.0),
+            90.0 => (1.0, 0.0),
+            180.0 => (0.0, -1.0),
+            270.0 => (-1.0, 0.0),
             _ => (s, c),
         };
         ((x * c - y * s) * self.scale, (x * s + y * c) * self.scale)
@@ -291,6 +291,7 @@ pub fn transform_xy(
         if i == body.start {
             // Until the body names a coordinate, the nozzle is where the
             // start G-code left it.
+            #[allow(clippy::needless_range_loop)]
             for axis in 0..2 {
                 if !modal.pos_known[axis] {
                     modal.pos[axis] = start_pos[axis];
@@ -415,7 +416,7 @@ fn transform_object_define(line: &Line, t: &Transform) -> Vec<u8> {
                 i += 1;
             }
         }
-        if numbers.len() % 2 != 0 {
+        if !numbers.len().is_multiple_of(2) {
             continue;
         }
         let mut rebuilt = String::new();

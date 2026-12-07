@@ -16,6 +16,7 @@ pub struct Settings {
     /// Take the bed size from the file when it has one.
     pub bed_from_file: bool,
     pub show_bed: bool,
+    pub show_seams: bool,
     pub price_per_kg: f32,
     pub color_mode: u8,
     /// Hidden line types, by `Kind` number.
@@ -30,6 +31,7 @@ impl Default for Settings {
             bed: [250.0, 250.0, 250.0],
             bed_from_file: true,
             show_bed: true,
+            show_seams: false,
             price_per_kg: 22.0,
             color_mode: 0,
             hidden_kinds: Vec::new(),

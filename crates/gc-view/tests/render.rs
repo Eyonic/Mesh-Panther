@@ -74,6 +74,7 @@ fn toolpath_is_drawn_and_layer_range_and_visibility_work() {
         range,
         clear: CLEAR,
         highlight: None,
+        show_markers: false,
         show_bed,
         max_moves: None,
     };

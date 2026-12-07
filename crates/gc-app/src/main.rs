@@ -1,6 +1,8 @@
 //! gcode-cad: G-code viewer (the first part of the gcode-cad plan).
 
 mod app;
+mod document;
+mod edits;
 mod headless;
 mod loader;
 mod settings;
@@ -20,8 +22,16 @@ USAGE:
         [--view iso|top|front|back|left|right]
         [--layers N]                       draw only the first N layers
         [--no-travel]                      hide travel moves and retractions
-    gcode-cad --screenshot OUT.png FILE.gcode [--color MODE] [--layers N] [--light]
+    gcode-cad --edit IN.gcode -o OUT.gcode EDIT...
+                                           change a file without the window; edits are
+        move=DX,DY  rotate=DEG  scale=PERCENT  centre=X,Y
+        speed=PERCENT  flow=PERCENT  nozzle=C  bed=C  fan=PERCENT
+        pause=LAYER  filament=LAYER        insert a pause / filament change
+        layers=FROM-TO | layers=all        which layers the edits after it apply to
+    gcode-cad --screenshot OUT.png FILE.gcode
                                            open the window, save a picture of it, close
+        [--color MODE] [--layers N] [--light] [--seams] [--tab info|edit|code]
+        [--do 'EDIT...'] [--undo N] [--redo N] [--save-as FILE] [--line N]
     gcode-cad --help | --version
 ";
 
@@ -40,20 +50,39 @@ fn main() -> ExitCode {
             Some(file) => report(headless::info(&PathBuf::from(file))),
             None => usage_error("--info needs a file"),
         },
+        Some("--edit") => report(headless::edit(&args[1..])),
         Some("--render") => match headless::RenderArgs::parse(&args[1..]) {
             Ok(render) => report(headless::render(&render)),
             Err(e) => usage_error(&e),
         },
         Some("--screenshot") => match headless::RenderArgs::parse(&args[1..]) {
-            Ok(r) => report(app::run_with(
-                Some(r.file),
-                Some(app::SelfTestOptions {
+            Ok(r) => {
+                let tab = match r.tab.as_deref() {
+                    None => None,
+                    Some("info") => Some(app::Tab::Info),
+                    Some("edit") => Some(app::Tab::Edit),
+                    Some("code") => Some(app::Tab::Code),
+                    Some(other) => return usage_error(&format!("unknown tab {other}")),
+                };
+                let outcome = std::sync::Arc::new(std::sync::Mutex::new(Ok(())));
+                let options = app::SelfTestOptions {
                     out: r.out,
                     color: Some(r.color),
                     layer: r.layers,
                     light: r.light,
-                }),
-            )),
+                    tab,
+                    ops: r.ops,
+                    undo: r.undo,
+                    redo: r.redo,
+                    save_as: r.save_as,
+                    line: r.line,
+                    seams: r.seams,
+                    outcome: outcome.clone(),
+                };
+                let ran = app::run_with(Some(r.file), Some(options));
+                let checked = outcome.lock().unwrap().clone();
+                report(ran.and(checked))
+            }
             Err(e) => usage_error(&e),
         },
         Some(flag) if flag.starts_with("--") => usage_error(&format!("unknown option {flag}")),
