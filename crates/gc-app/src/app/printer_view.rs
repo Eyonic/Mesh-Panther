@@ -35,7 +35,7 @@ struct Plan {
 
 pub struct PrinterPanel {
     pub open: bool,
-    address: String,
+    pub(super) address: String,
     status: Option<Result<Status, String>>,
     status_for: String,
     limits: Option<Limits>,

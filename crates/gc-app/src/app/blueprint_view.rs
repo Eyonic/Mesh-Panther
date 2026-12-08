@@ -134,6 +134,8 @@ pub struct Session {
     pub panel_open: bool,
     /// The shapes of the tool strip add bumps instead of holes.
     add_bumps: bool,
+    /// The print settings tab is shown in place of the drawing.
+    pub print_tab: bool,
     /// A hole or detail being moved as a whole, with the last mouse position.
     drag_whole: Option<(View, usize, [f32; 2])>,
     brush: BrushMode,
@@ -172,6 +174,7 @@ impl Session {
             overhang: 0.0,
             panel_open: false,
             add_bumps: false,
+            print_tab: false,
             drag_whole: None,
             multi: Vec::new(),
             second: None,
@@ -447,8 +450,10 @@ impl Session {
 
     /// Open step `n` (1-based) of the guide.
     pub fn set_step(&mut self, n: usize) {
+        // One past the last step: the print settings tab.
+        self.print_tab = n > STEPS.len();
         self.step = n.clamp(1, STEPS.len()) - 1;
-        self.panel_open = true;
+        self.panel_open = !self.print_tab;
     }
 
     /// Remove all the points selected together. An outline keeps at least
@@ -692,7 +697,18 @@ fn move_thing(bp: &mut Blueprint, thing: Thing, delta: [f32; 2]) {
     }
 }
 
-const STEPS: [&str; 3] = ["Photo", "Shape", "Size and print"];
+const STEPS: [&str; 3] = ["Photo", "Shape", "Size"];
+
+/// Which part of the blueprint's controls to show.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Panel {
+    /// The window of the open step: photo, shape or size.
+    Step,
+    /// What can be done with the selection.
+    Selected,
+    /// The print settings tab.
+    Print,
+}
 
 /// What a detail does to the surface.
 #[derive(Clone, Copy, PartialEq)]
@@ -1229,7 +1245,8 @@ impl App {
     /// The contents of one window of the blueprint screen: the open step
     /// (photo, shape, size and print), or with `selected_only` what can
     /// be done with the selected outline or points.
-    pub(super) fn blueprint_panel(&mut self, ui: &mut egui::Ui, selected_only: bool) {
+    pub(super) fn blueprint_panel(&mut self, ui: &mut egui::Ui, what: Panel) {
+        let selected_only = what == Panel::Selected;
         use gc_blueprint::tidy;
         let Some(mut session) = self.blueprint.take() else {
             return;
@@ -1250,12 +1267,13 @@ impl App {
         let detail_chosen = session
             .outline
             .is_some_and(|o| o.0 == session.shown && o.1 >= own_loops);
-        let parts: &[usize] = match (selected_only, session.step) {
-            (true, _) if detail_chosen => &[2],
-            (true, _) => &[],
-            (false, 0) => &[0],
-            (false, 1) => &[1, 2],
-            (false, _) => &[3, 4],
+        let parts: &[usize] = match (what, session.step) {
+            (Panel::Selected, _) if detail_chosen => &[2],
+            (Panel::Selected, _) => &[],
+            (Panel::Print, _) => &[4],
+            (Panel::Step, 0) => &[0],
+            (Panel::Step, 1) => &[1, 2],
+            (Panel::Step, _) => &[3],
         };
         for (n, part) in parts.iter().enumerate() {
         if n > 0 {
@@ -2049,7 +2067,7 @@ impl App {
                     let turned = session.bp.build == Build::Turned;
                     // The three windows: photo, shape, size and print.
                     for (i, name) in STEPS.iter().enumerate() {
-                        let icon = ["photo", "step-shape", "step-print"][i];
+                        let icon = ["photo", "step-shape", "step-size"][i];
                         let open = session.panel_open && session.step == i;
                         if icons::selectable_named(ui, open, icon, name).clicked() {
                             session.panel_open = !open;
@@ -2132,20 +2150,20 @@ impl App {
                 .default_pos(drawing.left_top() + egui::vec2(8.0, 30.0))
                 .default_width(330.0)
                 .resizable(false)
-                .show(&ctx, |ui| self.blueprint_panel(ui, false));
+                .show(&ctx, |ui| self.blueprint_panel(ui, Panel::Step));
             if !open {
                 if let Some(session) = &mut self.blueprint {
                     session.panel_open = false;
                 }
             }
         }
-        if picked {
+        if picked && !self.blueprint.as_ref().is_some_and(|s| s.print_tab) {
             egui::Window::new("Selected")
                 .id(egui::Id::unique("blueprint-selected"))
                 .default_pos(drawing.right_top() + egui::vec2(-330.0, 30.0))
                 .default_width(300.0)
                 .resizable(false)
-                .show(&ctx, |ui| self.blueprint_panel(ui, true));
+                .show(&ctx, |ui| self.blueprint_panel(ui, Panel::Selected));
         }
 
         // Which drawing is shown.
@@ -2180,14 +2198,27 @@ impl App {
                                 View::Side => "view-side",
                                 View::Top => "view-top",
                             };
-                            if icons::selectable_named(ui, session.shown == view, icon, &label)
-                                .clicked()
+                            if icons::selectable_named(
+                                ui,
+                                session.shown == view && !session.print_tab,
+                                icon,
+                                &label,
+                            )
+                            .clicked()
                             {
+                                session.print_tab = false;
                                 session.shown = view;
                                 session.selected = None;
                                 session.multi.clear();
                                 session.outline = None;
                             }
+                        }
+                        ui.separator();
+                        if icons::selectable_named(ui, session.print_tab, "profile", "Print settings")
+                            .on_hover_text("Infill, layer height, temperatures, supports and the printer")
+                            .clicked()
+                        {
+                            session.print_tab = !session.print_tab;
                         }
                     });
                 },
@@ -2198,7 +2229,37 @@ impl App {
             .as_ref()
             .map(|s| s.shown)
             .unwrap_or(View::Front);
-        self.drawing(ui, drawing, shown);
+        if self.blueprint.as_ref().is_some_and(|s| s.print_tab) {
+            // The print settings take the place of the drawing.
+            ui.painter()
+                .rect_filled(drawing, 0.0, ui.visuals().extreme_bg_color);
+            let mut page = drawing.shrink2(egui::vec2(24.0, 16.0));
+            page.set_width(page.width().min(420.0));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(page), |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    ui.heading("Print settings");
+                    ui.add_space(6.0);
+                    self.blueprint_panel(ui, Panel::Print);
+                    ui.add_space(12.0);
+                    ui.separator();
+                    ui.strong("Printer");
+                    let address = self.printer.address.trim();
+                    ui.weak(if address.is_empty() {
+                        "No printer chosen yet.".to_string()
+                    } else {
+                        format!("At {address}")
+                    });
+                    if icons::with_text(ui, "Printer")
+                        .on_hover_text("Find the printer, see what it is doing, send this part to it")
+                        .clicked()
+                    {
+                        self.printer.open = true;
+                    }
+                });
+            });
+        } else {
+            self.drawing(ui, drawing, shown);
+        }
         self.refresh_mesh();
         ui.scope_builder(egui::UiBuilder::new().max_rect(solid), |ui| {
             self.viewport(ui, frame)
