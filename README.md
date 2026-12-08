@@ -132,9 +132,8 @@ part away on screen.
 Fewer steps
 
 - The blueprint guide has three steps: photo, shape (with holes and
-  details), size and print. A strip of tools beside the drawing adds
-  holes and aligns, turns, copies and deletes the selected one; the arrow
-  keys move it 1 mm (Shift 10, Alt 0.1).
+  details), size and print. The selected hole or detail can be centred, turned,
+  copied and deleted; the arrow keys move it 1 mm (Shift 10, Alt 0.1).
 - "Make G-code and print" slices and opens the printer's send dialog in
   one go; nothing is sent before the confirmation there.
 - The print settings warn when part of the model hangs in the air and

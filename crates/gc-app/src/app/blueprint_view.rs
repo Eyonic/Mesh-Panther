@@ -223,23 +223,6 @@ impl Session {
         self.nudge(delta);
     }
 
-    /// Turn the selected outline a quarter.
-    fn turn_outline(&mut self, quarters: i32) {
-        let Some((view, l)) = self.outline else {
-            return;
-        };
-        let size = self.bp.view_size(view);
-        let Some(points) = all_loops(&self.bp, view).loops.get(l).cloned() else {
-            return;
-        };
-        if let Some(turned) = gc_blueprint::tidy::quarter_turn(&points, quarters, size) {
-            self.checkpoint();
-            if let Some(target) = loop_mut(&mut self.bp, view, l) {
-                *target = turned;
-            }
-        }
-    }
-
     /// Remove the selected hole or detail (never the outside).
     fn delete_outline(&mut self) {
         let Some((view, l)) = self.outline else {
@@ -1309,6 +1292,7 @@ impl App {
                 ui.strong(format!("Tidy the {} drawing", view.label().to_lowercase()));
                 let mut new_shape: Option<Shape> = None;
                 let added: Option<usize> = None;
+                let mut add_hole = None;
                 let shape = session.bp.shape(view).clone();
                 #[allow(clippy::type_complexity)]
                 let all = |f: &dyn Fn(&[[f32; 2]]) -> Vec<[f32; 2]>| Shape {
@@ -1338,7 +1322,11 @@ impl App {
                 ui.label(format!("{} points", shape.point_count()));
                 ui.add_space(8.0);
                 let size = session.bp.view_size(view);
-                ui.weak("Add holes with the shapes beside the drawing; they go all the way through.");
+                ui.strong("Add a hole");
+                ui.weak("Goes all the way through. Drag it into place.");
+                if let Some(kind) = palette(ui, "Add a hole") {
+                    add_hole = Some(kind);
+                }
                 ui.add_space(8.0);
                 ui.strong("The outside as a plain shape");
                 if let Some(kind) = palette(ui, "Start again from") {
@@ -1360,6 +1348,9 @@ impl App {
                     *session.bp.shape_mut(view) = s;
                     session.selected = None;
                     session.outline = added.map(|l| (view, l));
+                }
+                if let Some(kind) = add_hole {
+                    session.add_hole(kind);
                 }
             }
 
@@ -1791,12 +1782,21 @@ impl App {
             let mut replacement = None;
             let mut delete = false;
             let mut copy = false;
+            let mut centre = None;
             ui.horizontal_wrapped(|ui| {
                 if icons::button(ui, "Smoother").clicked() {
                     replacement = Some(tidy::smooth(&current));
                 }
                 if icons::button(ui, "Fewer points").clicked() {
                     replacement = Some(tidy::fewer_points(&current));
+                }
+                if l > 0 {
+                    if icons::named(ui, "align-h", "Put it in the middle, left to right").clicked() {
+                        centre = Some(true);
+                    }
+                    if icons::named(ui, "align-v", "Put it in the middle, top to bottom").clicked() {
+                        centre = Some(false);
+                    }
                 }
                 if icons::named(ui, "rotate-left", "Turn a quarter to the left").clicked() {
                     replacement = tidy::quarter_turn(&current, 1, size);
@@ -1816,6 +1816,9 @@ impl App {
             });
             if copy && session.copy_outline() {
                 session.paste_outline();
+            }
+            if let Some(across) = centre {
+                session.centre_outline(across);
             }
             // Its size, and any plain shape in its place.
             let (lo, hi) = tidy::box_mm(&current, size);
@@ -1939,67 +1942,10 @@ impl App {
         let full = ui.available_rect_before_wrap();
         let split = full.left() + (full.width() * 0.55).round();
         let tabs = egui::Rect::from_min_max(full.min, egui::pos2(split - 1.0, full.top() + 34.0));
-        // A strip of tools beside the drawing, like in a drawing program.
-        let strip = egui::Rect::from_min_max(
-            egui::pos2(full.left(), tabs.bottom()),
-            egui::pos2(full.left() + 38.0, full.bottom()),
-        );
         let drawing = egui::Rect::from_min_max(
-            egui::pos2(strip.right(), tabs.bottom()),
+            egui::pos2(full.left(), tabs.bottom()),
             egui::pos2(split - 1.0, full.bottom()),
         );
-        if let Some(session) = &mut self.blueprint {
-            ui.painter()
-                .rect_filled(strip, 0.0, ui.visuals().extreme_bg_color);
-            ui.scope_builder(
-                egui::UiBuilder::new().max_rect(strip.shrink2(egui::vec2(5.0, 6.0))),
-                |ui| {
-                    ui.spacing_mut().item_spacing.y = 3.0;
-                    let turned = session.bp.build == Build::Turned;
-                    for kind in gc_blueprint::tidy::Basic::ALL {
-                        let icon = icons::for_label(kind.label()).unwrap_or("box");
-                        let tip = format!("Add a hole: {}", kind.label().to_lowercase());
-                        if ui
-                            .add_enabled_ui(!turned, |ui| icons::named(ui, icon, &tip))
-                            .inner
-                            .clicked()
-                        {
-                            session.add_hole(kind);
-                        }
-                    }
-                    ui.separator();
-                    let chosen = session.outline.is_some_and(|o| o.0 == session.shown);
-                    let movable = session.outline.is_some_and(|o| o.0 == session.shown && o.1 > 0);
-                    ui.add_enabled_ui(movable, |ui| {
-                        if icons::named(ui, "align-h", "Put it in the middle, left to right").clicked() {
-                            session.centre_outline(true);
-                        }
-                        if icons::named(ui, "align-v", "Put it in the middle, top to bottom").clicked() {
-                            session.centre_outline(false);
-                        }
-                    });
-                    ui.add_enabled_ui(chosen, |ui| {
-                        if icons::named(ui, "rotate-left", "Turn a quarter to the left").clicked() {
-                            session.turn_outline(1);
-                        }
-                        if icons::named(ui, "rotate-right", "Turn a quarter to the right").clicked() {
-                            session.turn_outline(-1);
-                        }
-                        if icons::named(ui, "copy", "Make a copy (Ctrl+D)").clicked()
-                            && session.copy_outline()
-                        {
-                            session.paste_outline();
-                        }
-                    });
-                    ui.add_enabled_ui(movable, |ui| {
-                        if icons::named(ui, "delete", "Delete it").clicked() {
-                            session.checkpoint();
-                            session.delete_outline();
-                        }
-                    });
-                },
-            );
-        }
         let solid = egui::Rect::from_min_max(egui::pos2(split + 1.0, full.top()), full.max);
 
         // Which drawing is shown.
