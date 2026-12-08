@@ -27,6 +27,8 @@ struct Built {
     mesh: Mesh,
     /// The part cut open, when that is what the screen shows.
     opened: Option<Mesh>,
+    /// Which way every triangle of the mesh on screen faces.
+    normals: Vec<[f32; 3]>,
     cut: Option<f32>,
     problems: Vec<Option<String>>,
     bounds: Option<Bounds>,
@@ -617,15 +619,21 @@ impl App {
         self.generation += 1;
     }
 
-    /// Start a new design: empty, or the example bracket.
-    pub(super) fn new_design(&mut self, example: bool) {
-        let model = if example {
-            Model::example()
-        } else {
+    /// Start a new design: a plain block, or the example part with that
+    /// name ("example" is the bracket).
+    pub(super) fn new_design(&mut self, example: Option<&str>) {
+        let wanted = example.map(|e| e.replace('-', " "));
+        let found = wanted.as_deref().and_then(|w| {
+            gc_model::showcase::all()
+                .into_iter()
+                .find(|m| m.name == w || (w == "example" && m.name == "bracket"))
+        });
+        let example = found.is_some();
+        let model = found.unwrap_or_else(|| {
             let mut model = Model::new("part");
             model.features.push(Feature::block("Block", 40.0, 30.0, 10.0));
             model
-        };
+        });
         let mut session = Session::new(model, None);
         session.dirty = !example;
         self.enter_design(session);
@@ -663,25 +671,9 @@ impl App {
                     let mesh = built.opened.as_ref().unwrap_or(&built.mesh);
                     let mut triangles = Vec::with_capacity(mesh.triangles.len());
                     let mut colors = Vec::with_capacity(mesh.triangles.len());
-                    let mut shade = 0.8f32;
-                    for t in 0..mesh.triangles.len() {
-                        // A sliver's direction is noise; it takes the shade
-                        // of the triangle before it, which is its neighbour.
-                        let [a, b, c] = mesh.corners(t);
-                        let side = |p: [f32; 3], q: [f32; 3]| {
-                            ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2))
-                                .sqrt()
-                        };
-                        let (ab, bc, ca) = (side(a, b), side(b, c), side(c, a));
-                        let longest = ab.max(bc).max(ca);
-                        let half = (ab + bc + ca) / 2.0;
-                        let area =
-                            (half * (half - ab) * (half - bc) * (half - ca)).max(0.0).sqrt();
-                        let n = mesh.normal(t);
-                        if area > 0.02 * longest * longest {
-                            shade =
-                                (0.62 + 0.30 * n[2] + 0.10 * n[0] + 0.05 * n[1]).clamp(0.2, 1.0);
-                        }
+                    for (t, n) in built.normals.iter().enumerate() {
+                        let shade =
+                            (0.62 + 0.30 * n[2] + 0.10 * n[0] + 0.05 * n[1]).clamp(0.2, 1.0);
                         colors.push([
                             (84.0 * shade) as u8,
                             (158.0 * shade) as u8,
@@ -724,11 +716,19 @@ impl App {
         std::thread::spawn(move || {
             let solid = gc_kernel::build(&model.resolve());
             if let Some(mesh) = gc_kernel::mesh(&solid, 0.0, &stop) {
-                let opened = cut.and_then(|c| gc_kernel::mesh(&solid.cut_open(c), 0.0, &stop));
+                let opened_solid = cut.map(|c| solid.cut_open(c));
+                let opened = opened_solid
+                    .as_ref()
+                    .and_then(|s| gc_kernel::mesh(s, 0.0, &stop));
+                let normals = match (&opened_solid, &opened) {
+                    (Some(s), Some(m)) => gc_kernel::surface_normals(s, m),
+                    _ => gc_kernel::surface_normals(&solid, &mesh),
+                };
                 let _ = tx.send(Built {
                     model,
                     mesh,
                     opened,
+                    normals,
                     cut,
                     problems: solid.problems,
                     bounds: solid.bounds,

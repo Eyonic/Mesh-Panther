@@ -34,6 +34,69 @@ impl Mesh {
         }
     }
 
+    /// One direction per triangle to shade it by. A needle-thin triangle
+    /// has no direction of its own worth showing (it would be a dark or
+    /// bright speck), so it takes that of the surface around it.
+    pub fn shading_normals(&self) -> Vec<[f32; 3]> {
+        let cross = |t: usize| {
+            let [a, b, c] = self.corners(t);
+            let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+            let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+            (
+                [
+                    u[1] * v[2] - u[2] * v[1],
+                    u[2] * v[0] - u[0] * v[2],
+                    u[0] * v[1] - u[1] * v[0],
+                ],
+                [a, b, c],
+            )
+        };
+        let unit = |n: [f32; 3]| {
+            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            if len < 1e-12 {
+                [0.0, 0.0, 1.0]
+            } else {
+                [n[0] / len, n[1] / len, n[2] / len]
+            }
+        };
+        // Around each corner point: the directions of its triangles,
+        // weighted by their area, so needles hardly count.
+        let mut around = vec![[0.0f32; 3]; self.vertices.len()];
+        let mut needle = vec![false; self.triangles.len()];
+        for (t, is_needle) in needle.iter_mut().enumerate() {
+            let (n, [a, b, c]) = cross(t);
+            let side = |p: [f32; 3], q: [f32; 3]| {
+                (p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)
+            };
+            let longest2 = side(a, b).max(side(b, c)).max(side(c, a));
+            let twice_area = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            *is_needle = twice_area < 0.08 * longest2;
+            if !*is_needle {
+                for i in self.triangles[t] {
+                    for k in 0..3 {
+                        around[i as usize][k] += n[k];
+                    }
+                }
+            }
+        }
+        (0..self.triangles.len())
+            .map(|t| {
+                if needle[t] {
+                    let mut sum = [0.0f32; 3];
+                    for i in self.triangles[t] {
+                        let n = unit(around[i as usize]);
+                        for k in 0..3 {
+                            sum[k] += n[k];
+                        }
+                    }
+                    unit(sum)
+                } else {
+                    unit(cross(t).0)
+                }
+            })
+            .collect()
+    }
+
     /// Area in mm² that hangs in the air when printed as it stands:
     /// surface facing down more steeply than 45 degrees, above the bottom.
     pub fn overhang_area(&self) -> f32 {

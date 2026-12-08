@@ -6,11 +6,31 @@ use gc_model::{Kind2, Shape2};
 /// Distance function of a whole drawing over the coordinates `u` and `v`,
 /// and its box as `[u_min, v_min, u_max, v_max]`.
 pub fn field(sketch: &[Shape2<f32>], u: &Tree, v: &Tree) -> Result<(Tree, [f32; 4]), String> {
+    field_of(sketch, u, v, false)
+}
+
+/// The same for a drawing that is turned around the line u = 0. A side of
+/// a figure that lies on that line is not a side of the turned part (the
+/// material goes on on the other side of the axis), so it does not count.
+pub fn field_turned(
+    sketch: &[Shape2<f32>],
+    u: &Tree,
+    v: &Tree,
+) -> Result<(Tree, [f32; 4]), String> {
+    field_of(sketch, u, v, true)
+}
+
+fn field_of(
+    sketch: &[Shape2<f32>],
+    u: &Tree,
+    v: &Tree,
+    turned: bool,
+) -> Result<(Tree, [f32; 4]), String> {
     let mut solid: Option<Tree> = None;
     let mut holes: Option<Tree> = None;
     let mut bounds: Option<[f32; 4]> = None;
     for shape in sketch {
-        let (tree, b) = one(shape, u, v)?;
+        let (tree, b) = one(shape, u, v, turned)?;
         if shape.hole {
             holes = Some(match holes {
                 Some(h) => h.min(tree),
@@ -36,7 +56,12 @@ pub fn field(sketch: &[Shape2<f32>], u: &Tree, v: &Tree) -> Result<(Tree, [f32; 
     })
 }
 
-fn one(shape: &Shape2<f32>, u: &Tree, v: &Tree) -> Result<(Tree, [f32; 4]), String> {
+fn one(
+    shape: &Shape2<f32>,
+    u: &Tree,
+    v: &Tree,
+    turned: bool,
+) -> Result<(Tree, [f32; 4]), String> {
     match &shape.kind {
         Kind2::Rect { x, y, w, h, r } => {
             if *w <= 0.0 || *h <= 0.0 {
@@ -46,6 +71,13 @@ fn one(shape: &Shape2<f32>, u: &Tree, v: &Tree) -> Result<(Tree, [f32; 4]), Stri
                 return Err("The corner radius is negative".into());
             }
             let r = r.min(w.min(*h) / 2.0);
+            let b = [x - w / 2.0, y - h / 2.0, x + w / 2.0, y + h / 2.0];
+            // Turned and reaching the axis: as wide again on the other side.
+            let (x, w) = if turned && b[0] <= 1e-3 && b[2] > 0.0 {
+                (&0.0, &(2.0 * b[2]))
+            } else {
+                (x, w)
+            };
             let qx = (u.clone() - *x).abs() - (w / 2.0 - r);
             let qy = (v.clone() - *y).abs() - (h / 2.0 - r);
             let tree = if r < 1e-3 {
@@ -53,7 +85,7 @@ fn one(shape: &Shape2<f32>, u: &Tree, v: &Tree) -> Result<(Tree, [f32; 4]), Stri
             } else {
                 (qx.max(0.0).square() + qy.max(0.0).square()).sqrt() + qx.max(qy).min(0.0) - r
             };
-            Ok((tree, [x - w / 2.0, y - h / 2.0, x + w / 2.0, y + h / 2.0]))
+            Ok((tree, b))
         }
         Kind2::Circle { x, y, d } => {
             if *d <= 0.0 {
@@ -137,7 +169,39 @@ fn one(shape: &Shape2<f32>, u: &Tree, v: &Tree) -> Result<(Tree, [f32; 4]), Stri
                     });
                 }
             }
-            Ok((tree.expect("some triangle"), box_of(points)))
+            // The triangles tell inside from outside, but how deep a point
+            // lies they get wrong (zero along every cut between two
+            // triangles). The true distance is the one to the nearest
+            // side of the outline; hollowing and rounding need it.
+            let rough = tree.expect("some triangle");
+            let mut nearest: Option<Tree> = None;
+            let ring = cleaned(points);
+            for i in 0..ring.len() {
+                let (p, q) = (ring[i], ring[(i + 1) % ring.len()]);
+                let (ex, ey) = (q[0] - p[0], q[1] - p[1]);
+                let len2 = ex * ex + ey * ey;
+                if len2 < 1e-10 || (turned && p[0].abs() < 1e-3 && q[0].abs() < 1e-3) {
+                    continue;
+                }
+                let (wx, wy) = (u.clone() - p[0], v.clone() - p[1]);
+                let along = ((wx.clone() * ex + wy.clone() * ey) * (1.0 / len2))
+                    .max(0.0)
+                    .min(1.0);
+                let d2 = (wx - along.clone() * ex).square() + (wy - along * ey).square();
+                nearest = Some(match nearest {
+                    Some(t) => t.min(d2),
+                    None => d2,
+                });
+            }
+            // Right at the outline the root has no slope to mesh with, so
+            // there the triangles' own (straight) value is used; it is
+            // exact close to a side. The root is kept a hair below it.
+            let distance = (nearest.expect("some side") + 1e-4).sqrt() - 0.01;
+            // How far: the larger of the two. Which side: the triangles
+            // know, as a steep step from -1 inside to +1 outside (the cuts
+            // between triangles, where their value is zero, count as inside).
+            let side = ((rough.clone() - 1e-5) * 1e7).max(-1.0).min(1.0);
+            Ok((rough.abs().max(distance) * side, box_of(points)))
         }
     }
 }
@@ -227,9 +291,8 @@ fn in_triangle(p: [f32; 2], a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> bool {
     cross(a, b, p) > 1e-7 && cross(b, c, p) > 1e-7 && cross(c, a, p) > 1e-7
 }
 
-/// Cut a closed outline (either direction, not crossing itself) into
-/// counter-clockwise triangles.
-pub fn triangulate(points: &[[f32; 2]]) -> Vec<[[f32; 2]; 3]> {
+/// The outline without points that repeat.
+fn cleaned(points: &[[f32; 2]]) -> Vec<[f32; 2]> {
     let mut ring: Vec<[f32; 2]> = Vec::with_capacity(points.len());
     for &p in points {
         if ring
@@ -245,6 +308,13 @@ pub fn triangulate(points: &[[f32; 2]]) -> Vec<[[f32; 2]; 3]> {
     } {
         ring.pop();
     }
+    ring
+}
+
+/// Cut a closed outline (either direction, not crossing itself) into
+/// counter-clockwise triangles.
+pub fn triangulate(points: &[[f32; 2]]) -> Vec<[[f32; 2]; 3]> {
+    let mut ring = cleaned(points);
     if ring.len() < 3 {
         return Vec::new();
     }

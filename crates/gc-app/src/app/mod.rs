@@ -321,7 +321,7 @@ impl App {
         }
         // "new:example" and "new:empty" start a design instead of a file.
         if let Some(kind) = path.to_str().and_then(|p| p.strip_prefix("new:")) {
-            self.new_design(kind == "example");
+            self.new_design((kind != "empty").then_some(kind));
             return;
         }
         if self.blueprint.is_some() {
@@ -929,15 +929,25 @@ impl App {
                     .on_hover_text("Start a design from a plain block")
                     .clicked()
                 {
-                    self.new_design(false);
+                    self.new_design(None);
                     ui.close();
                 }
-                if icons::with_text(ui, "Example bracket")
-                    .on_hover_text("A small wall bracket that shows what the steps can do")
-                    .clicked()
-                {
-                    self.new_design(true);
-                    ui.close();
+                ui.separator();
+                ui.weak("Examples to learn from");
+                for model in gc_model::showcase::all() {
+                    let name = model.name.clone();
+                    let mut label = name.clone();
+                    if let Some(first) = label.get_mut(0..1) {
+                        first.make_ascii_uppercase();
+                    }
+                    if ui
+                        .button(label)
+                        .on_hover_text(format!("{} steps; open it and change anything", model.features.len()))
+                        .clicked()
+                    {
+                        self.new_design(Some(&name));
+                        ui.close();
+                    }
                 }
             })
             .on_hover_text("Design a part from steps: blocks, holes, cut-outs");

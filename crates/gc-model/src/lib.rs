@@ -9,6 +9,7 @@
 //! footprint on the bed: x to the right, y to the back, z up from the bed.
 
 mod embed;
+pub mod showcase;
 mod expr;
 
 use serde::{Deserialize, Serialize};

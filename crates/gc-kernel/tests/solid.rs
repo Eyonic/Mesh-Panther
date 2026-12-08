@@ -299,3 +299,49 @@ fn what_hangs_in_the_air_is_measured() {
     let m = solid_mesh(&part(vec![post, plate]), 0.5);
     close(m.overhang_area() as f64, 800.0, 0.03);
 }
+
+#[test]
+fn a_free_outline_can_be_hollowed() {
+    // A vase from a profile with many points: 30 mm radius, 60 high,
+    // hollowed to a 2 mm wall and open on top.
+    let mut profile = vec![[0.0, 0.0]];
+    for i in 0..=30 {
+        profile.push([30.0, i as f32 * 2.0]);
+    }
+    profile.push([0.0, 60.0]);
+    let mut body = Feature::turned("profile", 60.0, 60.0);
+    if let Body::Revolve { sketch, .. } = &mut body.body {
+        sketch[0].kind = Kind2::Poly { points: profile };
+    }
+    let m = solid_mesh(&part(vec![body, Feature::shell("hollow", 2.0)]), 0.0);
+    let pi = std::f64::consts::PI;
+    let expected = pi * 900.0 * 60.0 - pi * 784.0 * 58.0;
+    // A thin wall: the mesh's own coarseness counts for a few per cent.
+    close(m.volume(), expected, 0.04);
+}
+
+#[test]
+fn a_hollowed_turned_part_has_no_pin_in_the_middle() {
+    // A plain cylinder made by turning a rectangle that touches the axis.
+    let m = solid_mesh(
+        &part(vec![Feature::turned("bar", 60.0, 60.0), Feature::shell("hollow", 2.0)]),
+        0.0,
+    );
+    let pi = std::f64::consts::PI;
+    close(m.volume(), pi * 900.0 * 60.0 - pi * 784.0 * 58.0, 0.04);
+}
+
+#[test]
+fn every_example_part_builds_and_is_one_closed_solid() {
+    for model in gc_model::showcase::all() {
+        let built = gc_kernel::build(&model.resolve());
+        assert!(
+            built.problems.iter().all(|p| p.is_none()),
+            "{}: {:?}",
+            model.name,
+            built.problems
+        );
+        let mesh = gc_kernel::mesh(&built, 0.0, &Default::default()).unwrap();
+        assert!(mesh.volume() > 1000.0, "{} is empty", model.name);
+    }
+}

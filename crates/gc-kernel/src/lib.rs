@@ -230,7 +230,7 @@ fn tool_for(feature: &Feature<f32>, so_far: Option<Bounds>) -> Result<Tool, Stri
             let [ip, iq] = axis.across();
             let radius =
                 ((c[ip].clone() - at[0]).square() + (c[iq].clone() - at[1]).square()).sqrt();
-            let (tree, box2) = sketch::field(sketch, &radius, &c[ia])?;
+            let (tree, box2) = sketch::field_turned(sketch, &radius, &c[ia])?;
             let reach = box2[2];
             if reach <= 0.0 {
                 return Err(
@@ -599,6 +599,52 @@ pub fn mesh(solid: &Solid, cell: f32, cancel: &Cancel) -> Option<Mesh> {
         }
     }
     Some(out)
+}
+
+/// The direction the true surface faces at the middle of every triangle
+/// of `mesh`, for shading. The mesh's own triangles are a little noisy
+/// where the surface bends; the solid itself is not. A triangle keeps its
+/// own direction where the solid has none to give.
+pub fn surface_normals(solid: &Solid, mesh: &Mesh) -> Vec<[f32; 3]> {
+    use fidget_core::shape::EzShape;
+    use fidget_core::types::Grad;
+    // Needle-thin triangles have no trustworthy direction of their own;
+    // these are already taken from the surface around them.
+    let own = mesh.shading_normals();
+    let Some(tree) = &solid.tree else {
+        return own;
+    };
+    let middles: Vec<[f32; 3]> = (0..mesh.triangles.len())
+        .map(|t| {
+            let [a, b, c] = mesh.corners(t);
+            [0, 1, 2].map(|k| (a[k] + b[k] + c[k]) / 3.0)
+        })
+        .collect();
+    let shape = JitShape::from(tree.clone());
+    let tape = shape.ez_grad_slice_tape();
+    let mut eval = JitShape::new_grad_slice_eval();
+    let xs: Vec<Grad> = middles.iter().map(|p| Grad::new(p[0], 1.0, 0.0, 0.0)).collect();
+    let ys: Vec<Grad> = middles.iter().map(|p| Grad::new(p[1], 0.0, 1.0, 0.0)).collect();
+    let zs: Vec<Grad> = middles.iter().map(|p| Grad::new(p[2], 0.0, 0.0, 1.0)).collect();
+    let Ok(found) = eval.eval(&tape, &xs, &ys, &zs) else {
+        return own;
+    };
+    found
+        .iter()
+        .zip(&own)
+        .map(|(g, own)| {
+            let len = (g.dx * g.dx + g.dy * g.dy + g.dz * g.dz).sqrt();
+            let n = [g.dx / len, g.dy / len, g.dz / len];
+            // Facing the same way as the triangle, or it is not this
+            // surface's direction (a point just past a sharp edge).
+            let agree = n[0] * own[0] + n[1] * own[1] + n[2] * own[2];
+            if len.is_finite() && len > 1e-6 && (agree > 0.3 || *own == [0.0; 3]) {
+                n
+            } else {
+                *own
+            }
+        })
+        .collect()
 }
 
 /// Shorthand for a hole's drilling axis in messages and lists.

@@ -194,3 +194,13 @@ skips itself on a machine without one. Test G-code is partly synthetic
 (`cargo run -p gc-gcode --example gen`) and partly real PrusaSlicer output.
 `gcode-cad --screenshot` drives the real window through edits and saves a
 picture of it.
+
+## Example parts
+
+**New part** in the toolbar lists ten example parts made only from the
+designer's steps, from a simple bracket to a gear, a honeycomb pen holder
+and a fan wheel. Open one and change anything. `gcode-cad new:gear` opens
+one directly; `cargo run --release -p gc-kernel --example showcase -- DIR`
+builds them all and writes a `.gcode` design and an `.stl` for each.
+
+![Ten example parts](docs/img/examples.png)
