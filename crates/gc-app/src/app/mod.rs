@@ -149,6 +149,11 @@ pub struct App {
     printer: printer_view::PrinterPanel,
     /// A click under the print settings, handled after the panels.
     profile_action: Option<slicing::ProfileAction>,
+    /// "Make G-code and print" was clicked: the next G-code made goes to
+    /// the printer's send dialog.
+    print_wanted: bool,
+    /// The file being made for that; the dialog opens once it is loaded.
+    print_after: Option<PathBuf>,
     confirm: Option<Confirm>,
     allow_close: bool,
     /// Top layer shown (0-based) and, with `single_layer`, the only one.
@@ -256,6 +261,8 @@ impl App {
             doc_model: None,
             printer,
             profile_action: None,
+            print_wanted: false,
+            print_after: None,
             confirm: None,
             allow_close: false,
             layer: 0,
@@ -277,8 +284,10 @@ impl App {
             selftest: selftest.map(selftest::SelfTest::new),
             ephemeral,
         };
-        if let Some(path) = file {
-            app.open(&path, &cc.egui_ctx);
+        match file {
+            Some(path) => app.open(&path, &cc.egui_ctx),
+            None if !app.ephemeral => app.recover_design(),
+            None => {}
         }
         Ok(app)
     }

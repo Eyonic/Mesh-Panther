@@ -105,7 +105,7 @@ pub fn for_label(label: &str) -> Option<&'static str> {
         "Show all" | "Show" => "show",
         "Only extrusions" => "extrusions",
         "Send only" => "send-only",
-        "Send and print" => "send-print",
+        "Send and print" | "Make G-code and print" => "send-print",
         "Same as the front drawing" => "same-as-front",
         "Recent" => "recent",
         "Bump" => "bump",

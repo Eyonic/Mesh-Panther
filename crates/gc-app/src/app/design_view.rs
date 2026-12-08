@@ -81,6 +81,11 @@ pub struct Session {
     bounds: Option<Bounds>,
     mesh: Mesh,
     fit_when_built: bool,
+    /// mm² of the part that hangs in the air.
+    overhang: f32,
+    /// The design as last written to the recovery file, and when.
+    kept: Option<Model>,
+    kept_at: std::time::Instant,
     /// Look inside: the front is cut away up to this part of the depth.
     pub cut: Option<f32>,
     shown_cut: Option<f32>,
@@ -124,6 +129,9 @@ impl Session {
             bounds: None,
             mesh: Mesh::default(),
             fit_when_built: true,
+            overhang: 0.0,
+            kept: None,
+            kept_at: std::time::Instant::now(),
             cut: None,
             shown_cut: None,
             view: None,
@@ -538,7 +546,70 @@ impl App {
         self.generation += 1;
     }
 
+    /// Unsaved work is written here every few seconds, and offered again
+    /// when the program is started after a crash or a power cut.
+    pub(super) fn recovery_path() -> PathBuf {
+        eframe::storage_dir("gcode-cad")
+            .unwrap_or_else(std::env::temp_dir)
+            .join("unsaved-design.gcode")
+    }
+
+    /// Bring back a design that was never saved, if there is one.
+    pub(super) fn recover_design(&mut self) {
+        let path = Self::recovery_path();
+        let Ok(text) = std::fs::read(&path) else {
+            return;
+        };
+        if let Some(model) = gc_model::extract(&text) {
+            let mut session = Session::new(model, None);
+            session.dirty = true;
+            self.enter_design(session);
+            self.say("Brought back the design you had not saved yet");
+        } else {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+
+    /// Keep unsaved work safe: written at most every five seconds, removed
+    /// once the design is saved.
+    fn keep_design_safe(&mut self) {
+        if self.ephemeral {
+            return;
+        }
+        let Some(session) = &mut self.design else {
+            return;
+        };
+        let path = Self::recovery_path();
+        if !session.dirty {
+            if session.kept.take().is_some() {
+                let _ = std::fs::remove_file(&path);
+            }
+            return;
+        }
+        if session.kept.as_ref() == Some(&session.model)
+            || session.kept_at.elapsed() < std::time::Duration::from_secs(5)
+        {
+            return;
+        }
+        session.kept_at = std::time::Instant::now();
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let text = format!(
+            "; gcode-cad design \"{}\": not saved yet\n{}",
+            session.model.name,
+            gc_model::embed(&session.model)
+        );
+        if crate::document::write_atomically(&path, text.as_bytes()).is_ok() {
+            session.kept = Some(session.model.clone());
+        }
+    }
+
     pub(super) fn leave_design(&mut self) {
+        if !self.ephemeral && self.design.is_some() {
+            // Left on purpose (saved, or the changes were given up).
+            let _ = std::fs::remove_file(Self::recovery_path());
+        }
         self.design = None;
         self.update_bed();
         self.renderer.set_mesh(&[], &[]);
@@ -580,6 +651,7 @@ impl App {
     /// Keep the solid on screen up to date: one build at a time in the
     /// background, and another as soon as it is done if the model moved on.
     fn refresh_design(&mut self, ctx: &egui::Context) {
+        self.keep_design_safe();
         let centre = self.bed_centre();
         let Some(session) = &mut self.design else {
             return;
@@ -625,6 +697,7 @@ impl App {
                     self.generation += 1;
                     session.problems = built.problems;
                     session.bounds = built.bounds;
+                    session.overhang = built.mesh.overhang_area();
                     session.mesh = built.mesh;
                     session.shown = Some(built.model);
                     session.shown_cut = built.cut;
@@ -730,6 +803,7 @@ impl App {
         } else {
             path.to_path_buf()
         };
+        self.print_after = std::mem::take(&mut self.print_wanted).then(|| out.clone());
         let model = session.model.clone();
         let s = self.settings.slice;
         let (tx, rx) = std::sync::mpsc::channel();
@@ -1224,7 +1298,7 @@ impl App {
             ui.add_sized([ui.available_width(), 30.0], egui::Button::new(text))
         };
         if session.slicer.is_some() {
-            if let Some(action) = slicing::settings_ui(ui, &mut self.settings.slice) {
+            if let Some(action) = slicing::settings_ui(ui, &mut self.settings.slice, session.overhang) {
                         self.profile_action = Some(action);
                     }
             ui.add_space(6.0);
@@ -1240,11 +1314,20 @@ impl App {
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or_default();
                     if big(ui, &format!("Make G-code in {name}")).clicked() {
+                        self.print_wanted = false;
                         save = true;
                     }
                 }
                 if icons::big(ui, "Make G-code as…").clicked() {
+                    self.print_wanted = false;
                     ask = Some(DialogPurpose::DesignGcode);
+                }
+                if icons::big(ui, "Make G-code and print…")
+                    .on_hover_text("Slices the part and opens the printer's send dialog; nothing is sent before you confirm there")
+                    .clicked()
+                {
+                    self.print_wanted = true;
+                    save = true;
                 }
             }
             ui.weak("Sliced by PrusaSlicer. The file remembers this design: open it later and click Edit design.");

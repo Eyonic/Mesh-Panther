@@ -284,3 +284,18 @@ fn a_step_is_moved_and_turned() {
     }
     close(solid_mesh(&model, 0.0).volume(), 2000.0, 0.02);
 }
+
+#[test]
+fn what_hangs_in_the_air_is_measured() {
+    // A block needs no support.
+    let m = solid_mesh(&part(vec![Feature::block("b", 30.0, 30.0, 10.0)]), 0.5);
+    assert!(m.overhang_area() < 1.0, "{}", m.overhang_area());
+    // A 10 mm post with a 30 mm plate on top: 800 mm² hangs.
+    let post = Feature::block("post", 10.0, 10.0, 10.0);
+    let mut plate = Feature::block("plate", 30.0, 30.0, 4.0);
+    if let Body::Extrude { offset, .. } = &mut plate.body {
+        *offset = Num::of(10.0);
+    }
+    let m = solid_mesh(&part(vec![post, plate]), 0.5);
+    close(m.overhang_area() as f64, 800.0, 0.03);
+}

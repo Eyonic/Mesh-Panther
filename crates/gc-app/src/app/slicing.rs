@@ -221,7 +221,12 @@ pub enum ProfileAction {
 
 /// The few print settings asked before slicing, and where the rest of
 /// the settings come from.
-pub fn settings_ui(ui: &mut egui::Ui, s: &mut SliceSettings) -> Option<ProfileAction> {
+/// `overhang`: mm² of the part that hangs in the air as it stands.
+pub fn settings_ui(
+    ui: &mut egui::Ui,
+    s: &mut SliceSettings,
+    overhang: f32,
+) -> Option<ProfileAction> {
     let mut action = None;
     let source = profile()
         .and_then(|p| std::fs::read_to_string(p).ok())
@@ -295,6 +300,15 @@ pub fn settings_ui(ui: &mut egui::Ui, s: &mut SliceSettings) -> Option<ProfileAc
             ui.end_row();
         });
     ui.checkbox(&mut s.supports, "Supports (for overhanging parts)");
+    if overhang > 15.0 && !s.supports {
+        ui.colored_label(
+            ui.visuals().warn_fg_color,
+            format!(
+                "About {:.1} cm² of this part hangs in the air. Switch supports on, or turn the part so that side rests on the bed. Short bridges, like the top of a small hole, print fine without.",
+                overhang / 100.0
+            ),
+        );
+    }
     action
 }
 

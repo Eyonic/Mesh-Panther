@@ -2,6 +2,8 @@
     ("add-detail", include_bytes!("../../../../assets/icons/add-detail.svg") as &[u8]),
     ("add-hole", include_bytes!("../../../../assets/icons/add-hole.svg") as &[u8]),
     ("add", include_bytes!("../../../../assets/icons/add.svg") as &[u8]),
+    ("align-h", include_bytes!("../../../../assets/icons/align-h.svg") as &[u8]),
+    ("align-v", include_bytes!("../../../../assets/icons/align-v.svg") as &[u8]),
     ("apply", include_bytes!("../../../../assets/icons/apply.svg") as &[u8]),
     ("back", include_bytes!("../../../../assets/icons/back.svg") as &[u8]),
     ("ball", include_bytes!("../../../../assets/icons/ball.svg") as &[u8]),

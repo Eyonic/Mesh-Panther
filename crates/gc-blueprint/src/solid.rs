@@ -34,6 +34,35 @@ impl Mesh {
         }
     }
 
+    /// Area in mm² that hangs in the air when printed as it stands:
+    /// surface facing down more steeply than 45 degrees, above the bottom.
+    pub fn overhang_area(&self) -> f32 {
+        let bottom = self
+            .vertices
+            .iter()
+            .map(|v| v[2])
+            .fold(f32::MAX, f32::min);
+        let mut area = 0.0;
+        for t in 0..self.triangles.len() {
+            let [a, b, c] = self.corners(t);
+            if (a[2] + b[2] + c[2]) / 3.0 < bottom + 0.3 {
+                continue;
+            }
+            let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+            let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+            let n = [
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0],
+            ];
+            let twice = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            if twice > 1e-9 && n[2] / twice < -0.72 {
+                area += twice / 2.0;
+            }
+        }
+        area
+    }
+
     /// Enclosed volume in mm³.
     pub fn volume(&self) -> f64 {
         let mut six = 0.0f64;

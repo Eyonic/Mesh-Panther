@@ -129,6 +129,19 @@ Also in the designer: any step can be moved and turned, an extrusion's
 sides can lean (cones, draft), and "Look inside" cuts the front of the
 part away on screen.
 
+Fewer steps
+
+- The blueprint guide has three steps: photo, shape (with holes and
+  details), size and print. A strip of tools beside the drawing adds
+  holes and aligns, turns, copies and deletes the selected one; the arrow
+  keys move it 1 mm (Shift 10, Alt 0.1).
+- "Make G-code and print" slices and opens the printer's send dialog in
+  one go; nothing is sent before the confirmation there.
+- The print settings warn when part of the model hangs in the air and
+  supports are off.
+- An unsaved design is written to a recovery file every few seconds and
+  comes back when the program is started after a crash.
+
 Not built yet: its own slicer (G-code from a design or blueprint needs
 PrusaSlicer installed, and there is no STL import), the AI assistant,
 clicking faces and edges of the solid, section view, measuring, autosave,

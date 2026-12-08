@@ -128,6 +128,8 @@ pub struct Session {
     /// A copied outline: its points in mm, and how far it was raised if
     /// it was a detail.
     clip: Option<(Vec<[f32; 2]>, Option<f32>)>,
+    /// mm² of the part that hangs in the air.
+    overhang: f32,
     /// A hole or detail being moved as a whole, with the last mouse position.
     drag_whole: Option<(View, usize, [f32; 2])>,
     brush: BrushMode,
@@ -163,6 +165,7 @@ impl Session {
             selected: None,
             outline: None,
             clip: None,
+            overhang: 0.0,
             drag_whole: None,
             multi: Vec::new(),
             second: None,
@@ -178,6 +181,62 @@ impl Session {
             mesh: Mesh::default(),
             slicing: None,
             slicer: find_slicer(),
+        }
+    }
+
+    /// A new hole of a plain shape in the drawing on screen, selected.
+    fn add_hole(&mut self, kind: gc_blueprint::tidy::Basic) {
+        let view = self.shown;
+        let size = self.bp.view_size(view);
+        self.checkpoint();
+        let loops = &mut self.bp.shape_mut(view).loops;
+        loops.push(new_basic(kind, size));
+        self.outline = Some((view, loops.len() - 1));
+        self.selected = None;
+        self.multi.clear();
+    }
+
+    /// Move the selected outline by millimetres (it stays inside the drawing).
+    fn nudge(&mut self, delta: [f32; 2]) -> bool {
+        let Some((view, l)) = self.outline else {
+            return false;
+        };
+        self.checkpoint();
+        move_thing(&mut self.bp, Thing::Outline(view, l), delta);
+        true
+    }
+
+    /// Put the selected outline in the middle of the drawing, across
+    /// (`across`) or up and down.
+    fn centre_outline(&mut self, across: bool) {
+        let Some((view, l)) = self.outline else {
+            return;
+        };
+        let size = self.bp.view_size(view);
+        let Some(points) = all_loops(&self.bp, view).loops.get(l).cloned() else {
+            return;
+        };
+        let (lo, hi) = gc_blueprint::tidy::box_mm(&points, size);
+        let k = if across { 0 } else { 1 };
+        let mut delta = [0.0; 2];
+        delta[k] = size[k] / 2.0 - (lo[k] + hi[k]) / 2.0;
+        self.nudge(delta);
+    }
+
+    /// Turn the selected outline a quarter.
+    fn turn_outline(&mut self, quarters: i32) {
+        let Some((view, l)) = self.outline else {
+            return;
+        };
+        let size = self.bp.view_size(view);
+        let Some(points) = all_loops(&self.bp, view).loops.get(l).cloned() else {
+            return;
+        };
+        if let Some(turned) = gc_blueprint::tidy::quarter_turn(&points, quarters, size) {
+            self.checkpoint();
+            if let Some(target) = loop_mut(&mut self.bp, view, l) {
+                *target = turned;
+            }
         }
     }
 
@@ -617,7 +676,7 @@ fn move_thing(bp: &mut Blueprint, thing: Thing, delta: [f32; 2]) {
     }
 }
 
-const STEPS: [&str; 5] = ["Photo", "Shape", "Details", "Size", "Print"];
+const STEPS: [&str; 3] = ["Photo", "Shape", "Size and print"];
 
 /// What a detail does to the surface.
 #[derive(Clone, Copy, PartialEq)]
@@ -791,6 +850,7 @@ impl App {
         }
         let cell = gc_blueprint::auto_cell(&session.bp) * if coarse { 2.0 } else { 1.0 };
         session.mesh = gc_blueprint::build(&session.bp, cell);
+        session.overhang = session.mesh.overhang_area();
         session.built = Some((session.bp.clone(), coarse));
         // Stand it in the middle of the bed.
         let offset = [
@@ -864,6 +924,7 @@ impl App {
         } else {
             path.to_path_buf()
         };
+        self.print_after = std::mem::take(&mut self.print_wanted).then(|| out.clone());
         let bp = session.bp.clone();
         let s = self.settings.slice;
         let (tx, rx) = std::sync::mpsc::channel();
@@ -951,6 +1012,25 @@ impl App {
         let Some(session) = &mut self.blueprint else {
             return;
         };
+        // Arrow keys move the selected hole or detail: 1 mm, with Shift 10,
+        // with Alt a tenth.
+        let step = ctx.input(|i| {
+            let by = if i.modifiers.shift {
+                10.0
+            } else if i.modifiers.alt {
+                0.1
+            } else {
+                1.0
+            };
+            let key = |k: egui::Key| i.key_pressed(k) as i32 as f32;
+            [
+                (key(egui::Key::ArrowRight) - key(egui::Key::ArrowLeft)) * by,
+                (key(egui::Key::ArrowUp) - key(egui::Key::ArrowDown)) * by,
+            ]
+        });
+        if step != [0.0, 0.0] && session.nudge(step) {
+            return;
+        }
         let (cmd, shift) = ctx.input(|i| (i.modifiers.command, i.modifiers.shift));
         let pressed = |key: egui::Key| ctx.input(|i| i.key_pressed(key));
         if cmd && pressed(egui::Key::Z) {
@@ -1060,7 +1140,7 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             for (i, name) in STEPS.iter().enumerate() {
-                let icon = ["photo", "step-shape", "step-details", "step-size", "step-print"][i];
+                let icon = ["photo", "step-shape", "step-print"][i];
                 if icons::selectable_named(ui, session.step == i, icon, &format!("{}. {name}", i + 1))
                     .clicked()
                 {
@@ -1076,7 +1156,18 @@ impl App {
         let from_above = session.bp.detail_view == View::Top;
         let turned = session.bp.build == Build::Turned;
 
-        match session.step {
+        // Each step of the guide shows one or two parts of the panel.
+        let parts: &[usize] = match session.step {
+            0 => &[0],
+            1 => &[1, 2],
+            _ => &[3, 4],
+        };
+        for (n, part) in parts.iter().enumerate() {
+        if n > 0 {
+            ui.add_space(10.0);
+            ui.separator();
+        }
+        match *part {
             // ---- 1. Photo ------------------------------------------------
             0 => {
                 ui.heading("1. The photo");
@@ -1212,12 +1303,12 @@ impl App {
             1 => {
                 ui.heading("2. The shape");
                 ui.label("The blue line is the outside of the part.");
-                ui.weak("• Drag a point to move it\n• Click the line to add a point\n• Right-click a point to remove it\n• Drag a box over empty space to select several points (Shift-click adds one), then drag one to move them all or press Delete\n• Click a hole, then Ctrl+C and Ctrl+V to copy it (Ctrl+D does both); it can be pasted in another drawing");
+                ui.weak("• Drag a point to move it\n• Click the line to add a point\n• Right-click a point to remove it\n• Drag a box over empty space to select several points (Shift-click adds one), then drag one to move them all or press Delete\n• Click a hole, then Ctrl+C and Ctrl+V to copy it (Ctrl+D does both); it can be pasted in another drawing\n• The arrow keys move the selected hole 1 mm (Shift: 10, Alt: 0.1)");
                 ui.add_space(8.0);
                 let view = session.shown;
                 ui.strong(format!("Tidy the {} drawing", view.label().to_lowercase()));
                 let mut new_shape: Option<Shape> = None;
-                let mut added: Option<usize> = None;
+                let added: Option<usize> = None;
                 let shape = session.bp.shape(view).clone();
                 #[allow(clippy::type_complexity)]
                 let all = |f: &dyn Fn(&[[f32; 2]]) -> Vec<[f32; 2]>| Shape {
@@ -1247,14 +1338,7 @@ impl App {
                 ui.label(format!("{} points", shape.point_count()));
                 ui.add_space(8.0);
                 let size = session.bp.view_size(view);
-                ui.strong("Add a hole");
-                ui.weak("Goes all the way through. Drag it into place.");
-                if let Some(kind) = palette(ui, "Add a hole") {
-                    let mut s = shape.clone();
-                    s.loops.push(new_basic(kind, size));
-                    added = Some(s.loops.len() - 1);
-                    new_shape = Some(s);
-                }
+                ui.weak("Add holes with the shapes beside the drawing; they go all the way through.");
                 ui.add_space(8.0);
                 ui.strong("The outside as a plain shape");
                 if let Some(kind) = palette(ui, "Start again from") {
@@ -1280,8 +1364,18 @@ impl App {
             }
 
             // ---- 3. Details ----------------------------------------------
+            2 if !turned && session.shown != session.bp.detail_view => {
+                ui.strong("Details");
+                let face = if from_above { "top" } else { "front" };
+                ui.weak(format!("Bumps, pockets and holes go on the {face} drawing."));
+                if ui.button(format!("Show the {face} drawing")).clicked() {
+                    session.shown = session.bp.detail_view;
+                    session.outline = None;
+                    session.selected = None;
+                }
+            }
             2 => {
-                ui.heading("3. Details");
+                ui.strong("Details");
                 if turned {
                     ui.label("A turned part has no details.");
                 } else {
@@ -1291,9 +1385,6 @@ impl App {
                     ));
                     ui.weak("• Drag inside a shape to move it\n• Drag its points to reshape it");
                     ui.add_space(6.0);
-                    if session.shown != session.bp.detail_view {
-                        session.shown = session.bp.detail_view;
-                    }
                     let size = session.bp.view_size(session.bp.detail_view);
                     let own = session.bp.shape(session.bp.detail_view).loops.len();
                     let chosen = session
@@ -1422,7 +1513,7 @@ impl App {
 
             // ---- 4. Size -------------------------------------------------
             3 => {
-                ui.heading("4. Size");
+                ui.heading("3. Size and print");
                 ui.label("Measure the real thing and type it in.");
                 ui.weak("Every drawing also shows its own two sizes, below it and to its left; they can be changed there too.");
                 ui.add_space(6.0);
@@ -1503,7 +1594,7 @@ impl App {
 
             // ---- 5. Print ------------------------------------------------
             _ => {
-                ui.heading("5. Print");
+                ui.strong("Print");
                 let bp = &session.bp;
                 let volume = session.mesh.volume() / 1000.0;
                 ui.label(format!(
@@ -1516,7 +1607,7 @@ impl App {
                 ));
                 ui.add_space(8.0);
                 if session.slicer.is_some() {
-                    if let Some(action) = slicing::settings_ui(ui, &mut self.settings.slice) {
+                    if let Some(action) = slicing::settings_ui(ui, &mut self.settings.slice, session.overhang) {
                         self.profile_action = Some(action);
                     }
                     ui.add_space(6.0);
@@ -1525,10 +1616,20 @@ impl App {
                             ui.spinner();
                             ui.label("Making the G-code…");
                         });
-                    } else if icons::big(ui, "Make G-code…").clicked() {
-                        make_gcode = true;
+                    } else {
+                        if icons::big(ui, "Make G-code…").clicked() {
+                            self.print_wanted = false;
+                            make_gcode = true;
+                        }
+                        if icons::big(ui, "Make G-code and print…")
+                            .on_hover_text("Slices the part and opens the printer's send dialog; nothing is sent before you confirm there")
+                            .clicked()
+                        {
+                            self.print_wanted = true;
+                            make_gcode = true;
+                        }
                     }
-                    ui.weak("Sliced by PrusaSlicer with its standard printer settings. The file remembers this blueprint, so you can open it later and click Edit blueprint.");
+                    ui.weak("Sliced by PrusaSlicer. The file remembers this blueprint, so you can open it later and click Edit blueprint.");
                 } else {
                     ui.weak("gcode-cad has no slicer of its own yet. Install PrusaSlicer to make G-code here, or save an STL for your own slicer.");
                 }
@@ -1541,8 +1642,9 @@ impl App {
                 }
             }
         }
+        }
 
-        if session.multi.len() > 1 && (session.step == 1 || session.step == 2) {
+        if session.multi.len() > 1 && session.step == 1 {
             ui.add_space(10.0);
             ui.separator();
             ui.strong(format!("{} points selected", session.multi.len()));
@@ -1565,7 +1667,7 @@ impl App {
 
         // Measurements, like dimensions in a CAD sketch.
         let things = session.picked();
-        if session.step == 1 || session.step == 2 {
+        if session.step == 1 {
             let positions: Vec<[f32; 2]> = things
                 .iter()
                 .filter_map(|t| thing_pos(&session.bp, *t))
@@ -1648,7 +1750,7 @@ impl App {
         let chosen = session
             .outline
             .filter(|(view, l)| all_loops(&session.bp, *view).loops.len() > *l);
-        if let (Some((view, l)), true) = (chosen, session.step == 1 || session.step == 2) {
+        if let (Some((view, l)), true) = (chosen, session.step == 1) {
             let own = session.bp.shape(view).loops.len();
             let current = all_loops(&session.bp, view).loops[l].clone();
             let size = session.bp.view_size(view);
@@ -1837,10 +1939,67 @@ impl App {
         let full = ui.available_rect_before_wrap();
         let split = full.left() + (full.width() * 0.55).round();
         let tabs = egui::Rect::from_min_max(full.min, egui::pos2(split - 1.0, full.top() + 34.0));
-        let drawing = egui::Rect::from_min_max(
+        // A strip of tools beside the drawing, like in a drawing program.
+        let strip = egui::Rect::from_min_max(
             egui::pos2(full.left(), tabs.bottom()),
+            egui::pos2(full.left() + 38.0, full.bottom()),
+        );
+        let drawing = egui::Rect::from_min_max(
+            egui::pos2(strip.right(), tabs.bottom()),
             egui::pos2(split - 1.0, full.bottom()),
         );
+        if let Some(session) = &mut self.blueprint {
+            ui.painter()
+                .rect_filled(strip, 0.0, ui.visuals().extreme_bg_color);
+            ui.scope_builder(
+                egui::UiBuilder::new().max_rect(strip.shrink2(egui::vec2(5.0, 6.0))),
+                |ui| {
+                    ui.spacing_mut().item_spacing.y = 3.0;
+                    let turned = session.bp.build == Build::Turned;
+                    for kind in gc_blueprint::tidy::Basic::ALL {
+                        let icon = icons::for_label(kind.label()).unwrap_or("box");
+                        let tip = format!("Add a hole: {}", kind.label().to_lowercase());
+                        if ui
+                            .add_enabled_ui(!turned, |ui| icons::named(ui, icon, &tip))
+                            .inner
+                            .clicked()
+                        {
+                            session.add_hole(kind);
+                        }
+                    }
+                    ui.separator();
+                    let chosen = session.outline.is_some_and(|o| o.0 == session.shown);
+                    let movable = session.outline.is_some_and(|o| o.0 == session.shown && o.1 > 0);
+                    ui.add_enabled_ui(movable, |ui| {
+                        if icons::named(ui, "align-h", "Put it in the middle, left to right").clicked() {
+                            session.centre_outline(true);
+                        }
+                        if icons::named(ui, "align-v", "Put it in the middle, top to bottom").clicked() {
+                            session.centre_outline(false);
+                        }
+                    });
+                    ui.add_enabled_ui(chosen, |ui| {
+                        if icons::named(ui, "rotate-left", "Turn a quarter to the left").clicked() {
+                            session.turn_outline(1);
+                        }
+                        if icons::named(ui, "rotate-right", "Turn a quarter to the right").clicked() {
+                            session.turn_outline(-1);
+                        }
+                        if icons::named(ui, "copy", "Make a copy (Ctrl+D)").clicked()
+                            && session.copy_outline()
+                        {
+                            session.paste_outline();
+                        }
+                    });
+                    ui.add_enabled_ui(movable, |ui| {
+                        if icons::named(ui, "delete", "Delete it").clicked() {
+                            session.checkpoint();
+                            session.delete_outline();
+                        }
+                    });
+                },
+            );
+        }
         let solid = egui::Rect::from_min_max(egui::pos2(split + 1.0, full.top()), full.max);
 
         // Which drawing is shown.

@@ -369,6 +369,18 @@ impl App {
     /// The printer window and everything behind it; called every frame.
     pub(super) fn printer_window(&mut self, ctx: &egui::Context) {
         self.printer_messages();
+        // The G-code asked for with "Make G-code and print" has arrived.
+        if let (Some(wanted), Some(doc)) = (&self.print_after, &self.doc) {
+            if &doc.path == wanted && self.printer.plan.is_none() {
+                self.print_after = None;
+                self.printer.open = true;
+                if self.printer.address.trim().is_empty() {
+                    self.say("Find the printer first, then click Send and print.");
+                } else {
+                    self.printer_ask_send(true);
+                }
+            }
+        }
         if !self.printer.open && !self.printer.is_printing() && self.printer.plan.is_none() {
             return;
         }
