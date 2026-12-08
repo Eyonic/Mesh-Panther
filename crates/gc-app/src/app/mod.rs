@@ -4,6 +4,7 @@
 mod blueprint_view;
 mod code_view;
 mod design_view;
+mod icons;
 mod edit_panel;
 mod overlays;
 mod printer_view;
@@ -881,8 +882,7 @@ impl App {
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         ui.horizontal(|ui| {
-            if ui
-                .button("Open…")
+            if icons::button(ui, "Open…")
                 .on_hover_text("Open a G-code file (Ctrl+O)")
                 .clicked()
             {
@@ -891,7 +891,7 @@ impl App {
             }
             let recent: Vec<PathBuf> = self.settings.recent.clone();
             ui.add_enabled_ui(!recent.is_empty(), |ui| {
-                ui.menu_button("Recent", |ui| {
+                icons::menu(ui, "Recent", |ui| {
                     for path in &recent {
                         let name = path
                             .file_name()
@@ -908,25 +908,22 @@ impl App {
                     }
                 });
             });
-            if ui
-                .button("From photo…")
+            if icons::button(ui, "From photo…")
                 .on_hover_text("Turn a photo of a part into a blueprint and a 3D model")
                 .clicked()
             {
                 self.dialog_purpose = DialogPurpose::Photo(None);
                 self.photo_dialog.pick_file();
             }
-            ui.menu_button("New part", |ui| {
-                if ui
-                    .button("Empty")
+            icons::menu(ui, "New part", |ui| {
+                if icons::with_text(ui, "Empty")
                     .on_hover_text("Start a design from a plain block")
                     .clicked()
                 {
                     self.new_design(false);
                     ui.close();
                 }
-                if ui
-                    .button("Example bracket")
+                if icons::with_text(ui, "Example bracket")
                     .on_hover_text("A small wall bracket that shows what the steps can do")
                     .clicked()
                 {
@@ -934,19 +931,16 @@ impl App {
                     ui.close();
                 }
             })
-            .response
             .on_hover_text("Design a part from steps: blocks, holes, cut-outs");
             if self.doc_model.is_some()
-                && ui
-                    .button("Edit design")
+                && icons::button(ui, "Edit design")
                     .on_hover_text("This file was made from a design; open it to change the part")
                     .clicked()
             {
                 self.edit_design();
             }
             if let Some(bp) = self.doc_blueprint.clone() {
-                if ui
-                    .button("Edit blueprint")
+                if icons::button(ui, "Edit blueprint")
                     .on_hover_text(
                         "This file was made from a blueprint; open it to change the part",
                     )
@@ -970,15 +964,13 @@ impl App {
                 None => (false, false, false, false),
             };
             let idle = !self.busy();
-            if ui
-                .add_enabled(has_doc && dirty && idle, egui::Button::new("Save"))
+            if icons::enabled(ui, has_doc && dirty && idle, "Save")
                 .on_hover_text("Save over the open file (Ctrl+S)")
                 .clicked()
             {
                 self.save(&ctx);
             }
-            if ui
-                .add_enabled(has_doc && idle, egui::Button::new("Save as…"))
+            if icons::enabled(ui, has_doc && idle, "Save as…")
                 .on_hover_text("Save under another name (Ctrl+Shift+S)")
                 .clicked()
             {
@@ -991,8 +983,7 @@ impl App {
                 .as_ref()
                 .and_then(|d| d.undo.last())
                 .map(|s| format!("Undo: {} (Ctrl+Z)", s.label));
-            if ui
-                .add_enabled(can_undo && idle, egui::Button::new("Undo"))
+            if icons::enabled(ui, can_undo && idle, "Undo")
                 .on_hover_text(undo_tip.unwrap_or("Nothing to undo".into()))
                 .clicked()
             {
@@ -1003,16 +994,14 @@ impl App {
                 .as_ref()
                 .and_then(|d| d.redo.last())
                 .map(|s| format!("Redo: {} (Ctrl+Shift+Z)", s.label));
-            if ui
-                .add_enabled(can_redo && idle, egui::Button::new("Redo"))
+            if icons::enabled(ui, can_redo && idle, "Redo")
                 .on_hover_text(redo_tip.unwrap_or("Nothing to redo".into()))
                 .clicked()
             {
                 self.redo(&ctx);
             }
             ui.separator();
-            if ui
-                .button("Fit")
+            if icons::button(ui, "Fit")
                 .on_hover_text("Fit the print in the view (F, or double-click)")
                 .clicked()
             {
@@ -1033,8 +1022,8 @@ impl App {
                 self.recolor();
             }
             ui.separator();
-            ui.checkbox(&mut self.settings.show_bed, "Bed");
-            ui.checkbox(&mut self.settings.show_seams, "Seams")
+            icons::toggle(ui, &mut self.settings.show_bed, "Bed");
+            icons::toggle(ui, &mut self.settings.show_seams, "Seams")
                 .on_hover_text("Mark where each outer wall loop starts");
             ui.separator();
             let label = if self.printer.is_printing() {
@@ -1042,8 +1031,7 @@ impl App {
             } else {
                 "Printer"
             };
-            if ui
-                .selectable_label(self.printer.open, label)
+            if icons::selectable_named(ui, self.printer.open, "printer", label)
                 .on_hover_text("See the printer and send this file to it")
                 .clicked()
             {
@@ -1116,11 +1104,11 @@ impl App {
         }
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            if ui.small_button("Show all").clicked() {
+            if icons::button(ui, "Show all").clicked() {
                 self.settings.hidden_kinds.clear();
                 self.recolor();
             }
-            if ui.small_button("Only extrusions").clicked() {
+            if icons::button(ui, "Only extrusions").clicked() {
                 self.settings.hidden_kinds = vec![
                     Kind::Travel as u8,
                     Kind::Retract as u8,
@@ -1319,13 +1307,8 @@ impl App {
                 self.playing = false;
             }
             ui.weak(format!("of {len}"));
-            let label = if self.playing {
-                "⏸ Pause"
-            } else {
-                "▶ Play"
-            };
-            if ui
-                .button(label)
+            let label = if self.playing { "Pause" } else { "Play" };
+            if icons::button(ui, label)
                 .on_hover_text("Play the print move by move (Space)")
                 .clicked()
             {
@@ -1381,9 +1364,9 @@ impl App {
     fn right_panel(&mut self, ui: &mut egui::Ui) {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.tab, Tab::Info, "Info");
-            ui.selectable_value(&mut self.tab, Tab::Edit, "Edit");
-            ui.selectable_value(&mut self.tab, Tab::Code, "G-code");
+            icons::value(ui, &mut self.tab, Tab::Info, "Info");
+            icons::value(ui, &mut self.tab, Tab::Edit, "Edit");
+            icons::value(ui, &mut self.tab, Tab::Code, "G-code");
             if self.doc.as_ref().is_some_and(|d| d.dirty) {
                 ui.weak("unsaved changes");
             }
@@ -1627,13 +1610,13 @@ impl App {
             ));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.button("Save").clicked() {
+                if icons::button(ui, "Save").clicked() {
                     choice = Some(0);
                 }
-                if ui.button("Discard changes").clicked() {
+                if icons::button(ui, "Discard changes").clicked() {
                     choice = Some(1);
                 }
-                if ui.button("Cancel").clicked() {
+                if icons::button(ui, "Cancel").clicked() {
                     choice = Some(2);
                 }
             });

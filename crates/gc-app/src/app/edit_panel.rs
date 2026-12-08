@@ -1,6 +1,7 @@
 //! The Edit tab: position, speed, flow, temperature, fan, insertions and
 //! the start and end G-code.
 
+use super::icons;
 use eframe::egui;
 use gc_edit::Heater;
 use gc_gcode::Kind;
@@ -206,7 +207,7 @@ impl App {
                 }
                 ui.horizontal(|ui| {
                     let changed = self.form.dx != 0.0 || self.form.dy != 0.0 || self.form.rotate.rem_euclid(360.0) != 0.0 || self.form.scale != 100.0;
-                    if ui.add_enabled(changed && body.is_some(), egui::Button::new("Apply")).clicked() {
+                    if icons::enabled(ui, changed && body.is_some(), "Apply").clicked() {
                         op = Some(EditOp::Place {
                             dx: self.form.dx,
                             dy: self.form.dy,
@@ -214,7 +215,7 @@ impl App {
                             scale_pct: self.form.scale,
                         });
                     }
-                    if ui.add_enabled(body.is_some(), egui::Button::new("Centre on the bed")).clicked() {
+                    if icons::enabled(ui, body.is_some(), "Centre on the bed").clicked() {
                         op = Some(EditOp::CentreOn {
                             x: ((bed.min[0] + bed.max[0]) / 2.0) as f64,
                             y: ((bed.min[1] + bed.max[1]) / 2.0) as f64,
@@ -226,13 +227,13 @@ impl App {
             // ---- Settings for a range of layers ----------------------
             egui::CollapsingHeader::new("Speed, flow, temperature, fan").default_open(true).show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.radio_value(&mut self.form.whole_print, true, "Whole print");
-                    ui.radio_value(&mut self.form.whole_print, false, "Layers");
+                    icons::value(ui, &mut self.form.whole_print, true, "Whole print");
+                    icons::value(ui, &mut self.form.whole_print, false, "Layers");
                     ui.add_enabled_ui(!self.form.whole_print && layers > 0, |ui| {
                         ui.add(egui::DragValue::new(&mut self.form.from).range(1..=layers.max(1)));
                         ui.label("to");
                         ui.add(egui::DragValue::new(&mut self.form.to).range(1..=layers.max(1)));
-                        if ui.small_button("Current").on_hover_text("Only the layer the slider is on").clicked() {
+                        if icons::button(ui, "Current").on_hover_text("Only the layer the slider is on").clicked() {
                             self.form.from = self.layer + 1;
                             self.form.to = self.layer + 1;
                         }
@@ -243,31 +244,31 @@ impl App {
                 egui::Grid::new("params").num_columns(3).spacing([10.0, 6.0]).show(ui, |ui| {
                     ui.label("Speed");
                     ui.add(egui::DragValue::new(&mut self.form.speed).speed(1.0).range(1.0..=1000.0).suffix(" %"));
-                    if ui.add_enabled(self.form.speed != 100.0, egui::Button::new("Apply")).clicked() {
+                    if icons::enabled(ui, self.form.speed != 100.0, "Apply").clicked() {
                         op = Some(EditOp::Speed { percent: self.form.speed, layers: range });
                     }
                     ui.end_row();
                     ui.label("Flow");
                     ui.add(egui::DragValue::new(&mut self.form.flow).speed(0.5).range(1.0..=500.0).suffix(" %"));
-                    if ui.add_enabled(self.form.flow != 100.0 && has_extrusion, egui::Button::new("Apply")).clicked() {
+                    if icons::enabled(ui, self.form.flow != 100.0 && has_extrusion, "Apply").clicked() {
                         op = Some(EditOp::Flow { percent: self.form.flow, layers: range });
                     }
                     ui.end_row();
                     ui.label("Nozzle");
                     ui.add(egui::DragValue::new(&mut self.form.nozzle).speed(1.0).range(0.0..=350.0).suffix(" °C"));
-                    if ui.button("Apply").clicked() {
+                    if icons::button(ui, "Apply").clicked() {
                         op = Some(EditOp::Temperature { heater: Heater::Nozzle, celsius: self.form.nozzle, layers: range });
                     }
                     ui.end_row();
                     ui.label("Bed");
                     ui.add(egui::DragValue::new(&mut self.form.bed).speed(1.0).range(0.0..=150.0).suffix(" °C"));
-                    if ui.button("Apply").clicked() {
+                    if icons::button(ui, "Apply").clicked() {
                         op = Some(EditOp::Temperature { heater: Heater::Bed, celsius: self.form.bed, layers: range });
                     }
                     ui.end_row();
                     ui.label("Fan");
                     ui.add(egui::DragValue::new(&mut self.form.fan).speed(1.0).range(0.0..=100.0).suffix(" %"));
-                    if ui.button("Apply").clicked() {
+                    if icons::button(ui, "Apply").clicked() {
                         op = Some(EditOp::Fan { percent: self.form.fan, layers: range });
                     }
                     ui.end_row();
@@ -287,14 +288,14 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label("Before layer");
                     ui.add(egui::DragValue::new(&mut self.form.insert_layer).range(2..=layers));
-                    if ui.small_button("Current").on_hover_text("The layer the slider is on").clicked() {
+                    if icons::button(ui, "Current").on_hover_text("The layer the slider is on").clicked() {
                         self.form.insert_layer = (self.layer + 1).clamp(2, layers);
                     }
                 });
                 ui.horizontal(|ui| {
-                    ui.radio_value(&mut self.form.insert_kind, InsertKind::Pause, "Pause");
-                    ui.radio_value(&mut self.form.insert_kind, InsertKind::FilamentChange, "Filament change");
-                    ui.radio_value(&mut self.form.insert_kind, InsertKind::Custom, "Custom");
+                    icons::value(ui, &mut self.form.insert_kind, InsertKind::Pause, "Pause");
+                    icons::value(ui, &mut self.form.insert_kind, InsertKind::FilamentChange, "Filament change");
+                    icons::value(ui, &mut self.form.insert_kind, InsertKind::Custom, "Custom");
                 });
                 let (label, gcode) = match self.form.insert_kind {
                     InsertKind::Pause => ("pause", gc_edit::pause_command(flavor).to_string()),
@@ -306,7 +307,7 @@ impl App {
                 } else {
                     ui.weak(format!("Inserts `{gcode}` ({} firmware). The printer needs that command set up.", flavor.label()));
                 }
-                if ui.add_enabled(!gcode.trim().is_empty(), egui::Button::new("Insert")).clicked() {
+                if icons::enabled(ui, !gcode.trim().is_empty(), "Insert").clicked() {
                     op = Some(EditOp::Insert { layer: self.form.insert_layer, label: label.into(), gcode });
                 }
                 if !insertions.is_empty() {
@@ -322,12 +323,12 @@ impl App {
                             let first = ins.body.lines().next().unwrap_or("");
                             let more = if ins.body.lines().count() > 1 { " …" } else { "" };
                             ui.label(format!("{} {place}: {first}{more}", ins.label));
-                            if ui.small_button("Show").clicked() {
+                            if icons::button(ui, "Show").clicked() {
                                 self.tab = super::Tab::Code;
                                 self.code.selected = Some(ins.lines.start);
                                 self.code.scroll_to = Some(ins.lines.start);
                             }
-                            if ui.small_button("Remove").clicked() {
+                            if icons::button(ui, "Remove").clicked() {
                                 op = Some(EditOp::RemoveLines { lines: ins.lines.clone(), what: format!("{} {place}", ins.label) });
                             }
                         });
@@ -347,10 +348,10 @@ impl App {
                 });
                 let changed = self.form.start_gcode != self.form.start_original;
                 ui.horizontal(|ui| {
-                    if ui.add_enabled(changed, egui::Button::new("Apply")).clicked() {
+                    if icons::enabled(ui, changed, "Apply").clicked() {
                         op = Some(EditOp::ReplaceLines { lines: sections.start_gcode(), text: self.form.start_gcode.clone(), what: "the start G-code".into() });
                     }
-                    if ui.add_enabled(changed, egui::Button::new("Reset")).clicked() {
+                    if icons::enabled(ui, changed, "Reset").clicked() {
                         self.form.start_gcode = self.form.start_original.clone();
                     }
                 });
@@ -366,10 +367,10 @@ impl App {
                 });
                 let changed = self.form.end_gcode != self.form.end_original;
                 ui.horizontal(|ui| {
-                    if ui.add_enabled(changed, egui::Button::new("Apply")).clicked() {
+                    if icons::enabled(ui, changed, "Apply").clicked() {
                         op = Some(EditOp::ReplaceLines { lines: sections.end_gcode(), text: self.form.end_gcode.clone(), what: "the end G-code".into() });
                     }
-                    if ui.add_enabled(changed, egui::Button::new("Reset")).clicked() {
+                    if icons::enabled(ui, changed, "Reset").clicked() {
                         self.form.end_gcode = self.form.end_original.clone();
                     }
                 });

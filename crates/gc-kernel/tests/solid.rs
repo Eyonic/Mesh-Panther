@@ -250,3 +250,37 @@ fn a_mesh_can_be_cancelled() {
     cancel.cancel();
     assert!(mesh(&solid, 0.0, &cancel).is_none());
 }
+
+#[test]
+fn leaning_sides_make_a_cone() {
+    let mut f = Feature::cylinder("c", 20.0, 20.0);
+    if let Body::Extrude { taper, .. } = &mut f.body {
+        // Five millimetres narrower all round at the top, 20 mm up.
+        *taper = Some(Num("14.036".into()));
+    }
+    let m = solid_mesh(&part(vec![f]), 0.25);
+    let frustum = std::f64::consts::PI * 20.0 / 3.0 * (100.0 + 50.0 + 25.0);
+    close(m.volume(), frustum, 0.02);
+}
+
+#[test]
+fn a_step_is_moved_and_turned() {
+    let mut f = Feature::block("b", 40.0, 10.0, 5.0);
+    f.place = Some(gc_model::Place {
+        shift: [Num::of(100.0), Num::of(0.0), Num::of(2.0)],
+        axis: gc_model::Axis::Z,
+        angle: Num::of(90.0),
+    });
+    let model = part(vec![f]);
+    let solid = build(&model.resolve());
+    assert!(solid.problems.iter().all(|p| p.is_none()), "{:?}", solid.problems);
+    // Turned around its middle (the origin): now 10 wide and 40 deep, then moved.
+    let b = solid.bounds.expect("a box");
+    let (lo, hi) = (b.lo, b.hi);
+    for (got, want) in [
+        (lo[0], 95.0), (hi[0], 105.0), (lo[1], -20.0), (hi[1], 20.0), (lo[2], 2.0), (hi[2], 7.0),
+    ] {
+        assert!((got - want).abs() < 0.01, "{got} is not {want}");
+    }
+    close(solid_mesh(&model, 0.0).volume(), 2000.0, 0.02);
+}

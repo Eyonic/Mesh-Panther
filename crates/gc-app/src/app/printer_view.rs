@@ -2,6 +2,7 @@
 //! open file to it. Nothing is printed without a look at the check list
 //! and a click on the confirm button.
 
+use super::icons;
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -340,7 +341,7 @@ impl App {
                 if ui.add_enabled(!blocked, egui::Button::new(go)).clicked() {
                     choice = Some(true);
                 }
-                if ui.button("Cancel").clicked() {
+                if icons::button(ui, "Cancel").clicked() {
                     choice = Some(false);
                 }
             });
@@ -409,8 +410,7 @@ impl App {
                     }
                     if panel.searching {
                         ui.spinner();
-                    } else if ui
-                        .button("Find")
+                    } else if icons::button(ui, "Find")
                         .on_hover_text("Look for Klipper printers on this network")
                         .clicked()
                     {
@@ -527,18 +527,13 @@ impl App {
                 } else {
                     ui.horizontal(|ui| {
                         let can_send = has_doc && idle && ready.is_some();
-                        if ui
-                            .add_enabled(
-                                can_send && !printing && !paused,
-                                egui::Button::new("Send and print…"),
-                            )
+                        if icons::enabled(ui, can_send && !printing && !paused, "Send and print…")
                             .on_hover_text("Put the open file on the printer and start it; asks first")
                             .clicked()
                         {
                             ask = Some(true);
                         }
-                        if ui
-                            .add_enabled(can_send, egui::Button::new("Send only…"))
+                        if icons::enabled(ui, can_send, "Send only…")
                             .on_hover_text("Put the open file on the printer without starting it")
                             .clicked()
                         {
@@ -550,18 +545,18 @@ impl App {
                     }
                     if printing || paused {
                         ui.horizontal(|ui| {
-                            if printing && ui.button("Pause").clicked() {
+                            if printing && icons::button(ui, "Pause").clicked() {
                                 panel.command(ui.ctx(), "Pausing…", |p| {
                                     p.pause().map(|()| "Paused".to_string())
                                 });
                             }
-                            if paused && ui.button("Resume").clicked() {
+                            if paused && icons::button(ui, "Resume").clicked() {
                                 panel.command(ui.ctx(), "Resuming…", |p| {
                                     p.resume().map(|()| "Printing again".to_string())
                                 });
                             }
                             if !panel.armed_cancel {
-                                if ui.button("Cancel the print…").clicked() {
+                                if icons::button(ui, "Cancel the print…").clicked() {
                                     panel.armed_cancel = true;
                                 }
                             } else {
@@ -599,7 +594,7 @@ impl App {
                                         p.emergency_stop().map(|()| "Stopped".to_string())
                                     });
                                 }
-                                if ui.button("No").clicked() {
+                                if icons::button(ui, "No").clicked() {
                                     panel.armed_stop = false;
                                 }
                             }

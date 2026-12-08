@@ -1,6 +1,7 @@
 //! The G-code tab: the file as text, linked to the 3D view. Only the rows
 //! on screen are laid out, so a 200 MB file scrolls like a small one.
 
+use super::icons;
 use eframe::egui;
 use egui::text::{LayoutJob, TextFormat};
 
@@ -228,7 +229,7 @@ impl App {
                     .desired_width(130.0),
             );
             let enter = find.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if ui.button("Next").clicked() || enter {
+            if icons::button(ui, "Next").clicked() || enter {
                 self.find_next();
             }
             ui.separator();
@@ -237,7 +238,7 @@ impl App {
                 self.code.goto = 1;
             }
             let go = ui.add(egui::DragValue::new(&mut self.code.goto).range(1..=lines.max(1)));
-            if ui.button("Go").clicked()
+            if icons::button(ui, "Go").clicked()
                 || (go.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
             {
                 let line = self.code.goto.clamp(1, lines.max(1)) - 1;
@@ -251,8 +252,7 @@ impl App {
             ui.add_enabled_ui(
                 idle && selected.is_some() && self.code.editing.is_none(),
                 |ui| {
-                    if ui
-                        .button("Edit line")
+                    if icons::button(ui, "Edit line")
                         .on_hover_text("Or double-click the line")
                         .clicked()
                     {
@@ -265,7 +265,7 @@ impl App {
                             focus: true,
                         });
                     }
-                    if ui.button("Insert below").clicked() {
+                    if icons::button(ui, "Insert below").clicked() {
                         self.code.editing = Some(LineEdit {
                             line: selected.unwrap(),
                             text: String::new(),
@@ -273,7 +273,7 @@ impl App {
                             focus: true,
                         });
                     }
-                    if ui.button("Delete line").clicked() {
+                    if icons::button(ui, "Delete line").clicked() {
                         let line = selected.unwrap();
                         op = Some(EditOp::RemoveLines {
                             lines: line..line + 1,
@@ -312,7 +312,7 @@ impl App {
                 }
                 let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
-                if ui.button("Apply").clicked() || enter {
+                if icons::button(ui, "Apply").clicked() || enter {
                     let text = edit.text.replace(['\n', '\r'], " ");
                     op = Some(if edit.insert {
                         EditOp::ReplaceLines {
@@ -328,7 +328,7 @@ impl App {
                         }
                     });
                     close_edit = true;
-                } else if ui.button("Cancel").clicked() || escape {
+                } else if icons::button(ui, "Cancel").clicked() || escape {
                     close_edit = true;
                 }
             });

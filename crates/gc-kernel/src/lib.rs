@@ -92,6 +92,27 @@ impl Solid {
     pub fn is_empty(&self) -> bool {
         self.tree.is_none()
     }
+
+    /// The part with its front cut away, to look inside: only what lies
+    /// behind `fraction` (0..1) of its depth is kept.
+    pub fn cut_open(&self, fraction: f32) -> Solid {
+        let (Some(tree), Some(b)) = (&self.tree, self.bounds) else {
+            return Solid {
+                tree: None,
+                bounds: None,
+                problems: Vec::new(),
+            };
+        };
+        let at = b.lo[1] + (b.hi[1] - b.lo[1]) * fraction.clamp(0.02, 0.98);
+        let [_, y, _] = axes();
+        let mut bounds = b;
+        bounds.lo[1] = at;
+        Solid {
+            tree: Some(tree.clone().max(Tree::from(at) - y)),
+            bounds: Some(bounds),
+            problems: Vec::new(),
+        }
+    }
 }
 
 /// A body being added or cut: its function and, when it is finite, its box.
@@ -138,6 +159,7 @@ fn tool_for(feature: &Feature<f32>, so_far: Option<Bounds>) -> Result<Tool, Stri
             edge_size,
             edge_far,
             edge_near,
+            taper,
             sketch,
         } => {
             if height.abs() < 0.01 {
@@ -158,6 +180,28 @@ fn tool_for(feature: &Feature<f32>, so_far: Option<Bounds>) -> Result<Tool, Stri
             }
             let high = c[iw].clone() - w1;
             let low = Tree::from(w0) - c[iw].clone();
+            // Leaning sides: the drawing shrinks (or grows) with the
+            // distance from where it was drawn.
+            let lean = taper.unwrap_or(0.0);
+            if lean.abs() >= 80.0 {
+                return Err("The sides can lean 80 degrees at most".into());
+            }
+            let slope = lean.to_radians().tan();
+            let (flat, box2) = if slope.abs() > 1e-5 {
+                let along = if flipped {
+                    Tree::from(w1) - c[iw].clone()
+                } else {
+                    c[iw].clone() - w0
+                };
+                let grow = (-slope * (w1 - w0)).max(0.0);
+                (
+                    // Scaled so it stays a fair distance for the meshing.
+                    (flat + along * slope) * (1.0 / (1.0 + slope * slope).sqrt()),
+                    [box2[0] - grow, box2[1] - grow, box2[2] + grow, box2[3] + grow],
+                )
+            } else {
+                (flat, box2)
+            };
             let (far, near) = if flipped { (low, high) } else { (high, low) };
             let ends = (*edge_far as u8 + *edge_near as u8).max(1) as f32;
             let size = edge_size.min((w1 - w0) / ends - 0.01);
@@ -279,6 +323,33 @@ fn tool_for(feature: &Feature<f32>, so_far: Option<Bounds>) -> Result<Tool, Stri
 fn repeated(feature: &Feature<f32>, tool: Tool) -> Result<Tool, String> {
     let c = axes();
     let mut tool = tool;
+    if let Some(place) = &feature.place {
+        let [ip, iq] = place.axis.across();
+        let (sin, cos) = place.angle.to_radians().sin_cos();
+        // Turned around its own middle (a hole has no box: around the origin).
+        let mid = tool
+            .bounds
+            .map_or([0.0; 3], |b| [0, 1, 2].map(|k| (b.lo[k] + b.hi[k]) / 2.0));
+        let by = place.shift;
+        // The value at a point is the original's at the point moved and
+        // turned back.
+        let back = [0, 1, 2].map(|k| c[k].clone() - by[k]);
+        let (dp, dq) = (back[ip].clone() - mid[ip], back[iq].clone() - mid[iq]);
+        let mut from = back.clone();
+        from[ip] = dp.clone() * cos + dq.clone() * sin + mid[ip];
+        from[iq] = dq * cos - dp * sin + mid[iq];
+        let [fx, fy, fz] = from;
+        tool.tree = tool.tree.remap_xyz(fx, fy, fz);
+        if let Some(b) = &mut tool.bounds {
+            let moved = b.corners().map(|mut p| {
+                let (dp, dq) = (p[ip] - mid[ip], p[iq] - mid[iq]);
+                p[ip] = mid[ip] + dp * cos - dq * sin;
+                p[iq] = mid[iq] + dp * sin + dq * cos;
+                [0, 1, 2].map(|k| p[k] + by[k])
+            });
+            *b = Bounds::of_points(moved).expect("eight corners");
+        }
+    }
     match &feature.pattern {
         Pattern::None => {}
         Pattern::Line { step, count } => {

@@ -162,6 +162,185 @@ pub fn circle_at(centre: Point, radius: f32, size: [f32; 2]) -> Vec<Point> {
         .collect()
 }
 
+/// The plain shapes that can be put into a drawing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Basic {
+    Box,
+    Rounded,
+    Circle,
+    Oval,
+    Slot,
+    Triangle,
+    Hexagon,
+    Star,
+}
+
+impl Basic {
+    pub const ALL: [Basic; 8] = [
+        Basic::Box,
+        Basic::Rounded,
+        Basic::Circle,
+        Basic::Oval,
+        Basic::Slot,
+        Basic::Triangle,
+        Basic::Hexagon,
+        Basic::Star,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Basic::Box => "Box",
+            Basic::Rounded => "Rounded box",
+            Basic::Circle => "Circle",
+            Basic::Oval => "Oval",
+            Basic::Slot => "Slot",
+            Basic::Triangle => "Triangle",
+            Basic::Hexagon => "Hexagon",
+            Basic::Star => "Star",
+        }
+    }
+
+    /// Width and height of a new one, in a view of `size` mm.
+    pub fn first_size(self, size: [f32; 2]) -> [f32; 2] {
+        let s = (size[0].min(size[1]) * 0.4).max(0.5);
+        match self {
+            Basic::Oval | Basic::Slot => [(s * 2.0).min(size[0] * 0.6), s * 0.8],
+            Basic::Box | Basic::Rounded => [(s * 1.5).min(size[0] * 0.6), s],
+            _ => [s, s],
+        }
+    }
+}
+
+/// A plain shape that fills the box `lo`..`hi` (mm), as an outline in a
+/// view of `size` mm. The box is moved and shrunk to lie inside the view.
+pub fn basic(kind: Basic, lo: Point, hi: Point, size: [f32; 2]) -> Vec<Point> {
+    let mut half = [0.0; 2];
+    let mut c = [0.0; 2];
+    for k in 0..2 {
+        half[k] = ((hi[k] - lo[k]) / 2.0).clamp(0.1, size[k] / 2.0);
+        c[k] = ((lo[k] + hi[k]) / 2.0).clamp(half[k], size[k] - half[k]);
+    }
+    let around = |n: usize, start: f32, radius: &dyn Fn(usize) -> f32| -> Vec<Point> {
+        (0..n)
+            .map(|i| {
+                let a = start + i as f32 / n as f32 * std::f32::consts::TAU;
+                [a.cos() * radius(i), a.sin() * radius(i)]
+            })
+            .collect()
+    };
+    // A box with its corners rounded by `r` mm.
+    let rounded = |r: f32| -> Vec<Point> {
+        let r = r.min(half[0]).min(half[1]);
+        let per_corner = 8;
+        let mut o = Vec::new();
+        for (corner, (sx, sy)) in [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)]
+            .into_iter()
+            .enumerate()
+        {
+            for i in 0..=per_corner {
+                let a = (corner as f32 + i as f32 / per_corner as f32)
+                    * std::f32::consts::FRAC_PI_2;
+                o.push([
+                    c[0] + sx * (half[0] - r) + r * a.cos(),
+                    c[1] + sy * (half[1] - r) + r * a.sin(),
+                ]);
+            }
+        }
+        o
+    };
+    // Points on a unit circle, stretched to fill the box.
+    let fill = |unit: Vec<Point>| -> Vec<Point> {
+        let (ulo, uhi) = bounds(&unit);
+        unit.iter()
+            .map(|p| {
+                [
+                    c[0] - half[0] + (p[0] - ulo[0]) / (uhi[0] - ulo[0]) * 2.0 * half[0],
+                    c[1] - half[1] + (p[1] - ulo[1]) / (uhi[1] - ulo[1]) * 2.0 * half[1],
+                ]
+            })
+            .collect()
+    };
+    let quarter = std::f32::consts::FRAC_PI_2;
+    let mm = match kind {
+        Basic::Box => vec![
+            [c[0] - half[0], c[1] - half[1]],
+            [c[0] + half[0], c[1] - half[1]],
+            [c[0] + half[0], c[1] + half[1]],
+            [c[0] - half[0], c[1] + half[1]],
+        ],
+        Basic::Rounded => rounded(half[0].min(half[1]) * 0.4),
+        Basic::Slot => rounded(half[0].min(half[1])),
+        Basic::Circle => return circle_at(c, half[0].min(half[1]), size),
+        Basic::Oval => ring(c, half),
+        Basic::Triangle => fill(around(3, quarter, &|_| 1.0)),
+        Basic::Hexagon => fill(around(6, 0.0, &|_| 1.0)),
+        Basic::Star => fill(around(10, quarter, &|i| if i % 2 == 0 { 1.0 } else { 0.45 })),
+    };
+    mm.into_iter()
+        .map(|p| {
+            [
+                (p[0] / size[0]).clamp(0.0, 1.0),
+                (p[1] / size[1]).clamp(0.0, 1.0),
+            ]
+        })
+        .collect()
+}
+
+/// The outline's box in mm, in a view of `size` mm.
+pub fn box_mm(outline: &[Point], size: [f32; 2]) -> (Point, Point) {
+    let (lo, hi) = bounds(outline);
+    (
+        [lo[0] * size[0], lo[1] * size[1]],
+        [hi[0] * size[0], hi[1] * size[1]],
+    )
+}
+
+/// The outline stretched to `width` x `height` mm around its middle
+/// (true circles stay circles of the smaller size), kept inside the view.
+pub fn resized(outline: &[Point], width: f32, height: f32, size: [f32; 2]) -> Vec<Point> {
+    let (lo, hi) = box_mm(outline, size);
+    let (w0, h0) = ((hi[0] - lo[0]).max(1e-3), (hi[1] - lo[1]).max(1e-3));
+    let (w, h) = (width.clamp(0.2, size[0]), height.clamp(0.2, size[1]));
+    let mut c = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+    c[0] = c[0].clamp(w / 2.0, size[0] - w / 2.0);
+    c[1] = c[1].clamp(h / 2.0, size[1] - h / 2.0);
+    let c0 = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+    outline
+        .iter()
+        .map(|p| {
+            let x = c[0] + (p[0] * size[0] - c0[0]) * w / w0;
+            let y = c[1] + (p[1] * size[1] - c0[1]) * h / h0;
+            [(x / size[0]).clamp(0.0, 1.0), (y / size[1]).clamp(0.0, 1.0)]
+        })
+        .collect()
+}
+
+/// The outline turned a quarter (anticlockwise for +1) around its middle,
+/// in mm. None when it would not fit the view.
+pub fn quarter_turn(outline: &[Point], quarters: i32, size: [f32; 2]) -> Option<Vec<Point>> {
+    let (lo, hi) = box_mm(outline, size);
+    let c = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+    let (hw, hh) = ((hi[1] - lo[1]) / 2.0, (hi[0] - lo[0]) / 2.0);
+    if hw * 2.0 > size[0] || hh * 2.0 > size[1] {
+        return None;
+    }
+    let shift = [
+        c[0].clamp(hw, size[0] - hw) - c[0],
+        c[1].clamp(hh, size[1] - hh) - c[1],
+    ];
+    let sign = if quarters >= 0 { 1.0 } else { -1.0 };
+    Some(
+        outline
+            .iter()
+            .map(|p| {
+                let (dx, dy) = (p[0] * size[0] - c[0], p[1] * size[1] - c[1]);
+                let (x, y) = (c[0] - sign * dy + shift[0], c[1] + sign * dx + shift[1]);
+                [(x / size[0]).clamp(0.0, 1.0), (y / size[1]).clamp(0.0, 1.0)]
+            })
+            .collect(),
+    )
+}
+
 #[cfg(test)]
 mod circle_fit {
     use super::*;
@@ -173,5 +352,40 @@ mod circle_fit {
         let made = circle(&[[0.4, 0.4], [0.6, 0.4], [0.6, 0.6], [0.4, 0.6]], size);
         let (_, r) = as_circle(&made, size).expect("still a circle");
         assert!(r <= 1.5 + 1e-3);
+    }
+
+    /// Every plain shape fills the box it was asked for and stays inside
+    /// the view.
+    #[test]
+    fn plain_shapes_fill_their_box() {
+        let size = [60.0, 40.0];
+        for kind in Basic::ALL {
+            let made = basic(kind, [10.0, 10.0], [30.0, 20.0], size);
+            assert!(made.len() >= 3, "{kind:?}");
+            let (lo, hi) = box_mm(&made, size);
+            if kind == Basic::Circle {
+                assert!(as_circle(&made, size).is_some());
+                continue;
+            }
+            for (got, want) in [(lo[0], 10.0), (lo[1], 10.0), (hi[0], 30.0), (hi[1], 20.0)] {
+                assert!((got - want).abs() < 0.3, "{kind:?}: {got} is not {want}");
+            }
+        }
+        // Too large for the view: shrunk, never outside it.
+        let made = basic(Basic::Star, [-50.0, -50.0], [500.0, 500.0], size);
+        assert!(made.iter().all(|p| (0.0..=1.0).contains(&p[0]) && (0.0..=1.0).contains(&p[1])));
+    }
+
+    #[test]
+    fn an_outline_is_resized_and_turned() {
+        let size = [60.0, 40.0];
+        let slot = basic(Basic::Slot, [10.0, 10.0], [30.0, 20.0], size);
+        let wide = resized(&slot, 40.0, 10.0, size);
+        let (lo, hi) = box_mm(&wide, size);
+        assert!((hi[0] - lo[0] - 40.0).abs() < 0.01 && (hi[1] - lo[1] - 10.0).abs() < 0.01);
+        let up = quarter_turn(&slot, 1, size).unwrap();
+        let (lo, hi) = box_mm(&up, size);
+        assert!((hi[0] - lo[0] - 10.0).abs() < 0.01 && (hi[1] - lo[1] - 20.0).abs() < 0.01);
+        assert!(quarter_turn(&basic(Basic::Box, [0.0, 10.0], [60.0, 20.0], size), 1, size).is_none());
     }
 }

@@ -2,6 +2,7 @@
 //! gcode-cad has a slicer of its own. Shared by the blueprint and the
 //! design screens.
 
+use super::icons;
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
@@ -234,11 +235,10 @@ pub fn settings_ui(ui: &mut egui::Ui, s: &mut SliceSettings) -> Option<ProfileAc
         Some(name) => {
             ui.label(format!("Sliced like your earlier prints ({name})."));
             ui.horizontal(|ui| {
-                if ui.small_button("Other file…").clicked() {
+                if icons::button(ui, "Other file…").clicked() {
                     action = Some(ProfileAction::Pick);
                 }
-                if ui
-                    .small_button("Forget")
+                if icons::button(ui, "Forget")
                     .on_hover_text("Go back to PrusaSlicer's standard settings")
                     .clicked()
                 {
@@ -248,8 +248,7 @@ pub fn settings_ui(ui: &mut egui::Ui, s: &mut SliceSettings) -> Option<ProfileAc
         }
         None => {
             ui.weak("Sliced with PrusaSlicer's standard settings.");
-            if ui
-                .small_button("Use the settings of an earlier print…")
+            if icons::button(ui, "Use the settings of an earlier print…")
                 .on_hover_text("Pick a G-code file from PrusaSlicer that printed well; new parts get the same start and end G-code, speeds and retraction")
                 .clicked()
             {

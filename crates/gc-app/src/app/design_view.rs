@@ -3,13 +3,14 @@
 //! numbers or formulas, a flat drawing to drag figures around in, and the
 //! solid rebuilt live next to it.
 
+use super::icons;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 
 use eframe::egui;
 use gc_kernel::{Bounds, Cancel, Mesh};
 use gc_model::{
-    eval, name_problem, Axis, Body, Edge, Env, Feature, Head, Kind2, Model, Num, Op, Open,
+    eval, name_problem, Axis, Body, Edge, Env, Feature, Head, Kind2, Model, Num, Op, Open, Place,
     Param, Pattern, Plane, Resolved, Shape2, SCREWS,
 };
 
@@ -24,6 +25,9 @@ const HANDLE_REACH: f32 = 11.0;
 struct Built {
     model: Model,
     mesh: Mesh,
+    /// The part cut open, when that is what the screen shows.
+    opened: Option<Mesh>,
+    cut: Option<f32>,
     problems: Vec<Option<String>>,
     bounds: Option<Bounds>,
 }
@@ -77,6 +81,9 @@ pub struct Session {
     bounds: Option<Bounds>,
     mesh: Mesh,
     fit_when_built: bool,
+    /// Look inside: the front is cut away up to this part of the depth.
+    pub cut: Option<f32>,
+    shown_cut: Option<f32>,
     /// The drawing's view: the point in its middle and pixels per mm.
     view: Option<([f32; 2], f32)>,
     view_for: Option<usize>,
@@ -117,6 +124,8 @@ impl Session {
             bounds: None,
             mesh: Mesh::default(),
             fit_when_built: true,
+            cut: None,
+            shown_cut: None,
             view: None,
             view_for: None,
             grab: None,
@@ -190,7 +199,7 @@ impl Session {
 
     /// True when the solid on screen is the one the model describes.
     pub fn is_current(&self) -> bool {
-        self.shown.as_ref() == Some(&self.model)
+        self.shown.as_ref() == Some(&self.model) && self.shown_cut == self.cut
     }
 
     pub fn summary(&self) -> String {
@@ -579,7 +588,7 @@ impl App {
             match building.rx.try_recv() {
                 Ok(built) => {
                     session.building = None;
-                    let mesh = &built.mesh;
+                    let mesh = built.opened.as_ref().unwrap_or(&built.mesh);
                     let mut triangles = Vec::with_capacity(mesh.triangles.len());
                     let mut colors = Vec::with_capacity(mesh.triangles.len());
                     let mut shade = 0.8f32;
@@ -618,6 +627,7 @@ impl App {
                     session.bounds = built.bounds;
                     session.mesh = built.mesh;
                     session.shown = Some(built.model);
+                    session.shown_cut = built.cut;
                     if session.fit_when_built {
                         session.fit_when_built = false;
                         self.pending_fit = true;
@@ -634,15 +644,19 @@ impl App {
             return;
         }
         let model = session.model.clone();
+        let cut = session.cut;
         let (tx, rx) = std::sync::mpsc::channel();
         let cancel = Cancel::new();
         let (stop, wake) = (cancel.clone(), ctx.clone());
         std::thread::spawn(move || {
             let solid = gc_kernel::build(&model.resolve());
             if let Some(mesh) = gc_kernel::mesh(&solid, 0.0, &stop) {
+                let opened = cut.and_then(|c| gc_kernel::mesh(&solid.cut_open(c), 0.0, &stop));
                 let _ = tx.send(Built {
                     model,
                     mesh,
+                    opened,
+                    cut,
                     problems: solid.problems,
                     bounds: solid.bounds,
                 });
@@ -840,7 +854,8 @@ impl App {
             } else {
                 "Close the design"
             };
-            if ui.button(back).clicked() {
+            let icon = if has_doc { "back" } else { "close" };
+            if icons::named(ui, icon, back).clicked() {
                 let dirty = self.design.as_ref().is_some_and(|s| s.dirty);
                 if dirty {
                     if let Some(s) = &mut self.design {
@@ -861,26 +876,20 @@ impl App {
                 (None, _) => "Choose a file to save in (Ctrl+S)".to_string(),
             };
             let mut save = false;
-            if ui
-                .add_enabled(
-                    session.dirty && session.slicing.is_none(),
-                    egui::Button::new("Save"),
-                )
+            if icons::enabled(ui, session.dirty && session.slicing.is_none(), "Save")
                 .on_hover_text(save_tip)
                 .clicked()
             {
                 save = true;
             }
             ui.separator();
-            if ui
-                .add_enabled(session.can_undo(), egui::Button::new("Undo"))
+            if icons::enabled(ui, session.can_undo(), "Undo")
                 .on_hover_text("Ctrl+Z")
                 .clicked()
             {
                 session.undo();
             }
-            if ui
-                .add_enabled(session.can_redo(), egui::Button::new("Redo"))
+            if icons::enabled(ui, session.can_redo(), "Redo")
                 .on_hover_text("Ctrl+Shift+Z")
                 .clicked()
             {
@@ -892,13 +901,25 @@ impl App {
                 .and_then(|i| session.model.features.get(i))
                 .is_some_and(|f| f.body.sketch().is_some());
             ui.add_enabled_ui(has_sketch, |ui| {
-                ui.checkbox(&mut session.show_drawing, "Drawing")
+                icons::toggle(ui, &mut session.show_drawing, "Drawing")
                     .on_hover_text("Show the flat drawing of the selected step next to the part");
             });
-            if ui.button("Fit").clicked() {
+            if icons::button(ui, "Fit").clicked() {
                 self.pending_fit = true;
             }
-            ui.checkbox(&mut self.settings.show_bed, "Bed");
+            icons::toggle(ui, &mut self.settings.show_bed, "Bed");
+            let mut inside = session.cut.is_some();
+            if icons::selectable_named(ui, inside, "look-inside", "Look inside")
+                .on_hover_text("Cut the front of the part away on screen; the part itself is not changed")
+                .clicked()
+            {
+                inside = !inside;
+                session.cut = inside.then_some(0.5);
+            }
+            if let Some(cut) = &mut session.cut {
+                ui.add(egui::Slider::new(cut, 0.02..=0.98).show_value(false))
+                    .on_hover_text("How far the cut goes, from the front to the back");
+            }
             if session.building.is_some() {
                 ui.spinner();
             }
@@ -977,7 +998,7 @@ impl App {
                             }
                             None => {}
                         }
-                        if ui.small_button("x").on_hover_text("Remove this size").clicked() {
+                        if icons::button(ui, "x").on_hover_text("Remove this size").clicked() {
                             remove = Some(i);
                         }
                     });
@@ -1005,7 +1026,7 @@ impl App {
             session.model.params.remove(i);
             session.renaming = None;
         }
-        if ui.button("+ Add a size").clicked() {
+        if icons::button(ui, "+ Add a size").clicked() {
             let name = session.model.free_param_name("size");
             session.model.params.push(Param {
                 name,
@@ -1036,6 +1057,18 @@ impl App {
                     feature.off = !on;
                 }
                 let label = format!("{}. {}", i + 1, feature.name);
+                let icon = match (&feature.body, feature.op) {
+                    (Body::Extrude { .. }, Op::Cut) => "cut",
+                    (Body::Extrude { .. }, _) => "extrude",
+                    (Body::Revolve { .. }, _) => "revolve",
+                    (Body::Hole { .. }, _) => "drill",
+                    (Body::Sphere { .. }, _) => "ball",
+                    (Body::Shell { .. }, _) => "shell",
+                };
+                if let Some(image) = icons::image(ui, icon, 16.0) {
+                    ui.add(image.tint(ui.visuals().text_color()))
+                        .on_hover_text(feature.body.kind_label());
+                }
                 if ui
                     .selectable_label(session.selected == Some(i), label)
                     .clicked()
@@ -1043,7 +1076,6 @@ impl App {
                     session.selected = Some(i);
                     session.figure = None;
                 }
-                ui.weak(feature.body.kind_label());
                 if let Some(problem) = &problem {
                     ui.colored_label(ui.visuals().error_fg_color, "problem")
                         .on_hover_text(problem);
@@ -1052,44 +1084,42 @@ impl App {
         }
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.menu_button("+ Add a step", |ui| {
-                for (label, tip, kind) in [
-                    ("Block", "A box, or any drawing pulled up from the bed", "block"),
-                    ("Cylinder", "A round bar standing on the bed", "cylinder"),
-                    ("Hole", "Drilled through, or with a screw head recess", "hole"),
-                    ("Cut-out", "A drawing cut out of the part", "cut"),
-                    ("Turned part", "A profile turned round like on a lathe", "turned"),
-                    ("Ball", "A sphere", "ball"),
-                    ("Hollow out", "Leave only a wall of the part so far", "shell"),
-                ] {
-                    if ui.button(label).on_hover_text(tip).clicked() {
-                        action = Some((kind, 0));
-                        ui.close();
-                    }
+            ui.spacing_mut().item_spacing.x = 3.0;
+            for (label, tip, kind, icon) in [
+                ("Block", "A box, or any drawing pulled up from the bed", "block", "extrude"),
+                ("Cylinder", "A round bar standing on the bed", "cylinder", "cylinder"),
+                ("Hole", "Drilled through, or with a screw head recess", "hole", "drill"),
+                ("Cut-out", "A drawing cut out of the part", "cut", "cut"),
+                ("Turned part", "A profile turned round like on a lathe", "turned", "revolve"),
+                ("Ball", "A sphere", "ball", "ball"),
+                ("Hollow out", "Leave only a wall of the part so far", "shell", "shell"),
+            ] {
+                if icons::named(ui, icon, &format!("Add a step: {label}"))
+                    .on_hover_text(tip)
+                    .clicked()
+                {
+                    action = Some((kind, 0));
                 }
-            });
+            }
+        });
+        ui.horizontal(|ui| {
             if let Some(i) = session.selected {
-                if ui
-                    .add_enabled(i > 0, egui::Button::new("Up"))
+                if icons::enabled(ui, i > 0, "Up")
                     .on_hover_text("Do this step earlier")
                     .clicked()
                 {
                     action = Some(("up", i));
                 }
-                if ui
-                    .add_enabled(
-                        i + 1 < session.model.features.len(),
-                        egui::Button::new("Down"),
-                    )
+                if icons::enabled(ui, i + 1 < session.model.features.len(), "Down")
                     .on_hover_text("Do this step later")
                     .clicked()
                 {
                     action = Some(("down", i));
                 }
-                if ui.button("Copy").clicked() {
+                if icons::button(ui, "Copy").clicked() {
                     action = Some(("copy", i));
                 }
-                if ui.button("Delete").clicked() {
+                if icons::button(ui, "Delete").clicked() {
                     action = Some(("delete", i));
                 }
             }
@@ -1213,19 +1243,19 @@ impl App {
                         save = true;
                     }
                 }
-                if big(ui, "Make G-code as…").clicked() {
+                if icons::big(ui, "Make G-code as…").clicked() {
                     ask = Some(DialogPurpose::DesignGcode);
                 }
             }
             ui.weak("Sliced by PrusaSlicer. The file remembers this design: open it later and click Edit design.");
         } else {
             ui.weak("gcode-cad has no slicer of its own yet. Install PrusaSlicer to make G-code here, or save an STL for your own slicer.");
-            if big(ui, "Save the design…").clicked() {
+            if icons::big(ui, "Save the design…").clicked() {
                 ask = Some(DialogPurpose::DesignSave);
             }
         }
         ui.add_space(4.0);
-        if big(ui, "Save as STL…")
+        if icons::big(ui, "Save as STL…")
             .on_hover_text("A 3D model file for any slicer")
             .clicked()
         {
@@ -1307,6 +1337,7 @@ impl App {
                 edge_size,
                 edge_far,
                 edge_near,
+                taper,
                 ..
             } => {
                 grid(ui, "design-extrude", &mut |ui| {
@@ -1334,6 +1365,15 @@ impl App {
                     ui.label("");
                     ui.checkbox(centred, "Half to each side");
                     ui.end_row();
+                    let mut lean = taper.clone().unwrap_or_default();
+                    row_tip(
+                        ui,
+                        "Leaning sides",
+                        "Degrees the sides lean inwards on the way out: a cone, or the draft of a mould. Negative leans outwards.",
+                        &mut lean,
+                        &env,
+                    );
+                    *taper = (lean.0.trim() != "0").then_some(lean);
                     ui.label("Edges");
                     combo(
                         ui,
@@ -1516,7 +1556,7 @@ impl App {
                     }
                     ui.horizontal(|ui| {
                         ui.checkbox(&mut shape.hole, "Take it away from the others");
-                        if ui.button("Remove").clicked() {
+                        if icons::button(ui, "Remove").clicked() {
                             figure_action = Some(("remove", i));
                         }
                     });
@@ -1524,14 +1564,14 @@ impl App {
             }
             ui.horizontal_wrapped(|ui| {
                 ui.label("Add:");
-                for (label, kind) in [
-                    ("Rectangle", "rect"),
-                    ("Circle", "circle"),
-                    ("Slot", "slot"),
-                    ("Hexagon", "hexagon"),
-                    ("Free outline", "outline"),
+                for (label, kind, icon) in [
+                    ("Rectangle", "rect", "box"),
+                    ("Circle", "circle", "circle"),
+                    ("Slot", "slot", "slot"),
+                    ("Hexagon", "hexagon", "hexagon"),
+                    ("Free outline", "outline", "free-outline"),
                 ] {
-                    if ui.small_button(label).clicked() {
+                    if icons::named(ui, icon, &format!("Add a {}", label.to_lowercase())).clicked() {
                         figure_action = Some((kind, 0));
                     }
                 }
@@ -1634,6 +1674,35 @@ impl App {
                     );
                 });
             }
+        }
+
+        // ---- move and turn ----
+        if !matches!(feature.body, Body::Shell { .. }) {
+            ui.add_space(10.0);
+            ui.strong("Move and turn");
+            let nothing = Place {
+                shift: [Num::default(), Num::default(), Num::default()],
+                axis: Axis::Z,
+                angle: Num::default(),
+            };
+            let mut place = feature.place.clone().unwrap_or_else(|| nothing.clone());
+            grid(ui, "design-place", &mut |ui| {
+                row(ui, "Move right (X)", &mut place.shift[0], &env);
+                row(ui, "Move back (Y)", &mut place.shift[1], &env);
+                row(ui, "Move up (Z)", &mut place.shift[2], &env);
+                row_tip(
+                    ui,
+                    "Turn",
+                    "Degrees, anticlockwise, around the step's own middle",
+                    &mut place.angle,
+                    &env,
+                );
+                ui.label("Turn around");
+                combo(ui, "design-place-axis", &mut place.axis, &AXES);
+                ui.end_row();
+            });
+            let still = place.angle.0.trim() == "0" && place.shift.iter().all(|n| n.0.trim() == "0");
+            feature.place = (!still).then_some(place);
         }
 
         if let Some((what, i)) = figure_action {
@@ -2161,13 +2230,13 @@ impl App {
             ui.label("The design has changes that are not saved. Closing it now throws them away.");
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.button("Save").clicked() {
+                if icons::button(ui, "Save").clicked() {
                     choice = Some(0);
                 }
-                if ui.button("Discard changes").clicked() {
+                if icons::button(ui, "Discard changes").clicked() {
                     choice = Some(1);
                 }
-                if ui.button("Keep working").clicked() {
+                if icons::button(ui, "Keep working").clicked() {
                     choice = Some(2);
                 }
             });
@@ -2241,7 +2310,7 @@ mod tests {
     #[test]
     fn typing_in_one_field_is_one_undo_step() {
         let mut s = Session::new(Model::example(), None);
-        let field = Some(egui::Id::new("a"));
+        let field = Some(egui::Id::unique("a"));
         for value in ["6", "61", "615"] {
             let before = s.model.clone();
             s.model.params[0].value = Num::from(value);
@@ -2250,7 +2319,7 @@ mod tests {
         assert_eq!(s.undo.len(), 1);
         let before = s.model.clone();
         s.model.params[1].value = Num::from("44");
-        s.commit(before, Some(egui::Id::new("b")));
+        s.commit(before, Some(egui::Id::unique("b")));
         assert_eq!(s.undo.len(), 2);
         s.undo();
         s.undo();

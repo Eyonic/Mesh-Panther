@@ -21,6 +21,12 @@ pub use expr::{eval, name_problem, Env};
 #[serde(transparent)]
 pub struct Num(pub String);
 
+impl Default for Num {
+    fn default() -> Self {
+        Num("0".into())
+    }
+}
+
 impl Num {
     /// A plain number, written without needless digits.
     pub fn of(value: f32) -> Self {
@@ -181,6 +187,10 @@ pub enum Body<T> {
         edge_far: bool,
         #[serde(default)]
         edge_near: bool,
+        /// Degrees the sides lean inwards on the way out (a cone, a draft
+        /// for moulds); negative leans outwards.
+        #[serde(default)]
+        taper: Option<T>,
         sketch: Vec<Shape2<T>>,
     },
     /// A drawing turned around an axis, like on a lathe. In the drawing,
@@ -248,6 +258,18 @@ pub struct Feature<T> {
     pub body: Body<T>,
     pub pattern: Pattern<T>,
     pub mirror: Mirror<T>,
+    /// Moved and turned after it was made (before copies and mirror).
+    #[serde(default)]
+    pub place: Option<Place<T>>,
+}
+
+/// A step moved and turned: first turned by `angle` degrees around `axis`
+/// through its own middle, then moved by `shift`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Place<T> {
+    pub shift: [T; 3],
+    pub axis: Axis,
+    pub angle: T,
 }
 
 /// A named size.
@@ -334,6 +356,7 @@ impl<T> Body<T> {
                 edge_size,
                 edge_far,
                 edge_near,
+                taper,
                 sketch,
             } => Body::Extrude {
                 plane: *plane,
@@ -349,6 +372,7 @@ impl<T> Body<T> {
                 },
                 edge_far: *edge_far,
                 edge_near: *edge_near,
+                taper: taper.as_ref().map(&mut *f).transpose()?,
                 sketch: sketch_of(sketch, f)?,
             },
             Body::Revolve { axis, at, sketch } => Body::Revolve {
@@ -455,6 +479,14 @@ impl<T> Feature<T> {
             body: self.body.map(f)?,
             pattern,
             mirror,
+            place: match &self.place {
+                Some(p) => Some(Place {
+                    shift: [f(&p.shift[0])?, f(&p.shift[1])?, f(&p.shift[2])?],
+                    axis: p.axis,
+                    angle: f(&p.angle)?,
+                }),
+                None => None,
+            },
         })
     }
 }
@@ -472,6 +504,7 @@ impl Feature<Num> {
                 axis: None,
                 at: Num::of(0.0),
             },
+            place: None,
         }
     }
 
@@ -489,6 +522,7 @@ impl Feature<Num> {
                 edge_size: Num::of(1.0),
                 edge_far: true,
                 edge_near: false,
+                taper: None,
                 sketch: vec![Shape2 {
                     hole: false,
                     kind: Kind2::Rect {
@@ -689,6 +723,7 @@ impl Model {
             edge_size: n("1.2"),
             edge_far: true,
             edge_near: false,
+            taper: None,
             sketch: vec![Shape2 {
                 hole: false,
                 kind: Kind2::Rect {
@@ -713,6 +748,7 @@ impl Model {
             edge_size: n("1.2"),
             edge_far: true,
             edge_near: false,
+            taper: None,
             sketch: vec![Shape2 {
                 hole: false,
                 kind: Kind2::Rect {
@@ -754,6 +790,7 @@ impl Model {
             edge_size: n("1"),
             edge_far: true,
             edge_near: false,
+            taper: None,
             sketch: vec![Shape2 {
                 hole: false,
                 kind: Kind2::Slot {

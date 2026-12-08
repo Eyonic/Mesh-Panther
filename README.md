@@ -110,6 +110,25 @@ Sending to the printer ("Printer")
   axes, or heats beyond what it allows, is not started.
 - The bed size is taken from the printer.
 
+Icons
+
+- Buttons show an icon; the words are in the hover text. Menus and the
+  questions before stopping a print keep their words.
+- The icons are SVG line drawings in `assets/icons` (drawn by Codex from
+  `assets/icons/SPEC.md`), built into the program and drawn with the
+  pure-Rust `resvg` at the screen's own pixel size. After adding one, run
+  `assets/icons/table.sh`.
+- `docs/img/concept` holds Codex's concept images of the icon-based look.
+
+Also in the blueprint: every drawing shows its two sizes in boxes that can
+be changed; holes and details can be any plain shape (box, rounded box,
+circle, oval, slot, triangle, hexagon, star), resized, turned a quarter,
+copied and pasted (Ctrl+C, Ctrl+V, Ctrl+D), also between drawings.
+
+Also in the designer: any step can be moved and turned, an extrusion's
+sides can lean (cones, draft), and "Look inside" cuts the front of the
+part away on screen.
+
 Not built yet: its own slicer (G-code from a design or blueprint needs
 PrusaSlicer installed, and there is no STL import), the AI assistant,
 clicking faces and edges of the solid, section view, measuring, autosave,

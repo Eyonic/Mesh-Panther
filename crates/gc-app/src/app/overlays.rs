@@ -1,6 +1,7 @@
 //! Things drawn over the 3D image: the legend, the view cube, loading and
 //! error boxes, and hints.
 
+use super::icons;
 use eframe::egui;
 use gc_view::StandardView;
 use glam::Vec3;
@@ -287,7 +288,7 @@ impl App {
                     ui.set_width(panel.width() - 24.0);
                     ui.label(title);
                     ui.add(egui::ProgressBar::new(frac).show_percentage());
-                    cancel = ui.button("Cancel").clicked();
+                    cancel = icons::button(ui, "Cancel").clicked();
                 });
             });
             if cancel {
@@ -312,7 +313,7 @@ impl App {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
                         ui.colored_label(ui.visuals().error_fg_color, &error);
-                        if ui.button("Dismiss").clicked() {
+                        if icons::button(ui, "Dismiss").clicked() {
                             self.error = None;
                         }
                     });

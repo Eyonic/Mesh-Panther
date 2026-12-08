@@ -1,6 +1,7 @@
 //! The blueprint screen: a photo traced into a front drawing, three
 //! drawings that can be changed point by point, and the solid they make.
 
+use super::icons;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 
@@ -485,6 +486,35 @@ fn all_loops(bp: &Blueprint, view: View) -> Shape {
     shape
 }
 
+/// A row of the plain shapes as icons; the one that was clicked.
+fn palette(ui: &mut egui::Ui, what: &str) -> Option<gc_blueprint::tidy::Basic> {
+    let mut picked = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 3.0;
+        for kind in gc_blueprint::tidy::Basic::ALL {
+            let icon = icons::for_label(kind.label()).unwrap_or("box");
+            if icons::named(ui, icon, &format!("{what}: {}", kind.label().to_lowercase()))
+                .clicked()
+            {
+                picked = Some(kind);
+            }
+        }
+    });
+    picked
+}
+
+/// A new plain shape in the middle of a view of `size` mm.
+fn new_basic(kind: gc_blueprint::tidy::Basic, size: [f32; 2]) -> Vec<[f32; 2]> {
+    let [w, h] = kind.first_size(size);
+    let c = [size[0] / 2.0, size[1] / 2.0];
+    gc_blueprint::tidy::basic(
+        kind,
+        [c[0] - w / 2.0, c[1] - h / 2.0],
+        [c[0] + w / 2.0, c[1] + h / 2.0],
+        size,
+    )
+}
+
 /// The part's sizes changed: outlines that were true circles stay true
 /// circles of the same diameter, at the same place in proportion.
 fn keep_circles(before: &Blueprint, bp: &mut Blueprint) {
@@ -967,12 +997,12 @@ impl App {
             } else {
                 "Close the blueprint"
             };
-            if ui.button(back).clicked() {
+            let icon = if has_doc { "back" } else { "close" };
+            if icons::named(ui, icon, back).clicked() {
                 self.leave_blueprint();
                 return;
             }
-            if ui
-                .button("Other photo…")
+            if icons::button(ui, "Other photo…")
                 .on_hover_text("Start again from another photo")
                 .clicked()
             {
@@ -983,25 +1013,23 @@ impl App {
             let Some(session) = &mut self.blueprint else {
                 return;
             };
-            if ui
-                .add_enabled(session.can_undo(), egui::Button::new("Undo"))
+            if icons::enabled(ui, session.can_undo(), "Undo")
                 .on_hover_text("Ctrl+Z")
                 .clicked()
             {
                 session.undo();
             }
-            if ui
-                .add_enabled(session.can_redo(), egui::Button::new("Redo"))
+            if icons::enabled(ui, session.can_redo(), "Redo")
                 .on_hover_text("Ctrl+Shift+Z")
                 .clicked()
             {
                 session.redo();
             }
             ui.separator();
-            if ui.button("Fit").clicked() {
+            if icons::button(ui, "Fit").clicked() {
                 self.pending_fit = true;
             }
-            ui.checkbox(&mut self.settings.show_bed, "Bed");
+            icons::toggle(ui, &mut self.settings.show_bed, "Bed");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 egui::widgets::global_theme_preference_buttons(ui);
                 if let Some((message, when)) = &self.status {
@@ -1032,8 +1060,8 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             for (i, name) in STEPS.iter().enumerate() {
-                if ui
-                    .selectable_label(session.step == i, format!("{}  {name}", i + 1))
+                let icon = ["photo", "step-shape", "step-details", "step-size", "step-print"][i];
+                if icons::selectable_named(ui, session.step == i, icon, &format!("{}. {name}", i + 1))
                     .clicked()
                 {
                     session.step = i;
@@ -1047,9 +1075,6 @@ impl App {
         }
         let from_above = session.bp.detail_view == View::Top;
         let turned = session.bp.build == Build::Turned;
-        let big = |ui: &mut egui::Ui, text: &str| {
-            ui.add_sized([ui.available_width(), 30.0], egui::Button::new(text))
-        };
 
         match session.step {
             // ---- 1. Photo ------------------------------------------------
@@ -1068,18 +1093,18 @@ impl App {
                         ui.label("No photo: this blueprint is drawn by hand.");
                     }
                 }
-                if big(ui, "Choose another photo…").clicked() {
+                if icons::big(ui, "Choose another photo…").clicked() {
                     pick_photo = Some(None);
                 }
                 ui.add_space(10.0);
                 if session.photo.is_some() && !turned {
                     ui.strong("How was the photo taken?");
                     let mut above = from_above;
-                    ui.radio_value(&mut above, true, "From above: the part lies flat")
+                    icons::value(ui, &mut above, true, "From above: the part lies flat")
                         .on_hover_text(
                             "For flat things: a bracket, a phone, a key. It is printed lying down.",
                         );
-                    ui.radio_value(&mut above, false, "From the front: the part stands up")
+                    icons::value(ui, &mut above, false, "From the front: the part stands up")
                         .on_hover_text("For things that stand: a vase, a figure, a bottle.");
                     if above != from_above {
                         session.checkpoint();
@@ -1128,9 +1153,10 @@ impl App {
                     ui.add_space(10.0);
                     ui.strong("Fix the photo with a brush");
                     ui.horizontal(|ui| {
-                        ui.selectable_value(&mut session.brush, BrushMode::Off, "Off");
-                        ui.selectable_value(&mut session.brush, BrushMode::Draw, "Draw");
-                        ui.selectable_value(&mut session.brush, BrushMode::Erase, "Erase");
+                        icons::value(ui, &mut session.brush, BrushMode::Off, "Pointer")
+                            .on_hover_text("No brush: the mouse moves the points");
+                        icons::value(ui, &mut session.brush, BrushMode::Draw, "Draw");
+                        icons::value(ui, &mut session.brush, BrushMode::Erase, "Erase");
                     });
                     if session.brush != BrushMode::Off {
                         let verb = if session.brush == BrushMode::Draw {
@@ -1159,13 +1185,13 @@ impl App {
                     if strokes > 0 {
                         let mut redo_trace = false;
                         ui.horizontal(|ui| {
-                            if ui.button("Undo last stroke").clicked() {
+                            if icons::button(ui, "Undo last stroke").clicked() {
                                 if let Some(photo) = &mut session.photo {
                                     photo.strokes.pop();
                                 }
                                 redo_trace = true;
                             }
-                            if ui.button("Remove all strokes").clicked() {
+                            if icons::button(ui, "Remove all strokes").clicked() {
                                 if let Some(photo) = &mut session.photo {
                                     photo.strokes.clear();
                                 }
@@ -1191,69 +1217,65 @@ impl App {
                 let view = session.shown;
                 ui.strong(format!("Tidy the {} drawing", view.label().to_lowercase()));
                 let mut new_shape: Option<Shape> = None;
+                let mut added: Option<usize> = None;
                 let shape = session.bp.shape(view).clone();
                 #[allow(clippy::type_complexity)]
                 let all = |f: &dyn Fn(&[[f32; 2]]) -> Vec<[f32; 2]>| Shape {
                     loops: shape.loops.iter().map(|o| f(o)).collect(),
                 };
                 ui.columns(2, |cols| {
-                    if big(&mut cols[0], "Smoother")
+                    if icons::big(&mut cols[0], "Smoother")
                         .on_hover_text("Round the corners")
                         .clicked()
                     {
                         new_shape = Some(all(&|o| tidy::smooth(o)));
                     }
-                    if big(&mut cols[1], "Fewer points")
+                    if icons::big(&mut cols[1], "Fewer points")
                         .on_hover_text("Keep only the points that matter; click again for fewer")
                         .clicked()
                     {
                         new_shape = Some(all(&|o| tidy::fewer_points(o)));
                     }
-                    if big(&mut cols[0], "Make symmetric")
+                    if icons::big(&mut cols[0], "Make symmetric")
                         .on_hover_text("Copy the left half onto the right")
                         .clicked()
                     {
                         new_shape = Some(shape.mirrored());
                     }
-                    if big(&mut cols[1], "Add a hole")
-                        .on_hover_text("A hole that goes all the way through; drag it into place")
-                        .clicked()
-                    {
-                        let mut s = shape.clone();
-                        let size = session.bp.view_size(view);
-                        s.loops.push(tidy::circle_at(
-                            [size[0] / 2.0, size[1] / 2.0],
-                            size[0].min(size[1]) / 4.0,
-                            size,
-                        ));
-                        new_shape = Some(s);
-                    }
                 });
                 ui.add_space(6.0);
                 ui.label(format!("{} points", shape.point_count()));
                 ui.add_space(8.0);
-                ui.strong("Or start from a plain shape");
-                ui.columns(3, |cols| {
-                    if big(&mut cols[0], "Box").clicked() {
-                        new_shape = Some(Shape::rectangle());
+                let size = session.bp.view_size(view);
+                ui.strong("Add a hole");
+                ui.weak("Goes all the way through. Drag it into place.");
+                if let Some(kind) = palette(ui, "Add a hole") {
+                    let mut s = shape.clone();
+                    s.loops.push(new_basic(kind, size));
+                    added = Some(s.loops.len() - 1);
+                    new_shape = Some(s);
+                }
+                ui.add_space(8.0);
+                ui.strong("The outside as a plain shape");
+                if let Some(kind) = palette(ui, "Start again from") {
+                    let mut s = shape.clone();
+                    let outside = tidy::basic(kind, [0.0, 0.0], size, size);
+                    match s.loops.first_mut() {
+                        Some(first) => *first = outside,
+                        None => s.loops.push(outside),
                     }
-                    if big(&mut cols[1], "Rounded").clicked() {
-                        new_shape = Some(Shape::rounded(0.2));
-                    }
-                    if big(&mut cols[2], "Round").clicked() {
-                        new_shape = Some(Shape::ellipse());
-                    }
-                });
-                if view == View::Side && ui.button("Same as the front drawing").clicked() {
+                    new_shape = Some(s);
+                }
+                if view == View::Side && icons::button(ui, "Same as the front drawing").clicked() {
                     new_shape = Some(session.bp.front.clone());
                 }
-                if ui.button("Trace a photo into this drawing…").clicked() {
+                if icons::button(ui, "Trace a photo into this drawing…").clicked() {
                     pick_photo = Some(Some(view));
                 }
                 if let Some(s) = new_shape {
                     *session.bp.shape_mut(view) = s;
                     session.selected = None;
-                    session.outline = None;
+                    session.outline = added.map(|l| (view, l));
                 }
             }
 
@@ -1300,11 +1322,11 @@ impl App {
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        if ui.small_button("Delete").clicked() {
+                                        if icons::button(ui, "Delete").clicked() {
                                             remove = Some(i);
                                         }
                                         if tidy::roundness(&detail.outline, size) < 0.995
-                                            && ui.small_button("Make circle").clicked()
+                                            && icons::button(ui, "Make circle").clicked()
                                         {
                                             detail.outline = tidy::circle(&detail.outline, size);
                                         }
@@ -1314,10 +1336,11 @@ impl App {
                             ui.horizontal(|ui| {
                                 let mut kind = detail_kind(detail.raise);
                                 let old = kind;
-                                ui.selectable_value(&mut kind, DetailKind::Raised, "Bump");
-                                ui.selectable_value(&mut kind, DetailKind::Sunk, "Pocket");
-                                ui.selectable_value(&mut kind, DetailKind::Hole, "Hole");
-                                ui.selectable_value(&mut kind, DetailKind::Flat, "Off");
+                                icons::value(ui, &mut kind, DetailKind::Raised, "Bump");
+                                icons::value(ui, &mut kind, DetailKind::Sunk, "Pocket");
+                                icons::value(ui, &mut kind, DetailKind::Hole, "Hole");
+                                icons::value(ui, &mut kind, DetailKind::Flat, "Flat")
+                                    .on_hover_text("Switched off");
                                 if kind != old {
                                     let depth = if detail.raise.abs() > 0.0
                                         && detail.raise > THROUGH / 2.0
@@ -1370,14 +1393,11 @@ impl App {
                         ui.weak("No details yet.");
                     }
                     ui.add_space(6.0);
-                    if big(ui, "Add a detail")
-                        .on_hover_text("A new round detail in the middle; drag it into place")
-                        .clicked()
-                    {
-                        let outline =
-                            tidy::circle(&[[0.4, 0.4], [0.6, 0.4], [0.6, 0.6], [0.4, 0.6]], size);
+                    ui.strong("Add a detail");
+                    ui.weak("Starts as a bump; choose bump, pocket or hole above.");
+                    if let Some(kind) = palette(ui, "Add a detail") {
                         session.bp.details.push(Detail {
-                            outline,
+                            outline: new_basic(kind, size),
                             raise: DETAIL_RAISE,
                         });
                         session.outline =
@@ -1385,12 +1405,12 @@ impl App {
                     }
                     if !session.bp.details.is_empty() {
                         ui.columns(2, |cols| {
-                            if cols[0].button("Make all circles").clicked() {
+                            if icons::button(&mut cols[0], "Make all circles").clicked() {
                                 for d in &mut session.bp.details {
                                     d.outline = tidy::circle(&d.outline, size);
                                 }
                             }
-                            if cols[1].button("Delete all").clicked() {
+                            if icons::button(&mut cols[1], "Delete all").clicked() {
                                 session.bp.details.clear();
                                 session.outline = None;
                                 session.selected = None;
@@ -1465,11 +1485,11 @@ impl App {
                 }
                 ui.add_space(12.0);
                 ui.strong("Kind of part");
-                ui.radio_value(&mut bp.build, Build::Views, "Normal")
+                icons::value(ui, &mut bp.build, Build::Views, "Normal")
                     .on_hover_text(
                         "The outline with a thickness; the other two drawings can cut it further",
                     );
-                ui.radio_value(&mut bp.build, Build::Turned, "Round, like a vase or a knob")
+                icons::value(ui, &mut bp.build, Build::Turned, "Round, like a vase or a knob")
                     .on_hover_text("The front drawing is turned around its middle");
                 if bp.build == Build::Turned && !turned {
                     if from_above {
@@ -1505,7 +1525,7 @@ impl App {
                             ui.spinner();
                             ui.label("Making the G-code…");
                         });
-                    } else if big(ui, "Make G-code…").clicked() {
+                    } else if icons::big(ui, "Make G-code…").clicked() {
                         make_gcode = true;
                     }
                     ui.weak("Sliced by PrusaSlicer with its standard printer settings. The file remembers this blueprint, so you can open it later and click Edit blueprint.");
@@ -1513,7 +1533,7 @@ impl App {
                     ui.weak("gcode-cad has no slicer of its own yet. Install PrusaSlicer to make G-code here, or save an STL for your own slicer.");
                 }
                 ui.add_space(8.0);
-                if big(ui, "Save as STL…")
+                if icons::big(ui, "Save as STL…")
                     .on_hover_text("A 3D model file for any slicer")
                     .clicked()
                 {
@@ -1528,15 +1548,13 @@ impl App {
             ui.strong(format!("{} points selected", session.multi.len()));
             ui.weak("Drag one of them to move them all.");
             ui.horizontal(|ui| {
-                if ui
-                    .button("Delete these points")
+                if icons::button(ui, "Delete these points")
                     .on_hover_text("Or press Delete")
                     .clicked()
                 {
                     session.remove_selected_points();
                 }
-                if ui
-                    .button("Deselect")
+                if icons::button(ui, "Deselect")
                     .on_hover_text("Or press Esc")
                     .clicked()
                 {
@@ -1672,26 +1690,22 @@ impl App {
             let mut delete = false;
             let mut copy = false;
             ui.horizontal_wrapped(|ui| {
-                if ui.button("Smoother").clicked() {
+                if icons::button(ui, "Smoother").clicked() {
                     replacement = Some(tidy::smooth(&current));
                 }
-                if ui.button("Fewer points").clicked() {
+                if icons::button(ui, "Fewer points").clicked() {
                     replacement = Some(tidy::fewer_points(&current));
                 }
-                if ui.button("Circle").clicked() {
-                    replacement = Some(tidy::circle(&current, size));
+                if icons::named(ui, "rotate-left", "Turn a quarter to the left").clicked() {
+                    replacement = tidy::quarter_turn(&current, 1, size);
                 }
-                if ui.button("Oval").clicked() {
-                    replacement = Some(tidy::oval(&current));
+                if icons::named(ui, "rotate-right", "Turn a quarter to the right").clicked() {
+                    replacement = tidy::quarter_turn(&current, -1, size);
                 }
-                if ui.button("Box").clicked() {
-                    replacement = Some(tidy::rectangle(&current));
-                }
-                if l > 0 && ui.button("Delete").clicked() {
+                if l > 0 && icons::button(ui, "Delete").clicked() {
                     delete = true;
                 }
-                if ui
-                    .button("Make a copy")
+                if icons::button(ui, "Make a copy")
                     .on_hover_text("Ctrl+D. Or Ctrl+C here and Ctrl+V in any drawing.")
                     .clicked()
                 {
@@ -1700,6 +1714,34 @@ impl App {
             });
             if copy && session.copy_outline() {
                 session.paste_outline();
+            }
+            // Its size, and any plain shape in its place.
+            let (lo, hi) = tidy::box_mm(&current, size);
+            let (mut w, mut h) = (hi[0] - lo[0], hi[1] - lo[1]);
+            if round.is_none() {
+            ui.horizontal(|ui| {
+                let field = |ui: &mut egui::Ui, value: &mut f32, most: f32, tip: &str| {
+                    ui.add(
+                        egui::DragValue::new(value)
+                            .speed(0.1)
+                            .range(0.2..=most)
+                            .suffix(" mm")
+                            .max_decimals(2),
+                    )
+                    .on_hover_text(tip)
+                    .changed()
+                };
+                let wide = field(ui, &mut w, size[0], "How wide it is");
+                ui.label("×");
+                let high = field(ui, &mut h, size[1], "How high it is");
+                if wide || high {
+                    replacement = Some(tidy::resized(&current, w, h, size));
+                }
+            });
+            }
+            ui.weak("Make it a plain shape:");
+            if let Some(kind) = palette(ui, "Make it a") {
+                replacement = Some(tidy::basic(kind, lo, hi, size));
             }
             if let Some(new) = replacement {
                 if let Some(points) = loop_mut(&mut session.bp, view, l) {
@@ -1722,18 +1764,14 @@ impl App {
         ui.add_space(14.0);
         ui.separator();
         ui.horizontal(|ui| {
-            if ui
-                .add_enabled(session.step > 0, egui::Button::new("< Back"))
+            if icons::enabled(ui, session.step > 0, "< Back")
                 .clicked()
             {
                 session.step -= 1;
             }
             if session.step + 1 < STEPS.len() {
-                let next = format!("Next: {} >", STEPS[session.step + 1]);
-                if ui
-                    .add(egui::Button::new(egui::RichText::new(next).strong()))
-                    .clicked()
-                {
+                let next = format!("Next: {}", STEPS[session.step + 1]);
+                if icons::named(ui, "next", &next).clicked() {
                     session.step += 1;
                 }
             }
@@ -1832,7 +1870,14 @@ impl App {
                             } else {
                                 format!("{} drawing", view.label())
                             };
-                            if ui.selectable_label(session.shown == view, label).clicked() {
+                            let icon = match view {
+                                View::Front => "view-front",
+                                View::Side => "view-side",
+                                View::Top => "view-top",
+                            };
+                            if icons::selectable_named(ui, session.shown == view, icon, &label)
+                                .clicked()
+                            {
                                 session.shown = view;
                                 session.selected = None;
                                 session.multi.clear();
