@@ -1,0 +1,10 @@
+[package]
+name = "gc-model"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The part as a list of features with named sizes; stored as JSON inside the G-code"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

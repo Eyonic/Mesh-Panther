@@ -1,0 +1,14 @@
+[package]
+name = "gc-kernel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Features to solid: distance functions on fidget, meshed with sharp edges"
+
+[dependencies]
+gc-model.workspace = true
+gc-blueprint.workspace = true
+fidget-core = "0.5.1"
+fidget-mesh = "0.5.1"
+fidget-jit = "0.5.1"
+nalgebra = { version = "0.35", default-features = false, features = ["std"] }
