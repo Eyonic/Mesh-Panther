@@ -1,12 +1,13 @@
 # gcode-cad
 
-A Rust desktop app for 3D printing: G-code viewer and toolpath editor
-today, CAD and printer sending later. The plan is in
+A Rust desktop app for 3D printing: design a part, see and edit its
+G-code, send it to a Klipper printer. The plan is in
 [docs/design.md](docs/design.md) and [docs/features.md](docs/features.md).
 
 ![The editor](docs/img/editor.png)
 
-**Built so far: the G-code viewer and the toolpath editor.**
+**Built so far: the G-code viewer, the toolpath editor, photo to part,
+the part designer and sending to a Klipper printer.**
 
 Viewer
 
@@ -58,8 +59,61 @@ outline, and the thickness and the other two drawings start as plain
 rectangles for you to shape. It works best with a photo taken straight on
 against a plain background.
 
-Not built yet: sending to the printer, the CAD kernel, its own slicer (so
-no STL import; G-code from a blueprint needs PrusaSlicer installed), the AI assistant, section view, measuring, autosave.
+Designing a part ("New part")
+
+![The design screen](docs/img/design.png)
+
+- The part is a list of steps, done from top to bottom: a block or any
+  drawing pulled out (from above, the front or the side), a cut-out, a
+  hole (through or to a depth, with a recess or cone for a screw head and
+  ready sizes M2 to M8), a profile turned round like on a lathe, a ball,
+  hollowing out to a wall thickness.
+- A drawing holds rectangles (with corner radius), circles, slots,
+  regular polygons and free outlines; figures can be taken away from the
+  others. Drag a figure to move it and its ring to size it; it snaps to
+  half millimetres.
+- Every size is a number or a formula. Sizes can be given names
+  (`width = 60`) and used anywhere (`width/2 - 10`); change the name's
+  value and the part follows. Renaming a size renames it in every formula.
+- Ends of an extrusion can be rounded or chamfered; where a step meets the
+  rest of the part the joint can be rounded; a step can be repeated in a
+  row or a ring and mirrored.
+- Steps can be switched off, reordered, copied and deleted; a step with a
+  mistake is marked and left out, the rest still builds. Undo and redo.
+- The solid is rebuilt in the background after every change (about a
+  tenth of a second for a small part) and shown next to the drawing.
+- "Make G-code" slices it with an installed PrusaSlicer and stores the
+  design in comment lines of the file, so "Edit design" reopens it. A
+  design can also be saved as STL.
+- Parts are sliced with PrusaSlicer's standard settings, or exactly like
+  your earlier prints: "Use the settings of an earlier print…" (or
+  `gcode-cad --printer-profile FILE.gcode`) takes the full settings,
+  including start and end G-code, from a file PrusaSlicer made.
+
+The solid is a distance function built on the `fidget` crate, so adding
+and cutting never fail the way surface-based CAD kernels can. The price:
+there are no faces or edges to click on, rounding is per step (ends of an
+extrusion, corner radius in a drawing, the joint between steps) instead of
+per edge, and details smaller than about 1/200 of the part can be lost.
+
+Sending to the printer ("Printer")
+
+- Finds Klipper printers (Moonraker) on the home network, or takes an
+  address. A pad that serves several printers has one port per printer;
+  the one that is ready is picked.
+- Shows what the printer is doing: state, file, progress, layer,
+  temperatures. Pause, resume, cancel and emergency stop (the last two
+  need a second click).
+- "Send and print" and "Send only" for the open file. Before anything is
+  sent a dialog shows the file, time, filament and temperatures, and a
+  check against the printer's own limits: a print that does not fit its
+  axes, or heats beyond what it allows, is not started.
+- The bed size is taken from the printer.
+
+Not built yet: its own slicer (G-code from a design or blueprint needs
+PrusaSlicer installed, and there is no STL import), the AI assistant,
+clicking faces and edges of the solid, section view, measuring, autosave,
+the webcam and the files stored on the printer.
 
 ## Build and install
 
@@ -68,13 +122,16 @@ no STL import; G-code from a blueprint needs PrusaSlicer installed), the AI assi
 or just `cargo build --release -p gc-app` and run `target/release/gcode-cad`.
 
 Needs a Rust toolchain and, at run time, a Vulkan (or OpenGL) driver. No C
-or C++ is compiled in; the binary links only to libc.
+or C++ is compiled in; the binary links only to libc. Talking to the
+printer is plain HTTP written on a TCP socket, without a TLS library.
 
 ## Use
 
     gcode-cad part.gcode                  # open the window
     gcode-cad --info part.gcode           # estimates in the terminal
     gcode-cad photo.jpg                   # trace a photo into a blueprint
+    gcode-cad new:example                 # design a part, starting from the example bracket
+    gcode-cad --printer-profile ok.gcode  # slice new parts like this PrusaSlicer file
     gcode-cad --render out.png part.gcode # picture without a window
     gcode-cad --edit part.gcode -o out.gcode centre=125,105 layers=1-3 speed=60 pause=50
     gcode-cad --help
@@ -92,6 +149,9 @@ time), Home/End first/last layer.
 | `crates/gc-gcode` | Streaming parser, layers, line types, time and filament estimates |
 | `crates/gc-edit` | Edits on the G-code text: transform, speed, flow, temperature, fan, insertions |
 | `crates/gc-blueprint` | Photo tracing, the three-drawing blueprint, solid mesh, STL, storage in G-code comments |
+| `crates/gc-model` | The part as steps with named sizes and formulas; stored in G-code comments |
+| `crates/gc-kernel` | Steps to solid (distance functions on `fidget`), meshed with sharp edges |
+| `crates/gc-printer` | Moonraker over plain HTTP: find, status, limits, upload, start, stop; the check before sending |
 | `crates/gc-view` | wgpu renderer, camera, colour modes, picking |
 | `crates/gc-app` | The window (egui) and command-line modes |
 

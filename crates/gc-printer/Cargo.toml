@@ -1,0 +1,9 @@
+[package]
+name = "gc-printer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Talking to a Klipper printer through Moonraker: find it, status, upload, start, stop"
+
+[dependencies]
+serde_json = "1"

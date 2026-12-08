@@ -33,6 +33,13 @@ USAGE:
         [--color MODE] [--layers N] [--light] [--seams] [--tab info|edit|code]
         [--do 'EDIT...'] [--undo N] [--redo N] [--save-as FILE] [--line N]
         with a photo instead of G-code: [--turned] [--flat] [--width MM] [--thickness MM] [--stl OUT.stl] [--save-as OUT.gcode]
+    gcode-cad --printer-profile FILE.gcode take the printer settings (start and end G-code,
+                                           speeds, retraction) from a file PrusaSlicer made;
+                                           parts designed here are then sliced the same way
+    gcode-cad new:example | new:empty      start designing a part
+    gcode-cad --screenshot OUT.png new:example [--do 'NAME=VALUE...'] [--line STEP] [--flat]
+                                           [--stl OUT.stl] [--save-as OUT.gcode]
+        with --tab printer|send|print: show the printer window (and its send dialog; nothing is sent)
     gcode-cad --help | --version
 ";
 
@@ -52,6 +59,16 @@ fn main() -> ExitCode {
             None => usage_error("--info needs a file"),
         },
         Some("--edit") => report(headless::edit(&args[1..])),
+        Some("--printer-profile") => match args.get(1) {
+            Some(file) => report(app::install_profile(&PathBuf::from(file)).map(|ini| {
+                let name = ini
+                    .lines()
+                    .find_map(|l| l.strip_prefix("printer_settings_id = "))
+                    .unwrap_or("unnamed printer");
+                println!("New parts are now sliced with the settings of {name}");
+            })),
+            None => usage_error("--printer-profile needs a G-code file sliced by PrusaSlicer"),
+        },
         Some("--render") => match headless::RenderArgs::parse(&args[1..]) {
             Ok(render) => report(headless::render(&render)),
             Err(e) => usage_error(&e),
@@ -63,6 +80,7 @@ fn main() -> ExitCode {
                     Some("info") => Some(app::Tab::Info),
                     Some("edit") => Some(app::Tab::Edit),
                     Some("code") => Some(app::Tab::Code),
+                    Some("printer" | "send" | "print") => Some(app::Tab::Info),
                     Some(other) => return usage_error(&format!("unknown tab {other}")),
                 };
                 let outcome = std::sync::Arc::new(std::sync::Mutex::new(Ok(())));
@@ -78,6 +96,12 @@ fn main() -> ExitCode {
                     save_as: r.save_as,
                     line: r.line,
                     seams: r.seams,
+                    printer: match r.tab.as_deref() {
+                        Some("printer") => Some(0),
+                        Some("send") => Some(1),
+                        Some("print") => Some(2),
+                        _ => None,
+                    },
                     stl: r.stl,
                     turned: r.turned,
                     flat: r.flat,

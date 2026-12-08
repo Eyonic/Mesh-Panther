@@ -26,6 +26,8 @@ pub struct SelfTestOptions {
     /// Select this line (1-based) in the G-code tab.
     pub line: Option<usize>,
     pub seams: bool,
+    /// Show the printer window (0), or also its send dialog: 1 send only, 2 print.
+    pub printer: Option<u8>,
     /// In blueprint mode: save the solid here.
     pub stl: Option<PathBuf>,
     pub turned: bool,
@@ -45,6 +47,8 @@ pub struct SelfTest {
     redone: usize,
     prepared: bool,
     frames: u32,
+    /// Frames spent waiting for the printer to answer.
+    waited: u32,
     image: Option<Receiver<Arc<egui::ColorImage>>>,
 }
 
@@ -57,6 +61,7 @@ impl SelfTest {
             redone: 0,
             prepared: false,
             frames: 0,
+            waited: 0,
             image: None,
         }
     }
@@ -144,6 +149,11 @@ impl App {
                 self.tab = tab;
             }
             self.settings.show_seams = seams;
+            if test.opts.printer.is_some() {
+                self.settings.printer = std::env::var("GCODE_CAD_PRINTER").unwrap_or_default();
+                self.printer = super::printer_view::PrinterPanel::new(&self.settings.printer);
+                self.printer.open = true;
+            }
             let doc = self.doc.as_ref().unwrap();
             if let Some(layer) = layer {
                 let layer = layer.clamp(1, doc.print.layers.len().max(1)) - 1;
@@ -190,10 +200,22 @@ impl App {
         }
         if test.image.is_none() {
             // Give the layout and the full-detail frame a moment to settle.
+            if test.opts.printer.is_some() && !self.printer.settled() && test.waited < 900 {
+                test.waited += 1;
+                return;
+            }
             test.frames += 1;
             if test.frames == 20 {
                 if let Some(path) = test.opts.save_as.clone() {
                     self.save_to(&path, ctx);
+                }
+            }
+            // The dialog only; nothing is sent without a click on it.
+            let test = self.selftest.as_mut().unwrap();
+            if test.frames == 22 {
+                if let Some(kind @ 1..) = test.opts.printer {
+                    self.printer_ask_send(kind == 2);
+                    return;
                 }
             }
             let test = self.selftest.as_mut().unwrap();

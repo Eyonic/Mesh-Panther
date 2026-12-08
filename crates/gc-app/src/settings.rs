@@ -23,6 +23,10 @@ pub struct Settings {
     pub hidden_kinds: Vec<u8>,
     pub recent: Vec<PathBuf>,
     pub last_dir: Option<PathBuf>,
+    /// The printer's Moonraker address, `host:port`.
+    pub printer: String,
+    /// The print settings last used for slicing a design.
+    pub slice: crate::app::SliceSettings,
 }
 
 impl Default for Settings {
@@ -37,6 +41,8 @@ impl Default for Settings {
             hidden_kinds: Vec::new(),
             recent: Vec::new(),
             last_dir: None,
+            printer: String::new(),
+            slice: Default::default(),
         }
     }
 }

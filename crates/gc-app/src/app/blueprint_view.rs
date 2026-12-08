@@ -7,7 +7,7 @@ use std::sync::mpsc::Receiver;
 use eframe::egui;
 use gc_blueprint::{Blueprint, Build, Detail, Mesh, Shape, TraceOptions, View};
 
-use super::slicing::{self, find_slicer, SliceSettings};
+use super::slicing::{self, find_slicer};
 use super::{App, DialogPurpose};
 
 const PICTURES: [&str; 6] = ["png", "jpg", "jpeg", "webp", "bmp", "gif"];
@@ -140,7 +140,6 @@ pub struct Session {
     /// What the mesh on screen was built from, and how finely.
     built: Option<(Blueprint, bool)>,
     mesh: Mesh,
-    slice: SliceSettings,
     slicing: Option<Receiver<Result<PathBuf, String>>>,
     slicer: Option<PathBuf>,
 }
@@ -172,7 +171,6 @@ impl Session {
             shown: View::Front,
             built: None,
             mesh: Mesh::default(),
-            slice: SliceSettings::default(),
             slicing: None,
             slicer: find_slicer(),
         }
@@ -704,7 +702,7 @@ impl App {
             path.to_path_buf()
         };
         let bp = session.bp.clone();
-        let s = session.slice;
+        let s = self.settings.slice;
         let (tx, rx) = std::sync::mpsc::channel();
         session.slicing = Some(rx);
         let wake = ctx.clone();
@@ -1325,7 +1323,9 @@ impl App {
                 ));
                 ui.add_space(8.0);
                 if session.slicer.is_some() {
-                    slicing::settings_ui(ui, &mut session.slice);
+                    if let Some(action) = slicing::settings_ui(ui, &mut self.settings.slice) {
+                        self.profile_action = Some(action);
+                    }
                     ui.add_space(6.0);
                     if session.slicing.is_some() {
                         ui.horizontal(|ui| {

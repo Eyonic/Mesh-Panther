@@ -6,6 +6,7 @@ mod code_view;
 mod design_view;
 mod edit_panel;
 mod overlays;
+mod printer_view;
 mod selftest;
 mod slicing;
 
@@ -25,6 +26,7 @@ use crate::loader::{Loaded, Loading, Poll, Source};
 use crate::settings::{self, Settings};
 
 pub use selftest::SelfTestOptions;
+pub use slicing::{install_profile, SliceSettings};
 
 /// While the camera moves, draw at most this many moves per frame.
 const MOVING_BUDGET: u32 = 1_500_000;
@@ -102,6 +104,8 @@ enum DialogPurpose {
     DesignGcode,
     DesignStl,
     DesignSave,
+    /// A sliced G-code file to take the printer's slicer settings from.
+    SliceProfile,
 }
 
 /// Everything that decides what the 3D image looks like. A frame is only
@@ -141,6 +145,9 @@ pub struct App {
     design: Option<design_view::Session>,
     /// The design stored in the open G-code file.
     doc_model: Option<gc_model::Model>,
+    printer: printer_view::PrinterPanel,
+    /// A click under the print settings, handled after the panels.
+    profile_action: Option<slicing::ProfileAction>,
     confirm: Option<Confirm>,
     allow_close: bool,
     /// Top layer shown (0-based) and, with `single_layer`, the only one.
@@ -220,7 +227,15 @@ impl App {
         let mut camera = Camera::default();
         let (min, max) = bed.bounds();
         camera.fit(min, glam::Vec3::new(max.x, max.y, 0.0), 1.5);
+        // With a printer profile and untouched print settings, start from
+        // what the profile says.
+        if settings.slice == SliceSettings::default() {
+            if let Some(ini) = slicing::profile().and_then(|p| std::fs::read_to_string(p).ok()) {
+                settings.slice = slicing::settings_from_profile(&ini);
+            }
+        }
         let ephemeral = selftest.is_some();
+        let printer = printer_view::PrinterPanel::new(&settings.printer);
         let tab = selftest.as_ref().and_then(|t| t.tab).unwrap_or(Tab::Info);
         let mut app = App {
             settings,
@@ -238,6 +253,8 @@ impl App {
             doc_blueprint: None,
             design: None,
             doc_model: None,
+            printer,
+            profile_action: None,
             confirm: None,
             allow_close: false,
             layer: 0,
@@ -557,6 +574,34 @@ impl App {
         };
         let path = doc.path.clone();
         self.enter_design(design_view::Session::new(model, Some(path)));
+    }
+
+    /// Take the printer's slicer settings from a G-code file PrusaSlicer
+    /// made.
+    fn take_profile(&mut self, path: &Path) {
+        let result = slicing::install_profile(path);
+        match result {
+            Ok(ini) => {
+                self.settings.slice = slicing::settings_from_profile(&ini);
+                self.say("New parts are now sliced with that file's printer settings");
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    fn handle_profile_action(&mut self) {
+        match self.profile_action.take() {
+            Some(slicing::ProfileAction::Pick) => {
+                self.dialog_purpose = DialogPurpose::SliceProfile;
+                self.file_dialog.pick_file();
+            }
+            Some(slicing::ProfileAction::Forget) => {
+                let _ = std::fs::remove_file(slicing::profile_path());
+                self.settings.slice = SliceSettings::default();
+                self.say("Back to PrusaSlicer's standard settings");
+            }
+            None => {}
+        }
     }
 
     /// True when the 3D view shows a solid instead of the toolpath.
@@ -991,6 +1036,19 @@ impl App {
             ui.checkbox(&mut self.settings.show_bed, "Bed");
             ui.checkbox(&mut self.settings.show_seams, "Seams")
                 .on_hover_text("Mark where each outer wall loop starts");
+            ui.separator();
+            let label = if self.printer.is_printing() {
+                "Printer (printing)"
+            } else {
+                "Printer"
+            };
+            if ui
+                .selectable_label(self.printer.open, label)
+                .on_hover_text("See the printer and send this file to it")
+                .clicked()
+            {
+                self.printer.open = !self.printer.open;
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 egui::widgets::global_theme_preference_buttons(ui);
             });
@@ -1520,6 +1578,7 @@ impl App {
                 DialogPurpose::DesignGcode => self.design_make_gcode(&path, ctx),
                 DialogPurpose::DesignStl => self.design_export_stl(&path),
                 DialogPurpose::DesignSave => self.design_save_only(&path),
+                DialogPurpose::SliceProfile => self.take_profile(&path),
                 DialogPurpose::Open | DialogPurpose::Photo(_) => self.request_open(&path, ctx),
             }
         }
@@ -1618,6 +1677,8 @@ impl eframe::App for App {
         self.handle_keys(&ctx);
         self.advance_playback(&ctx);
         self.run_selftest(&ctx);
+        self.printer_window(&ctx);
+        self.handle_profile_action();
 
         if self.design.is_some() {
             self.design_screen(ui, frame);

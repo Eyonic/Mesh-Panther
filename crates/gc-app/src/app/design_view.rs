@@ -13,7 +13,7 @@ use gc_model::{
     Param, Pattern, Plane, Resolved, Shape2, SCREWS,
 };
 
-use super::slicing::{self, find_slicer, SliceSettings};
+use super::slicing::{self, find_slicer};
 use super::{App, DialogPurpose};
 
 /// Density used for the weight shown (PLA).
@@ -83,7 +83,6 @@ pub struct Session {
     grab: Option<Grab>,
     /// A name being typed for a named size, kept apart until it is done.
     renaming: Option<(usize, String)>,
-    slice: SliceSettings,
     slicing: Option<Receiver<Result<PathBuf, String>>>,
     slicer: Option<PathBuf>,
     pub leaving: Option<Leaving>,
@@ -122,7 +121,6 @@ impl Session {
             view_for: None,
             grab: None,
             renaming: None,
-            slice: SliceSettings::default(),
             slicing: None,
             slicer: find_slicer(),
             leaving: None,
@@ -520,11 +518,20 @@ impl App {
         self.playing = false;
         self.error = None;
         self.design = Some(session);
+        // A new part goes on the printer's bed, whatever bed the open
+        // file was sliced for.
+        self.bed = gc_view::Bed {
+            min: [0.0, 0.0],
+            max: [self.settings.bed[0], self.settings.bed[1]],
+            height: self.settings.bed[2],
+        };
+        self.bed_dark = None;
         self.generation += 1;
     }
 
     pub(super) fn leave_design(&mut self) {
         self.design = None;
+        self.update_bed();
         self.renderer.set_mesh(&[], &[]);
         self.pending_fit = true;
         self.generation += 1;
@@ -710,7 +717,7 @@ impl App {
             path.to_path_buf()
         };
         let model = session.model.clone();
-        let s = session.slice;
+        let s = self.settings.slice;
         let (tx, rx) = std::sync::mpsc::channel();
         session.slicing = Some(rx);
         let wake = ctx.clone();
@@ -1187,7 +1194,9 @@ impl App {
             ui.add_sized([ui.available_width(), 30.0], egui::Button::new(text))
         };
         if session.slicer.is_some() {
-            slicing::settings_ui(ui, &mut session.slice);
+            if let Some(action) = slicing::settings_ui(ui, &mut self.settings.slice) {
+                        self.profile_action = Some(action);
+                    }
             ui.add_space(6.0);
             if session.slicing.is_some() {
                 ui.horizontal(|ui| {

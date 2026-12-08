@@ -1,0 +1,626 @@
+//! The printer window: find the printer, see what it is doing, send the
+//! open file to it. Nothing is printed without a look at the check list
+//! and a click on the confirm button.
+
+use std::sync::mpsc::{Receiver, Sender};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use eframe::egui;
+use gc_gcode::format_duration;
+use gc_printer::{Demands, Found, Limits, Printer, Status};
+
+use super::App;
+
+enum Msg {
+    Status(String, Result<Status, String>),
+    Limits(String, Result<Limits, String>),
+    Found(Vec<Found>),
+    /// An upload or a command finished: what to tell the user.
+    Done(Result<String, String>),
+}
+
+/// A send waiting for the user's go-ahead.
+struct Plan {
+    start: bool,
+    name: String,
+    data: Arc<Vec<u8>>,
+    problems: Vec<String>,
+    time: f64,
+    filament_m: f64,
+    nozzle: f32,
+    bed: f32,
+}
+
+pub struct PrinterPanel {
+    pub open: bool,
+    address: String,
+    status: Option<Result<Status, String>>,
+    status_for: String,
+    limits: Option<Limits>,
+    limits_for: String,
+    asked_limits: bool,
+    tx: Sender<Msg>,
+    rx: Receiver<Msg>,
+    waiting: bool,
+    last_poll: Option<Instant>,
+    searching: bool,
+    found: Option<Vec<Found>>,
+    busy: Option<&'static str>,
+    plan: Option<Plan>,
+    /// Buttons that stop a print need a second click.
+    armed_cancel: bool,
+    armed_stop: bool,
+    note: Option<Result<String, String>>,
+    /// The window has been put in its starting place.
+    placed: bool,
+}
+
+impl PrinterPanel {
+    pub fn new(address: &str) -> Self {
+        let (tx, rx) = std::sync::mpsc::channel();
+        PrinterPanel {
+            open: false,
+            address: address.to_string(),
+            status: None,
+            status_for: String::new(),
+            limits: None,
+            limits_for: String::new(),
+            asked_limits: false,
+            tx,
+            rx,
+            waiting: false,
+            last_poll: None,
+            searching: false,
+            found: None,
+            busy: None,
+            plan: None,
+            armed_cancel: false,
+            armed_stop: false,
+            note: None,
+            placed: false,
+        }
+    }
+
+    fn printer(&self) -> Result<Printer, String> {
+        Printer::parse(&self.address)
+    }
+
+    fn ready(&self) -> Option<&Status> {
+        match &self.status {
+            Some(Ok(s)) if s.is_ready() && self.status_for == self.address => Some(s),
+            _ => None,
+        }
+    }
+
+    /// True once the printer has said what it is and how large (used by
+    /// the self-test to wait for it).
+    pub fn settled(&self) -> bool {
+        match &self.status {
+            Some(Ok(s)) if s.is_ready() => self.limits_for == self.address,
+            Some(_) => true,
+            None => self.found.as_ref().is_some_and(|f| f.is_empty()),
+        }
+    }
+
+    /// True while a print is running, so the window keeps asking.
+    pub fn is_printing(&self) -> bool {
+        self.ready().is_some_and(|s| s.is_busy())
+    }
+
+    fn search(&mut self, ctx: &egui::Context) {
+        if self.searching {
+            return;
+        }
+        self.searching = true;
+        let (tx, wake) = (self.tx.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(Msg::Found(gc_printer::find()));
+            wake.request_repaint();
+        });
+    }
+
+    /// Run a command on the printer in the background.
+    fn command(
+        &mut self,
+        ctx: &egui::Context,
+        label: &'static str,
+        run: impl FnOnce(&Printer) -> Result<String, String> + Send + 'static,
+    ) {
+        let printer = match self.printer() {
+            Ok(p) => p,
+            Err(e) => {
+                self.note = Some(Err(e));
+                return;
+            }
+        };
+        self.busy = Some(label);
+        self.note = None;
+        let (tx, wake) = (self.tx.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(Msg::Done(run(&printer)));
+            wake.request_repaint();
+        });
+    }
+
+    fn poll(&mut self, ctx: &egui::Context) {
+        let Ok(printer) = self.printer() else {
+            return;
+        };
+        let address = self.address.clone();
+        if !self.waiting && self.last_poll.is_none_or(|t| t.elapsed() > Duration::from_millis(1500))
+        {
+            self.waiting = true;
+            let (tx, wake, p, a) = (self.tx.clone(), ctx.clone(), printer.clone(), address.clone());
+            std::thread::spawn(move || {
+                let _ = tx.send(Msg::Status(a, p.status()));
+                wake.request_repaint();
+            });
+        }
+        if self.ready().is_some() && self.limits_for != address && !self.asked_limits {
+            self.asked_limits = true;
+            let (tx, wake) = (self.tx.clone(), ctx.clone());
+            std::thread::spawn(move || {
+                let _ = tx.send(Msg::Limits(address, printer.limits()));
+                wake.request_repaint();
+            });
+        }
+        ctx.request_repaint_after(Duration::from_millis(500));
+    }
+}
+
+fn temperature(ui: &mut egui::Ui, label: &str, (now, target): (f32, f32)) {
+    ui.label(label);
+    if target > 0.0 {
+        ui.label(format!("{now:.0} °C, heating to {target:.0}"));
+    } else {
+        ui.label(format!("{now:.0} °C"));
+    }
+    ui.end_row();
+}
+
+impl App {
+    /// Messages from the background threads; called every frame.
+    fn printer_messages(&mut self) {
+        while let Ok(msg) = self.printer.rx.try_recv() {
+            let panel = &mut self.printer;
+            match msg {
+                Msg::Status(address, status) => {
+                    panel.waiting = false;
+                    panel.last_poll = Some(Instant::now());
+                    if address == panel.address {
+                        panel.status = Some(status);
+                        panel.status_for = address;
+                    }
+                }
+                Msg::Limits(address, limits) => {
+                    panel.asked_limits = false;
+                    if address != panel.address {
+                        continue;
+                    }
+                    match limits {
+                        Ok(limits) => {
+                            panel.limits = Some(limits);
+                            panel.limits_for = address;
+                            // The printer knows its own bed best.
+                            let bed = [limits.max[0], limits.max[1], limits.max[2]];
+                            if self.settings.bed != bed && !self.ephemeral {
+                                self.settings.bed = bed;
+                                self.update_bed();
+                                self.say(format!(
+                                    "Bed size taken from the printer: {:.0} × {:.0} × {:.0} mm",
+                                    bed[0], bed[1], bed[2]
+                                ));
+                            }
+                        }
+                        Err(e) => {
+                            panel.limits_for = address;
+                            panel.note = Some(Err(e));
+                        }
+                    }
+                }
+                Msg::Found(found) => {
+                    panel.searching = false;
+                    let ready: Vec<&Found> =
+                        found.iter().filter(|f| f.klippy == "ready").collect();
+                    if panel.address.trim().is_empty() {
+                        if let [only] = ready[..] {
+                            panel.address = only.address.clone();
+                            self.settings.printer = panel.address.clone();
+                        }
+                    }
+                    panel.found = Some(found);
+                }
+                Msg::Done(result) => {
+                    panel.busy = None;
+                    panel.last_poll = None;
+                    panel.note = Some(result);
+                }
+            }
+        }
+    }
+
+    /// Prepare sending the open file: collect what it asks of the printer
+    /// and show the confirm dialog.
+    pub(super) fn printer_ask_send(&mut self, start: bool) {
+        let Some(doc) = &self.doc else {
+            return;
+        };
+        let (nozzle, bed) = gc_printer::temperatures(&doc.text);
+        let demands = Demands {
+            bounds: doc.print.stats.bounds,
+            nozzle_temp: nozzle,
+            bed_temp: bed,
+        };
+        let mut problems = match &self.printer.limits {
+            Some(limits) if self.printer.limits_for == self.printer.address => {
+                gc_printer::problems(&demands, limits)
+            }
+            _ => vec!["The printer has not said yet how large it is; wait a moment.".to_string()],
+        };
+        match self.printer.ready() {
+            None => problems.push("The printer is not ready.".to_string()),
+            Some(s) if s.is_busy() && start => {
+                problems.push(format!("The printer is busy with {}.", s.filename))
+            }
+            _ => {}
+        }
+        self.printer.plan = Some(Plan {
+            start,
+            name: doc.file_name(),
+            data: doc.text.clone(),
+            problems,
+            time: doc.print.stats.time,
+            filament_m: doc.print.stats.filament_mm / 1000.0,
+            nozzle,
+            bed,
+        });
+    }
+
+    fn printer_confirm(&mut self, ctx: &egui::Context) {
+        let Some(plan) = &self.printer.plan else {
+            return;
+        };
+        let mut choice = None;
+        let address = self.printer.address.clone();
+        egui::Modal::new(egui::Id::unique("printer-confirm")).show(ctx, |ui| {
+            ui.set_width(460.0);
+            ui.heading(if plan.start {
+                "Print this now?"
+            } else {
+                "Send this to the printer?"
+            });
+            ui.add_space(4.0);
+            egui::Grid::new("printer-plan")
+                .num_columns(2)
+                .spacing([14.0, 5.0])
+                .show(ui, |ui| {
+                    ui.label("File");
+                    ui.strong(&plan.name);
+                    ui.end_row();
+                    ui.label("Printer");
+                    ui.label(&address);
+                    ui.end_row();
+                    ui.label("Print time");
+                    ui.label(format!("{} plus heating", format_duration(plan.time)));
+                    ui.end_row();
+                    ui.label("Filament");
+                    ui.label(format!("{:.2} m", plan.filament_m));
+                    ui.end_row();
+                    ui.label("Heats to");
+                    ui.label(format!(
+                        "nozzle {:.0} °C, bed {:.0} °C",
+                        plan.nozzle, plan.bed
+                    ));
+                    ui.end_row();
+                });
+            ui.add_space(6.0);
+            let blocked = !plan.problems.is_empty() && plan.start;
+            if plan.problems.is_empty() {
+                ui.label("Checked: it fits the printer and the temperatures are within its limits.");
+            } else {
+                for problem in &plan.problems {
+                    ui.colored_label(ui.visuals().warn_fg_color, problem);
+                }
+                if blocked {
+                    ui.label("It will not be printed like this.");
+                }
+            }
+            if plan.start && !blocked {
+                ui.add_space(4.0);
+                ui.label("The printer starts heating and moving right away. Make sure the bed is empty and filament is loaded.");
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let go = if plan.start {
+                    "Send and print"
+                } else {
+                    "Send, do not print"
+                };
+                if ui.add_enabled(!blocked, egui::Button::new(go)).clicked() {
+                    choice = Some(true);
+                }
+                if ui.button("Cancel").clicked() {
+                    choice = Some(false);
+                }
+            });
+        });
+        let Some(go) = choice else { return };
+        let plan = self.printer.plan.take().expect("plan is set");
+        if !go {
+            return;
+        }
+        let label = if plan.start {
+            "Sending and starting…"
+        } else {
+            "Sending…"
+        };
+        self.printer.command(ctx, label, move |printer| {
+            let stored = printer.upload(&plan.name, &plan.data, plan.start)?;
+            Ok(if plan.start {
+                format!("Printing {stored}")
+            } else {
+                format!("{stored} is on the printer")
+            })
+        });
+    }
+
+    /// The printer window and everything behind it; called every frame.
+    pub(super) fn printer_window(&mut self, ctx: &egui::Context) {
+        self.printer_messages();
+        if !self.printer.open && !self.printer.is_printing() && self.printer.plan.is_none() {
+            return;
+        }
+        if self.printer.address.trim().is_empty() && self.printer.found.is_none() {
+            self.printer.search(ctx);
+        }
+        self.printer.poll(ctx);
+        self.printer_confirm(ctx);
+        if !self.printer.open {
+            return;
+        }
+
+        let has_doc = self.doc.as_ref().is_some_and(|d| !d.print.moves.is_empty());
+        let idle = !self.busy();
+        let mut open = true;
+        let mut ask: Option<bool> = None;
+        let panel = &mut self.printer;
+        let mut window = egui::Window::new("Printer")
+            .open(&mut open)
+            .default_width(380.0)
+            .resizable(false);
+        if !panel.placed {
+            // Below the toolbar, clear of the line-type list.
+            panel.placed = true;
+            window = window.current_pos([260.0, 60.0]);
+        }
+        window.show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Address");
+                    let edit = ui.add(
+                        egui::TextEdit::singleline(&mut panel.address)
+                            .desired_width(190.0)
+                            .hint_text("192.168.1.50:7125"),
+                    );
+                    if edit.changed() {
+                        panel.status = None;
+                        panel.last_poll = None;
+                        self.settings.printer = panel.address.trim().to_string();
+                    }
+                    if panel.searching {
+                        ui.spinner();
+                    } else if ui
+                        .button("Find")
+                        .on_hover_text("Look for Klipper printers on this network")
+                        .clicked()
+                    {
+                        panel.found = None;
+                        panel.search(ui.ctx());
+                    }
+                });
+                if let Some(found) = &panel.found {
+                    if found.is_empty() {
+                        ui.weak("No printer found on this network. Is it switched on?");
+                    }
+                    let mut pick = None;
+                    for f in found.iter().filter(|f| f.address != panel.address) {
+                        if f.klippy != "ready" {
+                            continue;
+                        }
+                        let name = if f.hostname.is_empty() {
+                            f.address.clone()
+                        } else {
+                            format!("{} ({})", f.address, f.hostname)
+                        };
+                        if ui.button(format!("Use {name}")).clicked() {
+                            pick = Some(f.address.clone());
+                        }
+                    }
+                    if let Some(address) = pick {
+                        panel.address = address;
+                        panel.status = None;
+                        panel.last_poll = None;
+                        self.settings.printer = panel.address.clone();
+                    }
+                }
+                ui.separator();
+
+                match (&panel.status, panel.printer()) {
+                    (_, Err(e)) => {
+                        ui.weak(e);
+                    }
+                    (None, _) => {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label("Asking the printer…");
+                        });
+                    }
+                    (Some(Err(e)), _) => {
+                        ui.colored_label(ui.visuals().error_fg_color, e);
+                    }
+                    (Some(Ok(status)), _) if !status.is_ready() => {
+                        ui.colored_label(
+                            ui.visuals().warn_fg_color,
+                            format!("Klipper is {}", status.klippy),
+                        );
+                        ui.label(&status.klippy_message);
+                        if status.klippy == "disconnected" {
+                            ui.weak("A pad that serves several printers has one port for each; press Find to pick the one that is ready.");
+                        }
+                    }
+                    (Some(Ok(status)), _) => {
+                        let state = match status.state.as_str() {
+                            "standby" => "Ready, not printing".to_string(),
+                            "printing" => "Printing".to_string(),
+                            "paused" => "Paused".to_string(),
+                            "complete" => "Finished".to_string(),
+                            "cancelled" => "Cancelled".to_string(),
+                            other => other.to_string(),
+                        };
+                        ui.heading(state);
+                        egui::Grid::new("printer-status")
+                            .num_columns(2)
+                            .spacing([14.0, 5.0])
+                            .show(ui, |ui| {
+                                if !status.filename.is_empty() {
+                                    ui.label("File");
+                                    ui.label(&status.filename);
+                                    ui.end_row();
+                                }
+                                temperature(ui, "Nozzle", status.nozzle);
+                                temperature(ui, "Bed", status.bed);
+                                if status.is_busy() {
+                                    ui.label("Printing for");
+                                    ui.label(format_duration(status.print_seconds as f64));
+                                    ui.end_row();
+                                    if let Some((now, total)) = status.layer {
+                                        ui.label("Layer");
+                                        ui.label(format!("{now} of {total}"));
+                                        ui.end_row();
+                                    }
+                                }
+                            });
+                        if status.is_busy() {
+                            ui.add(egui::ProgressBar::new(status.progress).show_percentage());
+                        }
+                        if !status.message.is_empty() {
+                            ui.weak(&status.message);
+                        }
+                        if let Some(limits) = panel.limits.filter(|_| panel.limits_for == panel.address) {
+                            ui.weak(format!(
+                                "Bed {:.0} × {:.0} mm, {:.0} high, {} mm nozzle",
+                                limits.max[0], limits.max[1], limits.max[2], limits.nozzle_diameter
+                            ));
+                        }
+                    }
+                }
+                ui.separator();
+
+                let ready = panel.ready().cloned();
+                let printing = ready.as_ref().is_some_and(|s| s.state == "printing");
+                let paused = ready.as_ref().is_some_and(|s| s.state == "paused");
+                if let Some(label) = panel.busy {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(label);
+                    });
+                } else {
+                    ui.horizontal(|ui| {
+                        let can_send = has_doc && idle && ready.is_some();
+                        if ui
+                            .add_enabled(
+                                can_send && !printing && !paused,
+                                egui::Button::new("Send and print…"),
+                            )
+                            .on_hover_text("Put the open file on the printer and start it; asks first")
+                            .clicked()
+                        {
+                            ask = Some(true);
+                        }
+                        if ui
+                            .add_enabled(can_send, egui::Button::new("Send only…"))
+                            .on_hover_text("Put the open file on the printer without starting it")
+                            .clicked()
+                        {
+                            ask = Some(false);
+                        }
+                    });
+                    if !has_doc {
+                        ui.weak("Open a G-code file to send it.");
+                    }
+                    if printing || paused {
+                        ui.horizontal(|ui| {
+                            if printing && ui.button("Pause").clicked() {
+                                panel.command(ui.ctx(), "Pausing…", |p| {
+                                    p.pause().map(|()| "Paused".to_string())
+                                });
+                            }
+                            if paused && ui.button("Resume").clicked() {
+                                panel.command(ui.ctx(), "Resuming…", |p| {
+                                    p.resume().map(|()| "Printing again".to_string())
+                                });
+                            }
+                            if !panel.armed_cancel {
+                                if ui.button("Cancel the print…").clicked() {
+                                    panel.armed_cancel = true;
+                                }
+                            } else {
+                                if ui.button("Yes, cancel it").clicked() {
+                                    panel.armed_cancel = false;
+                                    panel.command(ui.ctx(), "Cancelling…", |p| {
+                                        p.cancel().map(|()| "The print was cancelled".to_string())
+                                    });
+                                }
+                                if ui.button("No, keep printing").clicked() {
+                                    panel.armed_cancel = false;
+                                }
+                            }
+                        });
+                    }
+                    if ready.is_some() {
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            let red = ui.visuals().error_fg_color;
+                            if !panel.armed_stop {
+                                if ui
+                                    .button(egui::RichText::new("Emergency stop…").color(red))
+                                    .on_hover_text("Motors and heaters off at once. Klipper needs a restart afterwards.")
+                                    .clicked()
+                                {
+                                    panel.armed_stop = true;
+                                }
+                            } else {
+                                if ui
+                                    .button(egui::RichText::new("STOP NOW").color(red).strong())
+                                    .clicked()
+                                {
+                                    panel.armed_stop = false;
+                                    panel.command(ui.ctx(), "Stopping…", |p| {
+                                        p.emergency_stop().map(|()| "Stopped".to_string())
+                                    });
+                                }
+                                if ui.button("No").clicked() {
+                                    panel.armed_stop = false;
+                                }
+                            }
+                        });
+                    }
+                }
+                match &panel.note {
+                    Some(Ok(text)) => {
+                        ui.label(text);
+                    }
+                    Some(Err(text)) => {
+                        ui.colored_label(ui.visuals().error_fg_color, text);
+                    }
+                    None => {}
+                }
+            });
+        if !open {
+            self.printer.open = false;
+        }
+        if let Some(start) = ask {
+            self.printer_ask_send(start);
+        }
+    }
+}

@@ -16,6 +16,7 @@ gc-edit.workspace = true
 gc-blueprint.workspace = true
 gc-model.workspace = true
 gc-kernel.workspace = true
+gc-printer.workspace = true
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "gif"] }
 glam.workspace = true
 wgpu.workspace = true
