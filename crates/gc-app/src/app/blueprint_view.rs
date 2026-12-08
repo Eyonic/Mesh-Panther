@@ -130,6 +130,10 @@ pub struct Session {
     clip: Option<(Vec<[f32; 2]>, Option<f32>)>,
     /// mm² of the part that hangs in the air.
     overhang: f32,
+    /// The window of step `step` (photo, shape, size and print) is open.
+    pub panel_open: bool,
+    /// The shapes of the tool strip add bumps instead of holes.
+    add_bumps: bool,
     /// A hole or detail being moved as a whole, with the last mouse position.
     drag_whole: Option<(View, usize, [f32; 2])>,
     brush: BrushMode,
@@ -166,6 +170,8 @@ impl Session {
             outline: None,
             clip: None,
             overhang: 0.0,
+            panel_open: false,
+            add_bumps: false,
             drag_whole: None,
             multi: Vec::new(),
             second: None,
@@ -189,9 +195,18 @@ impl Session {
         let view = self.shown;
         let size = self.bp.view_size(view);
         self.checkpoint();
-        let loops = &mut self.bp.shape_mut(view).loops;
-        loops.push(new_basic(kind, size));
-        self.outline = Some((view, loops.len() - 1));
+        if self.add_bumps && view == self.bp.detail_view && self.bp.build == Build::Views {
+            self.bp.details.push(Detail {
+                outline: new_basic(kind, size),
+                raise: DETAIL_RAISE,
+            });
+            let index = self.bp.shape(view).loops.len() + self.bp.details.len() - 1;
+            self.outline = Some((view, index));
+        } else {
+            let loops = &mut self.bp.shape_mut(view).loops;
+            loops.push(new_basic(kind, size));
+            self.outline = Some((view, loops.len() - 1));
+        }
         self.selected = None;
         self.multi.clear();
     }
@@ -221,6 +236,23 @@ impl Session {
         let mut delta = [0.0; 2];
         delta[k] = size[k] / 2.0 - (lo[k] + hi[k]) / 2.0;
         self.nudge(delta);
+    }
+
+    /// Turn the selected outline a quarter.
+    fn turn_outline(&mut self, quarters: i32) {
+        let Some((view, l)) = self.outline else {
+            return;
+        };
+        let size = self.bp.view_size(view);
+        let Some(points) = all_loops(&self.bp, view).loops.get(l).cloned() else {
+            return;
+        };
+        if let Some(turned) = gc_blueprint::tidy::quarter_turn(&points, quarters, size) {
+            self.checkpoint();
+            if let Some(target) = loop_mut(&mut self.bp, view, l) {
+                *target = turned;
+            }
+        }
     }
 
     /// Remove the selected hole or detail (never the outside).
@@ -416,6 +448,7 @@ impl Session {
     /// Open step `n` (1-based) of the guide.
     pub fn set_step(&mut self, n: usize) {
         self.step = n.clamp(1, STEPS.len()) - 1;
+        self.panel_open = true;
     }
 
     /// Remove all the points selected together. An outline keeps at least
@@ -1105,7 +1138,10 @@ impl App {
     }
 
     /// The guide column of the blueprint screen: five steps, one open at a time.
-    pub(super) fn blueprint_panel(&mut self, ui: &mut egui::Ui) {
+    /// The contents of one window of the blueprint screen: the open step
+    /// (photo, shape, size and print), or with `selected_only` what can
+    /// be done with the selected outline or points.
+    pub(super) fn blueprint_panel(&mut self, ui: &mut egui::Ui, selected_only: bool) {
         use gc_blueprint::tidy;
         let Some(mut session) = self.blueprint.take() else {
             return;
@@ -1118,32 +1154,20 @@ impl App {
         let mut refit = false;
         let bed = self.bed;
 
-        // Step buttons.
-        ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            for (i, name) in STEPS.iter().enumerate() {
-                let icon = ["photo", "step-shape", "step-print"][i];
-                if icons::selectable_named(ui, session.step == i, icon, &format!("{}. {name}", i + 1))
-                    .clicked()
-                {
-                    session.step = i;
-                }
-            }
-        });
-        ui.separator();
-        if session.step != 0 {
-            // The brush belongs to the photo step; elsewhere the mouse edits points.
-            session.brush = BrushMode::Off;
-        }
         let from_above = session.bp.detail_view == View::Top;
         let turned = session.bp.build == Build::Turned;
 
         // Each step of the guide shows one or two parts of the panel.
-        let parts: &[usize] = match session.step {
-            0 => &[0],
-            1 => &[1, 2],
-            _ => &[3, 4],
+        let own_loops = session.bp.shape(session.shown).loops.len();
+        let detail_chosen = session
+            .outline
+            .is_some_and(|o| o.0 == session.shown && o.1 >= own_loops);
+        let parts: &[usize] = match (selected_only, session.step) {
+            (true, _) if detail_chosen => &[2],
+            (true, _) => &[],
+            (false, 0) => &[0],
+            (false, 1) => &[1, 2],
+            (false, _) => &[3, 4],
         };
         for (n, part) in parts.iter().enumerate() {
         if n > 0 {
@@ -1153,7 +1177,7 @@ impl App {
         match *part {
             // ---- 1. Photo ------------------------------------------------
             0 => {
-                ui.heading("1. The photo");
+                
                 match &session.photo {
                     Some(photo) => {
                         let name = photo
@@ -1284,15 +1308,14 @@ impl App {
 
             // ---- 2. Shape ------------------------------------------------
             1 => {
-                ui.heading("2. The shape");
-                ui.label("The blue line is the outside of the part.");
-                ui.weak("• Drag a point to move it\n• Click the line to add a point\n• Right-click a point to remove it\n• Drag a box over empty space to select several points (Shift-click adds one), then drag one to move them all or press Delete\n• Click a hole, then Ctrl+C and Ctrl+V to copy it (Ctrl+D does both); it can be pasted in another drawing\n• The arrow keys move the selected hole 1 mm (Shift: 10, Alt: 0.1)");
+                ui.label("The blue line is the outside of the part.")
+                    .on_hover_text("Drag a point to move it. Click the line to add a point. Right-click a point to remove it. Drag a box over empty space to select several points (Shift-click adds one), then drag one to move them all or press Delete. Click a hole, then Ctrl+C and Ctrl+V to copy it (Ctrl+D does both); it can be pasted in another drawing. The arrow keys move the selected hole 1 mm (Shift: 10, Alt: 0.1).");
                 ui.add_space(8.0);
                 let view = session.shown;
                 ui.strong(format!("Tidy the {} drawing", view.label().to_lowercase()));
                 let mut new_shape: Option<Shape> = None;
                 let added: Option<usize> = None;
-                let mut add_hole = None;
+                let add_hole = None;
                 let shape = session.bp.shape(view).clone();
                 #[allow(clippy::type_complexity)]
                 let all = |f: &dyn Fn(&[[f32; 2]]) -> Vec<[f32; 2]>| Shape {
@@ -1322,12 +1345,6 @@ impl App {
                 ui.label(format!("{} points", shape.point_count()));
                 ui.add_space(8.0);
                 let size = session.bp.view_size(view);
-                ui.strong("Add a hole");
-                ui.weak("Goes all the way through. Drag it into place.");
-                if let Some(kind) = palette(ui, "Add a hole") {
-                    add_hole = Some(kind);
-                }
-                ui.add_space(8.0);
                 ui.strong("The outside as a plain shape");
                 if let Some(kind) = palette(ui, "Start again from") {
                     let mut s = shape.clone();
@@ -1504,7 +1521,7 @@ impl App {
 
             // ---- 4. Size -------------------------------------------------
             3 => {
-                ui.heading("3. Size and print");
+                
                 ui.label("Measure the real thing and type it in.");
                 ui.weak("Every drawing also shows its own two sizes, below it and to its left; they can be changed there too.");
                 ui.add_space(6.0);
@@ -1635,7 +1652,7 @@ impl App {
         }
         }
 
-        if session.multi.len() > 1 && session.step == 1 {
+        if session.multi.len() > 1 && selected_only {
             ui.add_space(10.0);
             ui.separator();
             ui.strong(format!("{} points selected", session.multi.len()));
@@ -1658,7 +1675,7 @@ impl App {
 
         // Measurements, like dimensions in a CAD sketch.
         let things = session.picked();
-        if session.step == 1 {
+        if selected_only {
             let positions: Vec<[f32; 2]> = things
                 .iter()
                 .filter_map(|t| thing_pos(&session.bp, *t))
@@ -1741,7 +1758,7 @@ impl App {
         let chosen = session
             .outline
             .filter(|(view, l)| all_loops(&session.bp, *view).loops.len() > *l);
-        if let (Some((view, l)), true) = (chosen, session.step == 1) {
+        if let (Some((view, l)), true) = (chosen, selected_only) {
             let own = session.bp.shape(view).loops.len();
             let current = all_loops(&session.bp, view).loops[l].clone();
             let size = session.bp.view_size(view);
@@ -1865,23 +1882,6 @@ impl App {
             }
         }
 
-        // Back / Next.
-        ui.add_space(14.0);
-        ui.separator();
-        ui.horizontal(|ui| {
-            if icons::enabled(ui, session.step > 0, "< Back")
-                .clicked()
-            {
-                session.step -= 1;
-            }
-            if session.step + 1 < STEPS.len() {
-                let next = format!("Next: {}", STEPS[session.step + 1]);
-                if icons::named(ui, "next", &next).clicked() {
-                    session.step += 1;
-                }
-            }
-        });
-
         if session.bp != before {
             // A change made with a button or a number box.
             session.bp.sanitize();
@@ -1942,11 +1942,127 @@ impl App {
         let full = ui.available_rect_before_wrap();
         let split = full.left() + (full.width() * 0.55).round();
         let tabs = egui::Rect::from_min_max(full.min, egui::pos2(split - 1.0, full.top() + 34.0));
-        let drawing = egui::Rect::from_min_max(
+        // A strip of tools beside the drawing, like in a drawing program.
+        let strip = egui::Rect::from_min_max(
             egui::pos2(full.left(), tabs.bottom()),
+            egui::pos2(full.left() + 38.0, full.bottom()),
+        );
+        let drawing = egui::Rect::from_min_max(
+            egui::pos2(strip.right(), tabs.bottom()),
             egui::pos2(split - 1.0, full.bottom()),
         );
+        if let Some(session) = &mut self.blueprint {
+            ui.painter()
+                .rect_filled(strip, 0.0, ui.visuals().extreme_bg_color);
+            ui.scope_builder(
+                egui::UiBuilder::new().max_rect(strip.shrink2(egui::vec2(5.0, 6.0))),
+                |ui| {
+                    ui.spacing_mut().item_spacing.y = 3.0;
+                    let turned = session.bp.build == Build::Turned;
+                    // The three windows: photo, shape, size and print.
+                    for (i, name) in STEPS.iter().enumerate() {
+                        let icon = ["photo", "step-shape", "step-print"][i];
+                        let open = session.panel_open && session.step == i;
+                        if icons::selectable_named(ui, open, icon, name).clicked() {
+                            session.panel_open = !open;
+                            session.step = i;
+                        }
+                    }
+                    ui.separator();
+                    icons::selectable_named(ui, !session.add_bumps, "through-hole", "The shapes below make holes")
+                        .clicked()
+                        .then(|| session.add_bumps = false);
+                    icons::selectable_named(ui, session.add_bumps, "bump", "The shapes below make bumps (details); a bump can be turned into a pocket")
+                        .clicked()
+                        .then(|| session.add_bumps = true);
+                    for kind in gc_blueprint::tidy::Basic::ALL {
+                        let icon = icons::for_label(kind.label()).unwrap_or("box");
+                        let tip = format!("Add a {}", kind.label().to_lowercase());
+                        if ui
+                            .add_enabled_ui(!turned, |ui| icons::named(ui, icon, &tip))
+                            .inner
+                            .clicked()
+                        {
+                            session.add_hole(kind);
+                        }
+                    }
+                    ui.separator();
+                    let chosen = session.outline.is_some_and(|o| o.0 == session.shown);
+                    let movable = session.outline.is_some_and(|o| o.0 == session.shown && o.1 > 0);
+                    ui.add_enabled_ui(movable, |ui| {
+                        if icons::named(ui, "align-h", "Put it in the middle, left to right").clicked() {
+                            session.centre_outline(true);
+                        }
+                        if icons::named(ui, "align-v", "Put it in the middle, top to bottom").clicked() {
+                            session.centre_outline(false);
+                        }
+                    });
+                    ui.add_enabled_ui(chosen, |ui| {
+                        if icons::named(ui, "rotate-left", "Turn a quarter to the left").clicked() {
+                            session.turn_outline(1);
+                        }
+                        if icons::named(ui, "rotate-right", "Turn a quarter to the right").clicked() {
+                            session.turn_outline(-1);
+                        }
+                        if icons::named(ui, "copy", "Make a copy (Ctrl+D)").clicked()
+                            && session.copy_outline()
+                        {
+                            session.paste_outline();
+                        }
+                    });
+                    ui.add_enabled_ui(movable, |ui| {
+                        if icons::named(ui, "delete", "Delete it").clicked() {
+                            session.checkpoint();
+                            session.delete_outline();
+                        }
+                    });
+                },
+            );
+        }
+
         let solid = egui::Rect::from_min_max(egui::pos2(split + 1.0, full.top()), full.max);
+        // The windows over the drawing.
+        let ctx = ui.ctx().clone();
+        let (panel, step, picked) = self.blueprint.as_ref().map_or((false, 0, false), |s| {
+            (
+                s.panel_open,
+                s.step,
+                s.outline.is_some() || s.selected.is_some() || s.multi.len() > 1,
+            )
+        });
+        if let Some(session) = &mut self.blueprint {
+            if !(panel && step == 0) {
+                // The brush belongs to the photo window; otherwise the mouse edits points.
+                session.brush = BrushMode::Off;
+            }
+        }
+        if panel {
+            let mut open = true;
+            egui::Window::new(STEPS[step])
+                .id(egui::Id::unique("blueprint-step"))
+                .open(&mut open)
+                .default_pos(drawing.left_top() + egui::vec2(8.0, 30.0))
+                .default_width(330.0)
+                .default_height(620.0)
+                .resizable(false)
+                .vscroll(true)
+                .show(&ctx, |ui| self.blueprint_panel(ui, false));
+            if !open {
+                if let Some(session) = &mut self.blueprint {
+                    session.panel_open = false;
+                }
+            }
+        }
+        if picked {
+            egui::Window::new("Selected")
+                .id(egui::Id::unique("blueprint-selected"))
+                .default_pos(drawing.right_top() + egui::vec2(-330.0, 30.0))
+                .default_width(300.0)
+                .default_height(560.0)
+                .resizable(false)
+                .vscroll(true)
+                .show(&ctx, |ui| self.blueprint_panel(ui, true));
+        }
 
         // Which drawing is shown.
         if let Some(session) = &mut self.blueprint {
