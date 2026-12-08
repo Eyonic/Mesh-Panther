@@ -217,7 +217,7 @@ impl App {
         let font = egui::FontId::proportional(13.0);
 
         // Gradient legend.
-        if let (Some(legend), Some(_), None) = (self.legend, &self.doc, &self.blueprint) {
+        if let (Some(legend), Some(_), false) = (self.legend, &self.doc, self.solid_mode()) {
             let mode = self.settings.color_mode();
             let bar = egui::Rect::from_min_size(
                 rect.left_bottom() + egui::vec2(16.0, -196.0),
@@ -262,7 +262,7 @@ impl App {
             );
         }
 
-        if self.outside_bed() && self.blueprint.is_none() {
+        if self.outside_bed() && !self.solid_mode() {
             painter.text(
                 rect.center_top() + egui::vec2(0.0, 14.0),
                 egui::Align2::CENTER_TOP,
@@ -293,7 +293,7 @@ impl App {
             if cancel {
                 job.loading.cancel();
             }
-        } else if self.doc.is_none() && self.blueprint.is_none() {
+        } else if self.doc.is_none() && !self.solid_mode() {
             painter.text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
@@ -335,7 +335,11 @@ impl App {
         painter.text(
             rect.right_bottom() + egui::vec2(-10.0, -8.0),
             egui::Align2::RIGHT_BOTTOM,
-            "click: select move · drag: rotate · right-drag or shift-drag: move · wheel: zoom · double-click: fit",
+            if self.solid_mode() {
+                "drag: rotate · right-drag or shift-drag: move · wheel: zoom · double-click: fit"
+            } else {
+                "click: select move · drag: rotate · right-drag or shift-drag: move · wheel: zoom · double-click: fit"
+            },
             egui::FontId::proportional(11.0),
             weak,
         );

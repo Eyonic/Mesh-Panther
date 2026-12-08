@@ -7,6 +7,7 @@ use std::sync::mpsc::Receiver;
 use eframe::egui;
 use gc_blueprint::{Blueprint, Build, Detail, Mesh, Shape, TraceOptions, View};
 
+use super::slicing::{self, find_slicer, SliceSettings};
 use super::{App, DialogPurpose};
 
 const PICTURES: [&str; 6] = ["png", "jpg", "jpeg", "webp", "bmp", "gif"];
@@ -98,14 +99,6 @@ fn paint_mask(photo: &Photo) -> Vec<u8> {
     mask
 }
 
-#[derive(Clone, Copy, PartialEq)]
-struct SliceSettings {
-    layer: f32,
-    infill: f32,
-    nozzle: f32,
-    bed: f32,
-    supports: bool,
-}
 
 /// A point in a drawing: view, outline, index.
 type PointRef = (View, usize, usize);
@@ -179,13 +172,7 @@ impl Session {
             shown: View::Front,
             built: None,
             mesh: Mesh::default(),
-            slice: SliceSettings {
-                layer: 0.2,
-                infill: 15.0,
-                nozzle: 210.0,
-                bed: 60.0,
-                supports: false,
-            },
+            slice: SliceSettings::default(),
             slicing: None,
             slicer: find_slicer(),
         }
@@ -507,12 +494,6 @@ fn span(outline: &[[f32; 2]]) -> f32 {
     (hi[0] - lo[0]) * (hi[1] - lo[1])
 }
 
-fn find_slicer() -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .flat_map(|dir| ["prusa-slicer", "PrusaSlicer"].map(|name| dir.join(name)))
-        .find(|p| p.is_file())
-}
 
 fn load_picture(path: &Path) -> Result<(Vec<u8>, [usize; 2]), String> {
     use image::ImageDecoder;
@@ -729,51 +710,15 @@ impl App {
         let wake = ctx.clone();
         std::thread::spawn(move || {
             let result = (|| -> Result<PathBuf, String> {
-                let stl =
-                    std::env::temp_dir().join(format!("gcode-cad-{}.stl", std::process::id()));
                 let mesh = gc_blueprint::build(&bp, 0.0);
-                std::fs::write(&stl, mesh.to_stl([0.0; 3]))
-                    .map_err(|e| format!("Could not write {}: {e}", stl.display()))?;
-                let (w, d) = (bed.max[0] - bed.min[0], bed.max[1] - bed.min[1]);
-                let mut cmd = std::process::Command::new(&slicer);
-                cmd.args([
-                    "--export-gcode",
-                    "--loglevel",
-                    "1",
-                    "--gcode-flavor",
-                    "klipper",
-                ])
-                .arg(format!("--layer-height={}", s.layer))
-                .arg(format!("--first-layer-height={}", s.layer))
-                .arg(format!("--fill-density={}%", s.infill))
-                .arg(format!("--temperature={}", s.nozzle))
-                .arg(format!("--first-layer-temperature={}", s.nozzle))
-                .arg(format!("--bed-temperature={}", s.bed))
-                .arg(format!("--first-layer-bed-temperature={}", s.bed))
-                .arg(format!("--bed-shape=0x0,{w}x0,{w}x{d},0x{d}"))
-                .arg(format!("--center={},{}", w / 2.0, d / 2.0));
-                if s.supports {
-                    cmd.arg("--support-material");
-                }
-                let run = cmd.arg(&stl).arg("-o").arg(&out).output();
-                let _ = std::fs::remove_file(&stl);
-                let run = run.map_err(|e| format!("Could not start {}: {e}", slicer.display()))?;
-                if !run.status.success() {
-                    let text = String::from_utf8_lossy(&run.stderr);
-                    let last = text
-                        .lines()
-                        .rev()
-                        .find(|l| !l.trim().is_empty())
-                        .unwrap_or("no message");
-                    return Err(format!("PrusaSlicer could not slice the part: {last}"));
-                }
-                let gcode = std::fs::read_to_string(&out)
-                    .map_err(|e| format!("Could not read {}: {e}", out.display()))?;
-                let mut gcode = gc_blueprint::strip(&gcode);
-                gcode.push_str(&gc_blueprint::embed(&bp));
-                crate::document::write_atomically(&out, gcode.as_bytes())
-                    .map_err(|e| format!("Could not save {}: {e}", out.display()))?;
-                Ok(out)
+                slicing::slice(
+                    &slicer,
+                    &mesh.to_stl([0.0; 3]),
+                    &out,
+                    s,
+                    bed,
+                    &gc_blueprint::embed(&bp),
+                )
             })();
             let _ = tx.send(result);
             wake.request_repaint();
@@ -1380,45 +1325,7 @@ impl App {
                 ));
                 ui.add_space(8.0);
                 if session.slicer.is_some() {
-                    let s = &mut session.slice;
-                    egui::Grid::new("bp-slice")
-                        .num_columns(2)
-                        .spacing([14.0, 8.0])
-                        .show(ui, |ui| {
-                            ui.label("Layer height");
-                            ui.add(
-                                egui::DragValue::new(&mut s.layer)
-                                    .speed(0.01)
-                                    .range(0.05..=0.6)
-                                    .suffix(" mm"),
-                            );
-                            ui.end_row();
-                            ui.label("Infill");
-                            ui.add(
-                                egui::DragValue::new(&mut s.infill)
-                                    .speed(1.0)
-                                    .range(0.0..=100.0)
-                                    .suffix(" %"),
-                            );
-                            ui.end_row();
-                            ui.label("Nozzle");
-                            ui.add(
-                                egui::DragValue::new(&mut s.nozzle)
-                                    .speed(1.0)
-                                    .range(150.0..=320.0)
-                                    .suffix(" °C"),
-                            );
-                            ui.end_row();
-                            ui.label("Bed");
-                            ui.add(
-                                egui::DragValue::new(&mut s.bed)
-                                    .speed(1.0)
-                                    .range(0.0..=120.0)
-                                    .suffix(" °C"),
-                            );
-                            ui.end_row();
-                        });
-                    ui.checkbox(&mut s.supports, "Supports (for overhanging parts)");
+                    slicing::settings_ui(ui, &mut session.slice);
                     ui.add_space(6.0);
                     if session.slicing.is_some() {
                         ui.horizontal(|ui| {

@@ -3,9 +3,11 @@
 
 mod blueprint_view;
 mod code_view;
+mod design_view;
 mod edit_panel;
 mod overlays;
 mod selftest;
+mod slicing;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -96,6 +98,10 @@ enum DialogPurpose {
     Photo(Option<gc_blueprint::View>),
     SaveStl,
     BlueprintGcode,
+    /// From the design screen: sliced G-code, an STL, or the design alone.
+    DesignGcode,
+    DesignStl,
+    DesignSave,
 }
 
 /// Everything that decides what the 3D image looks like. A frame is only
@@ -131,6 +137,10 @@ pub struct App {
     blueprint: Option<blueprint_view::Session>,
     /// The blueprint stored in the open G-code file.
     doc_blueprint: Option<gc_blueprint::Blueprint>,
+    /// The design screen, when it is open.
+    design: Option<design_view::Session>,
+    /// The design stored in the open G-code file.
+    doc_model: Option<gc_model::Model>,
     confirm: Option<Confirm>,
     allow_close: bool,
     /// Top layer shown (0-based) and, with `single_layer`, the only one.
@@ -226,6 +236,8 @@ impl App {
             dialog_purpose: DialogPurpose::Open,
             blueprint: None,
             doc_blueprint: None,
+            design: None,
+            doc_model: None,
             confirm: None,
             allow_close: false,
             layer: 0,
@@ -265,7 +277,10 @@ impl App {
 
     /// Open a file, asking first when there are unsaved changes.
     fn request_open(&mut self, path: &Path, ctx: &egui::Context) {
-        if self.doc.as_ref().is_some_and(|d| d.dirty) && !blueprint_view::is_picture(path) {
+        if self.design.as_ref().is_some_and(|s| s.dirty) {
+            self.error = Some("Save or close the design before opening another file".into());
+        } else if self.doc.as_ref().is_some_and(|d| d.dirty) && !blueprint_view::is_picture(path)
+        {
             self.confirm = Some(Confirm::Open(path.to_path_buf()));
         } else {
             self.open(path, ctx);
@@ -277,8 +292,16 @@ impl App {
             self.blueprint_from_photo(path);
             return;
         }
+        // "new:example" and "new:empty" start a design instead of a file.
+        if let Some(kind) = path.to_str().and_then(|p| p.strip_prefix("new:")) {
+            self.new_design(kind == "example");
+            return;
+        }
         if self.blueprint.is_some() {
             self.leave_blueprint();
+        }
+        if self.design.is_some() {
+            self.leave_design();
         }
         if let Some(old) = &self.job {
             old.loading.cancel();
@@ -424,6 +447,9 @@ impl App {
         // A stored blueprint sits at the end of the file.
         let tail = &loaded.text[loaded.text.len().saturating_sub(256 * 1024)..];
         self.doc_blueprint = gc_blueprint::extract(tail);
+        self.doc_model = gc_model::extract(tail);
+        // A file with a design but nothing to print opens in the designer.
+        let design_only = loaded.print.moves.is_empty() && self.doc_model.is_some();
         // Colours were computed for the settings at the time loading began.
         let stale = loaded.color_mode != self.settings.color_mode()
             || loaded.visible != self.settings.visible();
@@ -519,6 +545,23 @@ impl App {
         if stale {
             self.recolor();
         }
+        if design_only {
+            self.edit_design();
+        }
+    }
+
+    /// Open the design stored in the open file.
+    fn edit_design(&mut self) {
+        let (Some(model), Some(doc)) = (self.doc_model.clone(), &self.doc) else {
+            return;
+        };
+        let path = doc.path.clone();
+        self.enter_design(design_view::Session::new(model, Some(path)));
+    }
+
+    /// True when the 3D view shows a solid instead of the toolpath.
+    fn solid_mode(&self) -> bool {
+        self.blueprint.is_some() || self.design.is_some()
     }
 
     fn recolor(&mut self) {
@@ -569,7 +612,7 @@ impl App {
     }
 
     fn fit(&mut self, aspect: f32) {
-        if let Some((min, max)) = self.blueprint_bounds() {
+        if let Some((min, max)) = self.blueprint_bounds().or_else(|| self.design_bounds()) {
             self.camera.fit(min, max, aspect);
             return;
         }
@@ -588,7 +631,7 @@ impl App {
     /// Moves `start..end` currently shown, and the scrubber's move if it is
     /// not at the very end of the print.
     fn shown_range(&self) -> (u32, u32, Option<u32>) {
-        if self.blueprint.is_some() {
+        if self.solid_mode() {
             return (0, 0, None);
         }
         let Some(doc) = &self.doc else {
@@ -699,12 +742,18 @@ impl App {
             self.file_dialog.pick_file();
         }
         if cmd && pressed(egui::Key::S) {
-            if shift {
+            if self.design.is_some() {
+                self.design_save(ctx);
+            } else if shift {
                 self.dialog_purpose = DialogPurpose::SaveAs;
                 self.file_dialog.save_file();
             } else {
                 self.save(ctx);
             }
+        }
+        if self.design.is_some() {
+            self.design_keys(ctx);
+            return;
         }
         if self.blueprint.is_some() {
             self.blueprint_keys(ctx);
@@ -821,6 +870,34 @@ impl App {
             {
                 self.dialog_purpose = DialogPurpose::Photo(None);
                 self.photo_dialog.pick_file();
+            }
+            ui.menu_button("New part", |ui| {
+                if ui
+                    .button("Empty")
+                    .on_hover_text("Start a design from a plain block")
+                    .clicked()
+                {
+                    self.new_design(false);
+                    ui.close();
+                }
+                if ui
+                    .button("Example bracket")
+                    .on_hover_text("A small wall bracket that shows what the steps can do")
+                    .clicked()
+                {
+                    self.new_design(true);
+                    ui.close();
+                }
+            })
+            .response
+            .on_hover_text("Design a part from steps: blocks, holes, cut-outs");
+            if self.doc_model.is_some()
+                && ui
+                    .button("Edit design")
+                    .on_hover_text("This file was made from a design; open it to change the part")
+                    .clicked()
+            {
+                self.edit_design();
             }
             if let Some(bp) = self.doc_blueprint.clone() {
                 if ui
@@ -1364,7 +1441,7 @@ impl App {
             highlight,
             show_bed: self.settings.show_bed,
             show_seams: self.settings.show_seams,
-            show_mesh: self.blueprint.is_some(),
+            show_mesh: self.solid_mode(),
             dark,
             budget,
             generation: self.generation,
@@ -1388,7 +1465,7 @@ impl App {
                     highlight: highlight_instance,
                     show_markers: self.settings.show_seams,
                     show_bed: self.settings.show_bed,
-                    show_mesh: self.blueprint.is_some(),
+                    show_mesh: self.solid_mode(),
                     max_moves: budget,
                 },
             );
@@ -1440,6 +1517,9 @@ impl App {
                 }
                 DialogPurpose::SaveStl => self.export_stl(&path),
                 DialogPurpose::BlueprintGcode => self.make_gcode(&path, ctx),
+                DialogPurpose::DesignGcode => self.design_make_gcode(&path, ctx),
+                DialogPurpose::DesignStl => self.design_export_stl(&path),
+                DialogPurpose::DesignSave => self.design_save_only(&path),
                 DialogPurpose::Open | DialogPurpose::Photo(_) => self.request_open(&path, ctx),
             }
         }
@@ -1450,6 +1530,18 @@ impl App {
                 _ => None,
             };
             self.photo_picked(view, &path);
+        }
+
+        // Closing the window with an unsaved design asks first.
+        if ctx.input(|i| i.viewport().close_requested())
+            && !self.allow_close
+            && self.design.as_ref().is_some_and(|s| s.dirty)
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            if let Some(session) = &mut self.design {
+                session.leaving = Some(design_view::Leaving::CloseWindow);
+            }
+            return;
         }
 
         // Closing the window with unsaved changes asks first.
@@ -1527,6 +1619,10 @@ impl eframe::App for App {
         self.advance_playback(&ctx);
         self.run_selftest(&ctx);
 
+        if self.design.is_some() {
+            self.design_screen(ui, frame);
+            return;
+        }
         if self.blueprint.is_some() {
             egui::Panel::top("toolbar").show(ui, |ui| {
                 ui.add_space(3.0);

@@ -83,6 +83,10 @@ impl App {
         if self.busy() {
             return;
         }
+        if self.design.is_some() {
+            self.run_design_selftest(ctx);
+            return;
+        }
         if self.blueprint.is_some() {
             self.run_blueprint_selftest(ctx);
             return;
@@ -285,6 +289,84 @@ impl App {
         if frames == 40 {
             let (tx, rx) = std::sync::mpsc::channel();
             self.selftest.as_mut().unwrap().image = Some(rx);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(
+                egui::ScreenshotCallback::new(move |image| {
+                    let _ = tx.send(image);
+                }),
+            ));
+        }
+    }
+}
+
+impl App {
+    /// A design is open: change named sizes (`--do "width=80"`), select a
+    /// step (`--line`), save the STL or slice it, take the picture.
+    fn run_design_selftest(&mut self, ctx: &egui::Context) {
+        let test = self.selftest.as_mut().unwrap();
+        let session = self.design.as_mut().unwrap();
+        if let Some(Ok(image)) = test.image.as_ref().map(|rx| rx.try_recv()) {
+            let path = test.opts.out.clone();
+            println!(
+                "{}: {}x{}, design {}",
+                path.display(),
+                image.width(),
+                image.height(),
+                session.summary()
+            );
+            if let Err(e) = save_png(&path, &image) {
+                self.fail_selftest(ctx, format!("{}: {e}", path.display()));
+                return;
+            }
+            self.selftest = None;
+            self.allow_close = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+        if test.image.is_some() || session.is_slicing() || !session.is_current() {
+            return;
+        }
+        if test.step < test.opts.ops.len() {
+            let word = test.opts.ops[test.step].clone();
+            test.step += 1;
+            let result = match word.split_once('=') {
+                Some((name, value)) => session.set_param(name, value),
+                None => Err(format!("{word}: expected NAME=VALUE")),
+            };
+            if let Err(e) = result {
+                self.fail_selftest(ctx, e);
+            }
+            return;
+        }
+        test.frames += 1;
+        let frames = test.frames;
+        if frames == 3 {
+            if let Some(step) = test.opts.line {
+                session.select(step.saturating_sub(1));
+            }
+            if test.opts.flat {
+                session.show_drawing = false;
+            }
+            self.pending_fit = true;
+        }
+        if frames == 20 {
+            if let Some(path) = test.opts.stl.clone() {
+                self.design_export_stl(&path);
+            }
+        }
+        let test = self.selftest.as_mut().unwrap();
+        if frames == 30 {
+            // Slice it; the window then carries on with the G-code it made.
+            if let Some(path) = test.opts.save_as.clone() {
+                test.opts.ops.clear();
+                test.opts.line = None;
+                test.step = 0;
+                self.design_make_gcode(&path, ctx);
+                return;
+            }
+        }
+        if frames == 40 {
+            let (tx, rx) = std::sync::mpsc::channel();
+            test.image = Some(rx);
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(
                 egui::ScreenshotCallback::new(move |image| {
                     let _ = tx.send(image);
