@@ -115,7 +115,11 @@ pub fn load(
         Err(ParseError::Cancelled) => return Err(String::new()),
         Err(e) => return Err(e.to_string()),
     };
-    if let (Source::File(path), true) = (source, print.moves.is_empty()) {
+    // A file with nothing to print is a mistake, unless it holds a design
+    // that was saved before slicing.
+    let holds_design = print.moves.is_empty()
+        && (gc_model::extract(&text).is_some() || gc_blueprint::extract(&text).is_some());
+    if let (Source::File(path), true, false) = (source, print.moves.is_empty(), holds_design) {
         return Err(format!(
             "{}: no moves found - is this a G-code file?",
             path.display()
