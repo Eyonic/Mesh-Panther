@@ -1085,8 +1085,42 @@ impl App {
         }
     }
 
+    /// Where "Send to the printer" keeps the G-code it makes: the file the
+    /// blueprint came from, or next to the photo under the part's name,
+    /// never over a file that is not a blueprint of this program.
+    fn blueprint_gcode_path(&self) -> Option<PathBuf> {
+        let session = self.blueprint.as_ref()?;
+        if let (Some(doc), true) = (&self.doc, self.doc_blueprint.is_some()) {
+            return Some(doc.path.clone());
+        }
+        let dir = session
+            .photo
+            .as_ref()
+            .and_then(|p| p.path.parent().map(Path::to_path_buf))
+            .filter(|d| d.is_dir())
+            .or_else(|| std::env::var_os("HOME").map(PathBuf::from))?;
+        let name = if session.name.trim().is_empty() {
+            "part"
+        } else {
+            session.name.trim()
+        };
+        (1..100)
+            .map(|n| match n {
+                1 => dir.join(format!("{name}.gcode")),
+                n => dir.join(format!("{name}-{n}.gcode")),
+            })
+            .find(|path| match std::fs::read(path) {
+                Ok(text) => gc_blueprint::extract(&text).is_some(),
+                Err(_) => true,
+            })
+    }
+
     pub(super) fn blueprint_toolbar(&mut self, ui: &mut egui::Ui) {
         let has_doc = self.doc.is_some();
+        // What was asked for in the toolbar: G-code to a file, to the
+        // printer, or an STL.
+        let mut wanted: Option<&str> = None;
+        let ctx = ui.ctx().clone();
         ui.horizontal(|ui| {
             let back = if has_doc {
                 "< Back to the G-code"
@@ -1126,6 +1160,34 @@ impl App {
                 self.pending_fit = true;
             }
             icons::toggle(ui, &mut self.settings.show_bed, "Bed");
+            ui.separator();
+            let busy = session.slicing.is_some();
+            let can_slice = session.slicer.is_some() && !busy;
+            if busy {
+                ui.spinner();
+            }
+            ui.add_enabled_ui(can_slice, |ui| {
+                if icons::named(ui, "send-print", "Send to the printer")
+                    .on_hover_text("Makes the G-code and opens the printer's send dialog; nothing is sent before you confirm there")
+                    .on_disabled_hover_text("Needs PrusaSlicer installed")
+                    .clicked()
+                {
+                    wanted = Some("print");
+                }
+                if icons::named(ui, "make-gcode", "Make G-code…")
+                    .on_hover_text("Save the sliced part as a G-code file")
+                    .on_disabled_hover_text("Needs PrusaSlicer installed")
+                    .clicked()
+                {
+                    wanted = Some("gcode");
+                }
+            });
+            if icons::named(ui, "stl", "Save as STL…")
+                .on_hover_text("A 3D model file for any slicer")
+                .clicked()
+            {
+                wanted = Some("stl");
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 egui::widgets::global_theme_preference_buttons(ui);
                 if let Some((message, when)) = &self.status {
@@ -1135,6 +1197,32 @@ impl App {
                 }
             });
         });
+        let name = self
+            .blueprint
+            .as_ref()
+            .map(|s| s.name.clone())
+            .unwrap_or_default();
+        match wanted {
+            Some("print") => match self.blueprint_gcode_path() {
+                Some(path) => {
+                    self.print_wanted = true;
+                    self.make_gcode(&path, &ctx);
+                }
+                None => self.error = Some("Could not find a place to keep the G-code".into()),
+            },
+            Some("gcode") => {
+                self.print_wanted = false;
+                self.dialog_purpose = DialogPurpose::BlueprintGcode;
+                self.file_dialog.config_mut().default_file_name = format!("{name}.gcode");
+                self.file_dialog.save_file();
+            }
+            Some("stl") => {
+                self.dialog_purpose = DialogPurpose::SaveStl;
+                self.file_dialog.config_mut().default_file_name = format!("{name}.stl");
+                self.file_dialog.save_file();
+            }
+            _ => {}
+        }
     }
 
     /// The guide column of the blueprint screen: five steps, one open at a time.
@@ -2043,9 +2131,7 @@ impl App {
                 .open(&mut open)
                 .default_pos(drawing.left_top() + egui::vec2(8.0, 30.0))
                 .default_width(330.0)
-                .default_height(620.0)
                 .resizable(false)
-                .vscroll(true)
                 .show(&ctx, |ui| self.blueprint_panel(ui, false));
             if !open {
                 if let Some(session) = &mut self.blueprint {
@@ -2058,9 +2144,7 @@ impl App {
                 .id(egui::Id::unique("blueprint-selected"))
                 .default_pos(drawing.right_top() + egui::vec2(-330.0, 30.0))
                 .default_width(300.0)
-                .default_height(560.0)
                 .resizable(false)
-                .vscroll(true)
                 .show(&ctx, |ui| self.blueprint_panel(ui, true));
         }
 
