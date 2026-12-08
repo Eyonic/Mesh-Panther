@@ -1232,6 +1232,7 @@ impl App {
             3 => {
                 ui.heading("4. Size");
                 ui.label("Measure the real thing and type it in.");
+                ui.weak("Every drawing also shows its own two sizes, below it and to its left; they can be changed there too.");
                 ui.add_space(6.0);
                 let bp = &mut session.bp;
                 let (w0, h0, d0) = (bp.width, bp.height, bp.depth);
@@ -1707,12 +1708,12 @@ impl App {
         // Fit the view's millimetres into the panel.
         let size = session.bp.view_size(view);
         let room = egui::vec2(
-            (rect.width() - 90.0).max(20.0),
-            (rect.height() - 80.0).max(20.0),
+            (rect.width() - 200.0).max(20.0),
+            (rect.height() - 110.0).max(20.0),
         );
         let scale = (room.x / size[0]).min(room.y / size[1]);
         let paper = egui::Rect::from_center_size(
-            rect.center() + egui::vec2(8.0, 6.0),
+            rect.center() + egui::vec2(38.0, 0.0),
             egui::vec2(size[0], size[1]) * scale,
         );
         let to_screen = |p: [f32; 2]| {
@@ -1805,20 +1806,6 @@ impl App {
         );
         let small = egui::FontId::proportional(12.0);
         painter.text(
-            paper.center_bottom() + egui::vec2(0.0, 8.0),
-            egui::Align2::CENTER_TOP,
-            format!("{:.1} mm", size[0]),
-            small.clone(),
-            visuals.weak_text_color(),
-        );
-        painter.text(
-            paper.left_center() - egui::vec2(8.0, 0.0),
-            egui::Align2::RIGHT_CENTER,
-            format!("{:.1}", size[1]),
-            small.clone(),
-            visuals.weak_text_color(),
-        );
-        painter.text(
             rect.right_top() + egui::vec2(-10.0, 8.0),
             egui::Align2::RIGHT_TOP,
             format!("grid {step:.0} mm"),
@@ -1833,6 +1820,58 @@ impl App {
             egui::Sense::click_and_drag(),
         );
         let pointer = response.interact_pointer_pos().or(response.hover_pos());
+
+        // The two sizes of this drawing, to type or drag right where they
+        // are shown. They sit on top of the drawing's own mouse area.
+        let (across, upward) = match view {
+            View::Front => ("Width of the part", "Height of the part"),
+            View::Side => ("Depth of the part, front to back", "Height of the part"),
+            View::Top => ("Width of the part", "Depth of the part, front to back"),
+        };
+        let mut new_size = size;
+        let mut grabbed = false;
+        for (k, at, tip) in [
+            (
+                0,
+                egui::Rect::from_center_size(
+                    paper.center_bottom() + egui::vec2(0.0, 20.0),
+                    egui::vec2(90.0, 22.0),
+                ),
+                across,
+            ),
+            (
+                1,
+                egui::Rect::from_center_size(
+                    paper.left_center() - egui::vec2(54.0, 0.0),
+                    egui::vec2(90.0, 22.0),
+                ),
+                upward,
+            ),
+        ] {
+            let field = ui.put(
+                at,
+                egui::DragValue::new(&mut new_size[k])
+                    .speed(0.5)
+                    .range(1.0..=1000.0)
+                    .suffix(" mm")
+                    .max_decimals(1),
+            );
+            grabbed |= field.drag_started() || field.gained_focus();
+            field.on_hover_text(format!("{tip}. Drag sideways or click to type."));
+        }
+        if grabbed {
+            session.checkpoint();
+        }
+        if new_size != size {
+            let bp = &mut session.bp;
+            match view {
+                View::Front => (bp.width, bp.height) = (new_size[0], new_size[1]),
+                View::Side => (bp.depth, bp.height) = (new_size[0], new_size[1]),
+                View::Top => (bp.width, bp.depth) = (new_size[0], new_size[1]),
+            }
+            bp.sanitize();
+            self.pending_fit = true;
+        }
         if brushing {
             let code = match (session.brush, session.brush_detail) {
                 (BrushMode::Draw, false) => 1,
