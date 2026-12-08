@@ -21,10 +21,6 @@ fn bounds(o: &[Point]) -> (Point, Point) {
         })
 }
 
-fn clamp(p: Point) -> Point {
-    [p[0].clamp(0.0, 1.0), p[1].clamp(0.0, 1.0)]
-}
-
 /// Remove the points that matter least until about two thirds are left
 /// (never fewer than three). Each point's weight is the area of the
 /// triangle it makes with its neighbours.
@@ -82,10 +78,8 @@ pub fn circle(outline: &[Point], size: [f32; 2]) -> Vec<Point> {
     let radius = (area2(&mm).abs() / 2.0 / std::f32::consts::PI)
         .sqrt()
         .max(0.2);
-    ring(centre, [radius, radius])
-        .into_iter()
-        .map(|p| clamp([p[0] / size[0], p[1] / size[1]]))
-        .collect()
+    // Made to fit the view, so it stays a true circle.
+    circle_at(centre, radius, size)
 }
 
 /// An oval that fills the outline's box.
@@ -166,4 +160,18 @@ pub fn circle_at(centre: Point, radius: f32, size: [f32; 2]) -> Vec<Point> {
         .into_iter()
         .map(|p| [p[0] / size[0], p[1] / size[1]])
         .collect()
+}
+
+#[cfg(test)]
+mod circle_fit {
+    use super::*;
+
+    /// In a thin drawing a circle is made smaller, not squashed.
+    #[test]
+    fn a_circle_in_a_thin_view_stays_round() {
+        let size = [60.0, 3.0];
+        let made = circle(&[[0.4, 0.4], [0.6, 0.4], [0.6, 0.6], [0.4, 0.6]], size);
+        let (_, r) = as_circle(&made, size).expect("still a circle");
+        assert!(r <= 1.5 + 1e-3);
+    }
 }

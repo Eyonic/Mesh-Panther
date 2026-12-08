@@ -373,6 +373,27 @@ fn all_loops(bp: &Blueprint, view: View) -> Shape {
     shape
 }
 
+/// The part's sizes changed: outlines that were true circles stay true
+/// circles of the same diameter, at the same place in proportion.
+fn keep_circles(before: &Blueprint, bp: &mut Blueprint) {
+    for view in View::ALL {
+        let (old, new) = (before.view_size(view), bp.view_size(view));
+        if old == new {
+            continue;
+        }
+        let fix = |outline: &mut Vec<[f32; 2]>| {
+            if let Some((c, r)) = gc_blueprint::tidy::as_circle(outline, old) {
+                let c = [c[0] / old[0] * new[0], c[1] / old[1] * new[1]];
+                *outline = gc_blueprint::tidy::circle_at(c, r, new);
+            }
+        };
+        bp.shape_mut(view).loops.iter_mut().for_each(fix);
+        if bp.detail_view == view {
+            bp.details.iter_mut().for_each(|d| fix(&mut d.outline));
+        }
+    }
+}
+
 /// Outline `index` of `all_loops`.
 fn loop_mut(bp: &mut Blueprint, view: View, index: usize) -> Option<&mut Vec<[f32; 2]>> {
     let own = bp.shape(view).loops.len();
@@ -1050,9 +1071,11 @@ impl App {
                         .clicked()
                     {
                         let mut s = shape.clone();
-                        s.loops.push(tidy::circle(
-                            &[[0.4, 0.4], [0.6, 0.4], [0.6, 0.6], [0.4, 0.6]],
-                            session.bp.view_size(view),
+                        let size = session.bp.view_size(view);
+                        s.loops.push(tidy::circle_at(
+                            [size[0] / 2.0, size[1] / 2.0],
+                            size[0].min(size[1]) / 4.0,
+                            size,
                         ));
                         new_shape = Some(s);
                     }
@@ -1559,6 +1582,7 @@ impl App {
         if session.bp != before {
             // A change made with a button or a number box.
             session.bp.sanitize();
+            keep_circles(&before, &mut session.bp);
             if session.undo.last() != Some(&before)
                 && session.drag.is_none()
                 && session.drag_whole.is_none()
@@ -1863,6 +1887,7 @@ impl App {
             session.checkpoint();
         }
         if new_size != size {
+            let before = session.bp.clone();
             let bp = &mut session.bp;
             match view {
                 View::Front => (bp.width, bp.height) = (new_size[0], new_size[1]),
@@ -1870,6 +1895,7 @@ impl App {
                 View::Top => (bp.width, bp.depth) = (new_size[0], new_size[1]),
             }
             bp.sanitize();
+            keep_circles(&before, bp);
             self.pending_fit = true;
         }
         if brushing {
