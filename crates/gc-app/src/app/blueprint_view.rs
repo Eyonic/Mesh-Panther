@@ -124,6 +124,9 @@ pub struct Session {
     second: Option<(View, usize)>,
     /// The outline being worked on: view and index in `all_loops`.
     outline: Option<(View, usize)>,
+    /// A copied outline: its points in mm, and how far it was raised if
+    /// it was a detail.
+    clip: Option<(Vec<[f32; 2]>, Option<f32>)>,
     /// A hole or detail being moved as a whole, with the last mouse position.
     drag_whole: Option<(View, usize, [f32; 2])>,
     brush: BrushMode,
@@ -158,6 +161,7 @@ impl Session {
             drag: None,
             selected: None,
             outline: None,
+            clip: None,
             drag_whole: None,
             multi: Vec::new(),
             second: None,
@@ -174,6 +178,114 @@ impl Session {
             slicing: None,
             slicer: find_slicer(),
         }
+    }
+
+    /// Remove the selected hole or detail (never the outside).
+    fn delete_outline(&mut self) {
+        let Some((view, l)) = self.outline else {
+            return;
+        };
+        let own = self.bp.shape(view).loops.len();
+        if l >= own {
+            if l - own < self.bp.details.len() {
+                self.bp.details.remove(l - own);
+            }
+        } else if l > 0 {
+            self.bp.shape_mut(view).loops.remove(l);
+        } else {
+            return;
+        }
+        self.selected = None;
+        self.outline = None;
+    }
+
+    /// Copy the selected outline. False when none is selected.
+    fn copy_outline(&mut self) -> bool {
+        let Some((view, l)) = self.outline else {
+            return false;
+        };
+        let size = self.bp.view_size(view);
+        let own = self.bp.shape(view).loops.len();
+        let Some(points) = all_loops(&self.bp, view).loops.get(l).cloned() else {
+            return false;
+        };
+        let raise = (l >= own)
+            .then(|| self.bp.details.get(l - own).map(|d| d.raise))
+            .flatten();
+        let mm = points
+            .iter()
+            .map(|p| [p[0] * size[0], p[1] * size[1]])
+            .collect();
+        self.clip = Some((mm, raise));
+        true
+    }
+
+    /// Put the copied outline into the drawing on screen, a little beside
+    /// where it came from, and select it. False when nothing was copied.
+    fn paste_outline(&mut self) -> bool {
+        let Some((mut mm, raise)) = self.clip.clone() else {
+            return false;
+        };
+        let view = self.shown;
+        let size = self.bp.view_size(view);
+        let bounds = |mm: &[[f32; 2]]| {
+            mm.iter().fold(
+                ([f32::MAX; 2], [f32::MIN; 2]),
+                |(lo, hi), p| {
+                    (
+                        [lo[0].min(p[0]), lo[1].min(p[1])],
+                        [hi[0].max(p[0]), hi[1].max(p[1])],
+                    )
+                },
+            )
+        };
+        // Made smaller when it does not fit this drawing.
+        let (lo, hi) = bounds(&mm);
+        let fit = (size[0] * 0.9 / (hi[0] - lo[0]).max(1e-3))
+            .min(size[1] * 0.9 / (hi[1] - lo[1]).max(1e-3))
+            .min(1.0);
+        for p in &mut mm {
+            *p = [lo[0] + (p[0] - lo[0]) * fit, lo[1] + (p[1] - lo[1]) * fit];
+        }
+        // A few millimetres aside, and kept inside the drawing.
+        let (lo, hi) = bounds(&mm);
+        let step = (size[0].min(size[1]) * 0.08).clamp(0.5, 4.0);
+        let mut shift = [step, -step];
+        for k in 0..2 {
+            if hi[k] + shift[k] > size[k] || lo[k] + shift[k] < 0.0 {
+                shift[k] = -shift[k];
+            }
+            shift[k] = shift[k].clamp(-lo[k], size[k] - hi[k]);
+        }
+        for p in &mut mm {
+            *p = [p[0] + shift[0], p[1] + shift[1]];
+        }
+        self.checkpoint();
+        let points: Vec<[f32; 2]> = mm
+            .iter()
+            .map(|p| [(p[0] / size[0]).clamp(0.0, 1.0), (p[1] / size[1]).clamp(0.0, 1.0)])
+            .collect();
+        let as_detail = self.bp.detail_view == view && self.bp.build == Build::Views;
+        let index = match raise {
+            Some(raise) if as_detail => {
+                self.bp.details.push(gc_blueprint::Detail {
+                    outline: points,
+                    raise,
+                });
+                self.bp.shape(view).loops.len() + self.bp.details.len() - 1
+            }
+            _ => {
+                let loops = &mut self.bp.shape_mut(view).loops;
+                loops.push(points);
+                loops.len() - 1
+            }
+        };
+        // The next paste lands beside this one.
+        self.clip = Some((mm, raise));
+        self.outline = Some((view, index));
+        self.selected = None;
+        self.multi.clear();
+        true
     }
 
     /// Remember the drawing as it is now, before changing it.
@@ -766,12 +878,49 @@ impl App {
     }
 
     pub(super) fn blueprint_keys(&mut self, ctx: &egui::Context) {
+        if self.blueprint.is_none() || ctx.egui_wants_keyboard_input() {
+            return;
+        }
+        // Ctrl+C, Ctrl+X, Ctrl+V and Ctrl+D on the selected hole or detail.
+        let (copy, cut, paste, twice) = ctx.input(|i| {
+            let has = |f: &dyn Fn(&egui::Event) -> bool| i.events.iter().any(f);
+            (
+                has(&|e| matches!(e, egui::Event::Copy)),
+                has(&|e| matches!(e, egui::Event::Cut)),
+                has(&|e| matches!(e, egui::Event::Paste(_))),
+                i.modifiers.command && i.key_pressed(egui::Key::D),
+            )
+        });
+        if copy || cut || paste || twice {
+            let session = self.blueprint.as_mut().unwrap();
+            let message = if paste {
+                if session.paste_outline() {
+                    "Pasted. Drag it into place."
+                } else {
+                    "Nothing copied yet: click a hole or detail and press Ctrl+C first."
+                }
+            } else if !session.copy_outline() {
+                "Click a hole or detail first, then copy it."
+            } else if twice {
+                session.paste_outline();
+                "Copied. Drag the copy into place."
+            } else {
+                // Something in the clipboard, so Ctrl+V reaches this window.
+                ctx.copy_text("gcode-cad outline".to_string());
+                if cut {
+                    session.checkpoint();
+                    session.delete_outline();
+                    "Cut. Ctrl+V puts it back, in any drawing."
+                } else {
+                    "Copied. Ctrl+V pastes it, in any drawing."
+                }
+            };
+            self.say(message);
+            return;
+        }
         let Some(session) = &mut self.blueprint else {
             return;
         };
-        if ctx.egui_wants_keyboard_input() {
-            return;
-        }
         let (cmd, shift) = ctx.input(|i| (i.modifiers.command, i.modifiers.shift));
         let pressed = |key: egui::Key| ctx.input(|i| i.key_pressed(key));
         if cmd && pressed(egui::Key::Z) {
@@ -1037,7 +1186,7 @@ impl App {
             1 => {
                 ui.heading("2. The shape");
                 ui.label("The blue line is the outside of the part.");
-                ui.weak("• Drag a point to move it\n• Click the line to add a point\n• Right-click a point to remove it\n• Drag a box over empty space to select several points (Shift-click adds one), then drag one to move them all or press Delete");
+                ui.weak("• Drag a point to move it\n• Click the line to add a point\n• Right-click a point to remove it\n• Drag a box over empty space to select several points (Shift-click adds one), then drag one to move them all or press Delete\n• Click a hole, then Ctrl+C and Ctrl+V to copy it (Ctrl+D does both); it can be pasted in another drawing");
                 ui.add_space(8.0);
                 let view = session.shown;
                 ui.strong(format!("Tidy the {} drawing", view.label().to_lowercase()));
@@ -1521,6 +1670,7 @@ impl App {
             }
             let mut replacement = None;
             let mut delete = false;
+            let mut copy = false;
             ui.horizontal_wrapped(|ui| {
                 if ui.button("Smoother").clicked() {
                     replacement = Some(tidy::smooth(&current));
@@ -1540,7 +1690,17 @@ impl App {
                 if l > 0 && ui.button("Delete").clicked() {
                     delete = true;
                 }
+                if ui
+                    .button("Make a copy")
+                    .on_hover_text("Ctrl+D. Or Ctrl+C here and Ctrl+V in any drawing.")
+                    .clicked()
+                {
+                    copy = true;
+                }
             });
+            if copy && session.copy_outline() {
+                session.paste_outline();
+            }
             if let Some(new) = replacement {
                 if let Some(points) = loop_mut(&mut session.bp, view, l) {
                     *points = new;
@@ -2404,5 +2564,47 @@ impl App {
                 egui::Stroke::new(1.0, visuals.strong_text_color()),
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gc_blueprint::tidy;
+
+    /// A copied hole is pasted as a hole of the same size, also in another
+    /// drawing, and undo takes it away again.
+    #[test]
+    fn a_hole_is_copied_and_pasted() {
+        let mut session = Session::new(Blueprint::default(), "test".into());
+        let view = View::Front;
+        session.shown = view;
+        let size = session.bp.view_size(view);
+        session
+            .bp
+            .shape_mut(view)
+            .loops
+            .push(tidy::circle_at([20.0, 20.0], 4.0, size));
+        assert!(!session.paste_outline(), "nothing copied yet");
+        session.outline = Some((view, 1));
+        assert!(session.copy_outline());
+        assert!(session.paste_outline());
+        let loops = &session.bp.shape(view).loops;
+        assert_eq!(loops.len(), 3);
+        let (c, r) = tidy::as_circle(&loops[2], size).expect("the copy is a circle");
+        assert!((r - 4.0).abs() < 0.01);
+        assert!((c[0] - 20.0).abs() > 0.4, "the copy lies beside the first");
+        assert_eq!(session.outline, Some((view, 2)));
+
+        session.shown = View::Top;
+        assert!(session.paste_outline());
+        let top = session.bp.view_size(View::Top);
+        let pasted = session.bp.shape(View::Top).loops.last().unwrap();
+        let (_, r) = tidy::as_circle(pasted, top).expect("a circle in the other drawing");
+        assert!((r - 4.0).abs() < 0.01);
+
+        session.undo();
+        session.undo();
+        assert_eq!(session.bp.shape(View::Front).loops.len(), 2);
     }
 }
