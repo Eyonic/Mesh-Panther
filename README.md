@@ -298,7 +298,8 @@ shapes overlap the later one wins), and a "More" section:
   stands this way goes into the pipe's top, along it, with the same
   button.
 - **Pen (P)**: click corner after corner in a drawing to make any
-  outline. Click the first corner again, or double-click, to close it;
+  outline. Press and drag instead of clicking to make a curve through
+  that place, with handles as in a drawing program. Click the first corner again, or double-click, to close it;
   Backspace takes the last corner back, Esc drops it. The new outline is
   a hole or a bump like any other shape, and its corners can be dragged
   and rounded afterwards.

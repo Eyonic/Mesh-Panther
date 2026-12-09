@@ -377,7 +377,7 @@ pub struct Session {
     upto: Option<usize>,
     built_upto: Option<usize>,
     /// The corners clicked so far with the pen, and in which drawing.
-    pen: (View, Vec<[f32; 2]>),
+    pen: (View, Vec<([f32; 2], [f32; 2])>),
     /// A shape being drawn on the part in the 3D view: where on the
     /// screen and on the part the drag began, and on which face.
     draw_on_part: Option<(egui::Pos2, glam::Vec3, View, bool)>,
@@ -1512,6 +1512,34 @@ fn keep_circles(before: &Blueprint, bp: &mut Blueprint) {
             fix(&mut bp.details[i].outline);
         }
     }
+}
+
+/// The line through the pen's corners: straight between plain corners,
+/// a curve where a corner was pulled (its handle goes out one way and in
+/// the opposite way, as in a drawing program). `closed`: back to the first.
+fn pen_line(nodes: &[([f32; 2], [f32; 2])], closed: bool) -> Vec<[f32; 2]> {
+    let n = nodes.len();
+    let mut line = Vec::new();
+    for i in 0..n {
+        let (a, out) = nodes[i];
+        line.push(a);
+        if i + 1 == n && !closed {
+            break;
+        }
+        let (b, pull) = nodes[(i + 1) % n];
+        if out == [0.0; 2] && pull == [0.0; 2] {
+            continue;
+        }
+        let (c1, c2) = ([a[0] + out[0], a[1] + out[1]], [b[0] - pull[0], b[1] - pull[1]]);
+        for step in 1..16 {
+            let t = step as f32 / 16.0;
+            let u = 1.0 - t;
+            line.push([0, 1].map(|k| {
+                u * u * u * a[k] + 3.0 * u * u * t * c1[k] + 3.0 * u * t * t * c2[k] + t * t * t * b[k]
+            }));
+        }
+    }
+    line
 }
 
 /// Where the part stands on the bed.
@@ -3845,7 +3873,7 @@ impl App {
                         ui,
                         session.tool == Tool::Pen,
                         "free-outline",
-                        "Pen (P): click corner after corner to draw any outline. Click the first corner again, or double-click, to close it. Backspace takes the last corner back.",
+                        "Pen (P): click corner after corner to draw any outline; press and drag instead to make a curve there. Click the first corner again, or double-click, to close it. Backspace takes the last corner back.",
                     )
                     .clicked()
                     {
@@ -4482,7 +4510,8 @@ impl App {
                 }
             }
         }
-        // The pen: every click is a corner of a new outline.
+        // The pen: every click is a corner of a new outline; a drag makes
+        // it a curve through that place, pulled the way the mouse goes.
         let penning = session.tool == Tool::Pen && !brushing;
         if !penning || session.pen.0 != view {
             session.pen = (view, Vec::new());
@@ -4494,25 +4523,41 @@ impl App {
             if ui.input(|i| i.key_pressed(egui::Key::Backspace)) {
                 session.pen.1.pop();
             }
-            let first = session.pen.1.first().map(|p| to_screen(*p));
+            let first = session.pen.1.first().map(|n| to_screen(n.0));
             let enough = session.pen.1.len() >= 3;
             let mut finish = false;
-            if response.clicked() {
+            if response.drag_started_by(egui::PointerButton::Primary) {
+                if let Some(at) = ui.input(|i| i.pointer.press_origin()) {
+                    session.pen.1.push((from_screen(at).map(|c| c.clamp(0.0, 1.0)), [0.0; 2]));
+                }
+            } else if response.dragged_by(egui::PointerButton::Primary) {
+                if let (Some(at), Some(node)) = (response.interact_pointer_pos(), session.pen.1.last_mut()) {
+                    let to = from_screen(at);
+                    node.1 = [to[0] - node.0[0], to[1] - node.0[1]];
+                }
+            } else if response.clicked() {
                 if let Some(at) = response.interact_pointer_pos() {
                     if enough && first.is_some_and(|f| f.distance(at) < 10.0) {
                         finish = true;
                     } else {
                         let p = from_screen(at).map(|c| c.clamp(0.0, 1.0));
-                        // (The second click of a double-click adds nothing.)
-                        if session.pen.1.last().is_none_or(|l| to_screen(*l).distance(at) > 3.0) {
-                            session.pen.1.push(p);
+                        // A second click on the last corner (a double-click,
+                        // fast or slow) closes the outline.
+                        if session.pen.1.last().is_none_or(|l| to_screen(l.0).distance(at) > 3.0) {
+                            session.pen.1.push((p, [0.0; 2]));
+                            finish = response.double_clicked() && session.pen.1.len() >= 3;
+                        } else {
+                            finish = session.pen.1.len() >= 3;
                         }
-                        finish = response.double_clicked() && session.pen.1.len() >= 3;
                     }
                 }
             }
             if finish {
-                let mut points = std::mem::take(&mut session.pen.1);
+                let mut points: Vec<[f32; 2]> = pen_line(&session.pen.1, true)
+                    .into_iter()
+                    .map(|p| p.map(|c| c.clamp(0.0, 1.0)))
+                    .collect();
+                session.pen.1.clear();
                 // Wound the same way round as the plain shapes are.
                 let area = |p: &[[f32; 2]]| -> f32 {
                     (0..p.len()).map(|i| p[i][0] * p[(i + 1) % p.len()][1] - p[(i + 1) % p.len()][0] * p[i][1]).sum()
@@ -4532,11 +4577,21 @@ impl App {
                     .layer_painter(egui::LayerId::new(egui::Order::Foreground, ui.scope_id().with("pen")))
                     .with_clip_rect(response.rect);
                 let stroke = egui::Stroke::new(2.0, egui::Color32::from_rgb(90, 200, 120));
-                let mut line: Vec<egui::Pos2> = session.pen.1.iter().map(|p| to_screen(*p)).collect();
-                for corner in &line {
-                    above.circle_filled(*corner, 3.0, stroke.color);
+                let thin = egui::Stroke::new(1.0, stroke.color.gamma_multiply(0.6));
+                for (at, pull) in &session.pen.1 {
+                    above.circle_filled(to_screen(*at), 3.0, stroke.color);
+                    if *pull != [0.0; 2] {
+                        // The two handles of a curved corner.
+                        let ends = [1.0, -1.0].map(|k| to_screen([at[0] + pull[0] * k, at[1] + pull[1] * k]));
+                        above.line_segment(ends, thin);
+                        for end in ends {
+                            above.circle_stroke(end, 2.5, thin);
+                        }
+                    }
                 }
-                if let Some(now) = pointer.filter(|_| response.hovered()) {
+                let mut line: Vec<egui::Pos2> =
+                    pen_line(&session.pen.1, false).into_iter().map(to_screen).collect();
+                if let Some(now) = pointer.filter(|_| response.hovered() && !response.dragged()) {
                     line.push(now);
                     // The first corner lights up when a click would close it.
                     if enough && first.is_some_and(|f| f.distance(now) < 10.0) {
