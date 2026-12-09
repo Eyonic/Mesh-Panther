@@ -327,6 +327,8 @@ pub struct Session {
     /// The last right-click was not on a point (which it removes), so
     /// the menu may show.
     menu_ok: bool,
+    /// And it was on a shape, not on empty paper.
+    menu_on_shape: bool,
     /// The list of keys is open.
     keys_open: bool,
     /// Several shapes copied together: each outline in mm, and what it
@@ -511,6 +513,7 @@ impl Session {
             second: None,
             menu_do: None,
             menu_ok: false,
+            menu_on_shape: false,
             keys_open: false,
             clip_group: Vec::new(),
             group: (View::Top, Vec::new()),
@@ -7570,6 +7573,7 @@ impl App {
         // A right-click on a shape selects it and opens a small menu.
         if response.secondary_clicked() {
             session.menu_ok = hover_handle.is_none();
+            session.menu_on_shape = hover_inside.is_some();
             if let (true, Some(l)) = (session.menu_ok, hover_inside) {
                 if !(session.group.1.len() > 1 && session.group.1.contains(&l)) {
                     session.group.1.clear();
@@ -7578,8 +7582,9 @@ impl App {
                 }
             }
         }
-        let several = session.group.1.len() > 1;
-        let one = session.outline.is_some_and(|o| o.0 == view && o.1 > 0);
+        // (On empty paper the menu only pastes.)
+        let several = session.menu_on_shape && session.group.1.len() > 1;
+        let one = session.menu_on_shape && session.outline.is_some_and(|o| o.0 == view && o.1 > 0);
         let copied = session.clip.is_some() || !session.clip_group.is_empty();
         if session.menu_ok && (several || one || copied) {
             response.context_menu(|ui| {
