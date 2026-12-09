@@ -391,6 +391,9 @@ pub struct Session {
     cut: Option<f32>,
     /// From where: 0 the left side, 1 the front, 2 above.
     cut_from: usize,
+    /// What that leaves out of the part: the axis, at so many mm, and
+    /// whether it is what lies above that.
+    cut_away: Option<(usize, f32, bool)>,
     built_cut: Option<(f32, usize)>,
     /// The corners clicked so far with the pen, and in which drawing.
     pen: (View, Vec<([f32; 2], [f32; 2])>),
@@ -500,6 +503,7 @@ impl Session {
             built_upto: None,
             cut: None,
             cut_from: 1,
+            cut_away: None,
             built_cut: None,
             draw_on_part: None,
             pen: (View::Top, Vec::new()),
@@ -2008,7 +2012,7 @@ fn on_part(session: &Session, bed: &super::Bed, view: View, near: bool, p: [f32;
         View::Side => (glam::Vec3::new(out, u, v), -glam::Vec3::X, glam::Vec3::new(if near { block[0] } else { 0.0 }, u, v)),
     };
     let toward = if near { toward } else { -toward };
-    offset + hit_part(session, bed, above + offset, toward).map_or(level, |h| h.0)
+    offset + hit_whole(session, bed, above + offset, toward).map_or(level, |h| h.0)
 }
 
 /// The outline made from a pen's corners and handles.
@@ -2167,6 +2171,18 @@ fn in_view(view: View, p: glam::Vec3) -> [f32; 2] {
 /// Where a ray (in bed coordinates) first meets the part, in the part's
 /// own coordinates, and which way the face there looks.
 fn ray_hit(session: &Session, bed: &super::Bed, eye: glam::Vec3, toward: glam::Vec3) -> Option<(glam::Vec3, glam::Vec3)> {
+    ray_hit_in(session, bed, eye, toward, session.cut_away)
+}
+
+/// The same, with what "Look inside" cuts away on screen (along an axis,
+/// below so many mm, or above it) left out: the ray goes through there.
+fn ray_hit_in(
+    session: &Session,
+    bed: &super::Bed,
+    eye: glam::Vec3,
+    toward: glam::Vec3,
+    away: Option<(usize, f32, bool)>,
+) -> Option<(glam::Vec3, glam::Vec3)> {
     let eye = eye - part_offset(session, bed);
     let mut best: Option<(f32, glam::Vec3)> = None;
     for t in 0..session.mesh.triangles.len() {
@@ -2185,6 +2201,12 @@ fn ray_hit(session: &Session, bed: &super::Bed, eye: glam::Vec3, toward: glam::V
         if u < 0.0 || v < 0.0 || u + v > 1.0 || far <= 0.0 {
             continue;
         }
+        if let Some((axis, at, above)) = away {
+            let along = (eye + toward * far)[axis];
+            if (along > at) == above {
+                continue;
+            }
+        }
         if best.is_none_or(|(d, _)| far < d) {
             best = Some((far, ab.cross(ac).normalize_or_zero()));
         }
@@ -2202,7 +2224,21 @@ fn hit_part(
     eye: glam::Vec3,
     toward: glam::Vec3,
 ) -> Option<(glam::Vec3, View, bool, [f32; 2])> {
-    let (hit, normal) = ray_hit(session, bed, eye, toward)?;
+    hit_of(ray_hit(session, bed, eye, toward)?)
+}
+
+/// The same on the whole part, whatever is cut away on screen: for
+/// working out where things stand.
+fn hit_whole(
+    session: &Session,
+    bed: &super::Bed,
+    eye: glam::Vec3,
+    toward: glam::Vec3,
+) -> Option<(glam::Vec3, View, bool, [f32; 2])> {
+    hit_of(ray_hit_in(session, bed, eye, toward, None)?)
+}
+
+fn hit_of((hit, normal): (glam::Vec3, glam::Vec3)) -> Option<(glam::Vec3, View, bool, [f32; 2])> {
     let n = normal.abs();
     let (view, near) = if n.z >= n.x && n.z >= n.y {
         (View::Top, normal.z > 0.0)
@@ -2212,6 +2248,25 @@ fn hit_part(
         (View::Side, normal.x > 0.0)
     };
     Some((hit, view, near, in_view(view, hit)))
+}
+
+/// What is left of a triangle when everything on one side of a flat cut
+/// (along an axis, below so many mm, or above it) is taken away.
+fn kept_of(t: [[f32; 3]; 3], (axis, at, above): (usize, f32, bool)) -> Vec<[[f32; 3]; 3]> {
+    let side = |p: [f32; 3]| if above { at - p[axis] } else { p[axis] - at };
+    let mut kept: Vec<[f32; 3]> = Vec::with_capacity(4);
+    for i in 0..3 {
+        let (p, q) = (t[i], t[(i + 1) % 3]);
+        let (a, b) = (side(p), side(q));
+        if a >= 0.0 {
+            kept.push(p);
+        }
+        if (a >= 0.0) != (b >= 0.0) {
+            let k = a / (a - b);
+            kept.push([p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k, p[2] + (q[2] - p[2]) * k]);
+        }
+    }
+    (1..kept.len().saturating_sub(1)).map(|i| [kept[0], kept[i], kept[i + 1]]).collect()
 }
 
 /// Which of the blueprint's details outline `index` of `all_loops` is.
@@ -2592,6 +2647,8 @@ impl App {
         session.built_upto = session.upto;
         session.built_cut = session.cut.map(|c| (c, session.cut_from));
         // Looking inside: what is shown has its front cut away.
+        session.cut_away = None;
+        let mut plane = None;
         let opened = session.cut.map(|part| {
             let mut shown = session.bp.clone();
             if let Some(steps) = session.upto {
@@ -2605,8 +2662,10 @@ impl App {
             } else {
                 (axis, lo + part * (hi - lo), false)
             };
+            plane = Some(cut);
             gc_blueprint::build_cut(&shown, cell, Some(cut))
         });
+        session.cut_away = plane;
         session.overhang = session.mesh.overhang_area();
         // Parts shown with it that are kept in place follow its changes.
         if session.bp.with.iter().any(|o| o.stay != [0; 3]) {
@@ -2687,7 +2746,12 @@ impl App {
                 };
                 let placed = gc_blueprint::fit::placed_among(solid, index, &session.bp.with);
                 session.clash.push(Some(gc_blueprint::fit::overlap(&own, &placed)));
-                for t in placed {
+                // (Cut away with this part when looking inside; left open.)
+                let seen: Vec<[[f32; 3]; 3]> = match session.cut_away {
+                    Some(away) => placed.iter().flat_map(|t| kept_of(*t, away)).collect(),
+                    None => placed,
+                };
+                for t in seen {
                     let [a, b, c] = t.map(glam::Vec3::from);
                     let n = (b - a).cross(c - a).normalize_or_zero();
                     let shade = (0.62 + 0.30 * n.z + 0.10 * n.x + 0.05 * n.y).clamp(0.2, 1.0);
@@ -3251,7 +3315,7 @@ impl App {
                     View::Side => (glam::Vec3::new(out, u, v), -glam::Vec3::X, glam::Vec3::new(if near { block[0] } else { 0.0 }, u, v)),
                 };
                 let toward = if near { toward } else { -toward };
-                on_screen(offset + hit_part(session, &bed, above + offset, toward).map_or(level, |h| h.0))
+                on_screen(offset + hit_whole(session, &bed, above + offset, toward).map_or(level, |h| h.0))
             };
             if response.clicked() {
                 if let Some(at) = response.interact_pointer_pos() {
@@ -3498,7 +3562,7 @@ impl App {
                             View::Side => (glam::Vec3::new(out, u, v), -glam::Vec3::X, glam::Vec3::new(hit.x, u, v)),
                         };
                         let toward = if near { toward } else { -toward };
-                        let on = hit_part(session, &bed, above + offset, toward).map_or(level, |h| h.0);
+                        let on = hit_whole(session, &bed, above + offset, toward).map_or(level, |h| h.0);
                         on_screen(offset + on)
                     })
                     .collect();
