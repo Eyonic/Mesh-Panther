@@ -244,18 +244,15 @@ impl Session {
     /// Add an outline to a drawing as a hole (or a bump, when the strip
     /// says so) and select it. Gives its index in `all_loops`.
     fn add_outline(&mut self, view: View, points: Vec<[f32; 2]>) -> usize {
-        // The first bump decides which face the bumps are on.
-        if self.add_bumps && self.bp.details.is_empty() && view != View::Side {
-            self.bp.detail_view = view;
-        }
-        let index = if self.add_bumps && view == self.bp.detail_view && self.bp.build == Build::Views
-        {
+        let index = if self.add_bumps && self.bp.build == Build::Views {
             self.bp.details.push(Detail {
                 outline: points,
                 raise: DETAIL_RAISE,
                 both: false,
+                far: false,
+                view: Some(view),
             });
-            self.bp.shape(view).loops.len() + self.bp.details.len() - 1
+            self.bp.shape(view).loops.len() + self.bp.details_in(view).len() - 1
         } else {
             let loops = &mut self.bp.shape_mut(view).loops;
             loops.push(points);
@@ -267,15 +264,23 @@ impl Session {
         index
     }
 
+    /// The selected bump or pocket.
+    fn selected_detail(&self) -> Option<&Detail> {
+        let (view, l) = self.outline?;
+        self.bp.details.get(detail_at(&self.bp, view, l)?)
+    }
+
+    fn selected_detail_mut(&mut self) -> Option<&mut Detail> {
+        let (view, l) = self.outline?;
+        let i = detail_at(&self.bp, view, l)?;
+        self.bp.details.get_mut(i)
+    }
+
     /// How far the selected shape sticks out of the face (below zero: how
     /// deep it is sunk in). None for a hole that goes through, or when
     /// nothing fitting is selected.
     fn extrusion(&self) -> Option<f32> {
-        let (view, l) = self.outline?;
-        let own = self.bp.shape(view).loops.len();
-        (view == self.bp.detail_view && l >= own)
-            .then(|| self.bp.details.get(l - own).map(|d| d.raise))
-            .flatten()
+        self.selected_detail().map(|d| d.raise)
     }
 
     /// Turn the selected hole into a shape that sticks out `height` mm
@@ -287,47 +292,23 @@ impl Session {
         if self.bp.build != Build::Views {
             return Err("A turned part has no faces to extrude from".into());
         }
-        let own = self.bp.shape(view).loops.len();
-        if l >= own {
-            if let Some(d) = self.bp.details.get_mut(l - own) {
-                d.raise = height;
-            }
+        if let Some(d) = self.selected_detail_mut() {
+            d.raise = height;
             return Ok(());
-        }
-        if view == View::Side {
-            return Err("A hole in the side drawing cannot be extruded yet; draw it in the front or top drawing".into());
-        }
-        if view != self.bp.detail_view {
-            if !self.bp.details.is_empty() {
-                return Err(format!(
-                    "The bumps and pockets of this part are in the {} drawing; a part has them on one face only",
-                    self.bp.detail_view.label().to_lowercase()
-                ));
-            }
-            self.bp.detail_view = view;
         }
         let outline = self.bp.shape_mut(view).loops.remove(l);
         self.bp.details.push(Detail {
             outline,
             raise: height,
             both: false,
+            far: false,
+            view: Some(view),
         });
-        let index = self.bp.shape(view).loops.len() + self.bp.details.len() - 1;
+        let index = self.bp.shape(view).loops.len() + self.bp.details_in(view).len() - 1;
         self.outline = Some((view, index));
         self.selected = None;
         self.multi.clear();
         Ok(())
-    }
-
-    /// Whether the selected bump or pocket is on both faces, and a way to
-    /// change that.
-    fn extrusion_both(&mut self) -> Option<&mut bool> {
-        let (view, l) = self.outline?;
-        let own = self.bp.shape(view).loops.len();
-        if view != self.bp.detail_view || l < own {
-            return None;
-        }
-        self.bp.details.get_mut(l - own).map(|d| &mut d.both)
     }
 
     /// The small box beside the extrude and hole-depth icons: how far,
@@ -353,22 +334,23 @@ impl Session {
             if field.changed() {
                 let _ = self.extrude_selected(if sunk { -amount } else { amount });
             }
-            let opposite = if self.bp.detail_view == View::Front {
-                "back"
-            } else {
-                "underside"
+            // Which face: the one the drawing looks at, the one opposite, or both.
+            let (near, far) = match self.outline.map(|o| o.0) {
+                Some(View::Front) => ("front", "back"),
+                Some(View::Side) => ("right", "left"),
+                _ => ("top", "underside"),
             };
-            let was = self.extrusion_both().is_some_and(|b| *b);
-            let mut both = was;
-            ui.selectable_value(&mut both, false, "one face")
-                .on_hover_text("Only on the face you are looking at");
-            ui.selectable_value(&mut both, true, "both faces")
-                .on_hover_text(format!("The same on the {opposite} of the part"));
-            if both != was {
+            let was = self.selected_detail().map_or(0, |d| if d.both { 2 } else { d.far as u8 });
+            let mut face = was;
+            ui.selectable_value(&mut face, 0, near)
+                .on_hover_text(format!("Only on the {near} of the part"));
+            ui.selectable_value(&mut face, 1, far)
+                .on_hover_text(format!("Only on the {far} of the part"));
+            ui.selectable_value(&mut face, 2, "both")
+                .on_hover_text(format!("The same on the {near} and on the {far}"));
+            if face != was {
                 self.checkpoint();
-                if let Some(b) = self.extrusion_both() {
-                    *b = both;
-                }
+                self.set_faces(face);
             }
             if icons::named(ui, "through-hole", "Make it a hole right through again").clicked() {
                 self.checkpoint();
@@ -378,16 +360,24 @@ impl Session {
         });
     }
 
+    /// Which face the selected bump or pocket is on: 0 the one the
+    /// drawing looks at, 1 the opposite one, 2 both.
+    fn set_faces(&mut self, face: u8) {
+        if let Some(d) = self.selected_detail_mut() {
+            d.both = face == 2;
+            d.far = face == 1;
+        }
+    }
+
     /// Turn the selected bump or pocket back into a hole right through.
     fn make_hole_again(&mut self) {
         let Some((view, l)) = self.outline else {
             return;
         };
-        let own = self.bp.shape(view).loops.len();
-        if view != self.bp.detail_view || l < own || l - own >= self.bp.details.len() {
+        let Some(i) = detail_at(&self.bp, view, l) else {
             return;
-        }
-        let detail = self.bp.details.remove(l - own);
+        };
+        let detail = self.bp.details.remove(i);
         let loops = &mut self.bp.shape_mut(view).loops;
         loops.push(detail.outline);
         self.outline = Some((view, loops.len() - 1));
@@ -398,21 +388,20 @@ impl Session {
     /// The selected hole, bump or pocket: its points in mm and, for a bump
     /// or pocket, how far it is raised and whether on both faces.
     #[allow(clippy::type_complexity)]
-    fn selected_shape(&self) -> Option<(View, Vec<[f32; 2]>, Option<(f32, bool)>)> {
+    fn selected_shape(&self) -> Option<(View, Vec<[f32; 2]>, Option<Detail>)> {
         let (view, l) = self.outline.filter(|o| o.1 > 0)?;
         let size = self.bp.view_size(view);
         let own = self.bp.shape(view).loops.len();
         let points = all_loops(&self.bp, view).loops.get(l)?.clone();
-        let detail = (l >= own)
-            .then(|| self.bp.details.get(l - own).map(|d| (d.raise, d.both)))
-            .flatten();
+        let _ = own;
+        let detail = self.selected_detail().cloned();
         let mm = points.iter().map(|p| [p[0] * size[0], p[1] * size[1]]).collect();
         Some((view, mm, detail))
     }
 
     /// Add a shape given in mm, as a hole or as a bump or pocket like the
     /// one it was copied from. False when it does not lie in the drawing.
-    fn add_copy(&mut self, view: View, mm: &[[f32; 2]], detail: Option<(f32, bool)>) -> bool {
+    fn add_copy(&mut self, view: View, mm: &[[f32; 2]], detail: Option<&Detail>) -> bool {
         let size = self.bp.view_size(view);
         let fits = mm
             .iter()
@@ -425,10 +414,10 @@ impl Session {
             .map(|p| [(p[0] / size[0]).clamp(0.0, 1.0), (p[1] / size[1]).clamp(0.0, 1.0)])
             .collect();
         match detail {
-            Some((raise, both)) => self.bp.details.push(Detail {
+            Some(like) => self.bp.details.push(Detail {
                 outline,
-                raise,
-                both,
+                view: Some(view),
+                ..like.clone()
             }),
             None => self.bp.shape_mut(view).loops.push(outline),
         }
@@ -452,7 +441,7 @@ impl Session {
                 let shift = [i as f32 * step[0], j as f32 * step[1]];
                 let moved: Vec<[f32; 2]> =
                     mm.iter().map(|p| [p[0] + shift[0], p[1] + shift[1]]).collect();
-                added += self.add_copy(view, &moved, detail) as usize;
+                added += self.add_copy(view, &moved, detail.as_ref()) as usize;
             }
         }
         added
@@ -475,7 +464,7 @@ impl Session {
                     [centre[0] + x * cos - y * sin, centre[1] + x * sin + y * cos]
                 })
                 .collect();
-            added += self.add_copy(view, &turned, detail) as usize;
+            added += self.add_copy(view, &turned, detail.as_ref()) as usize;
         }
         added
     }
@@ -493,7 +482,33 @@ impl Session {
             .map(|p| if across { [size[0] - p[0], p[1]] } else { [p[0], size[1] - p[1]] })
             .collect();
         flipped.reverse();
-        self.add_copy(view, &flipped, detail)
+        self.add_copy(view, &flipped, detail.as_ref())
+    }
+
+    /// Mirrored copies in the three other corners of the drawing.
+    fn mirror_four(&mut self) -> bool {
+        let Some((view, mm, detail)) = self.selected_shape() else {
+            return false;
+        };
+        let size = self.bp.view_size(view);
+        self.checkpoint();
+        let mut all = true;
+        for (fx, fy) in [(true, false), (false, true), (true, true)] {
+            let mut copy: Vec<[f32; 2]> = mm
+                .iter()
+                .map(|p| {
+                    [
+                        if fx { size[0] - p[0] } else { p[0] },
+                        if fy { size[1] - p[1] } else { p[1] },
+                    ]
+                })
+                .collect();
+            if fx != fy {
+                copy.reverse();
+            }
+            all &= self.add_copy(view, &copy, detail.as_ref());
+        }
+        all
     }
 
     /// Make the outside of a drawing a plain shape that fills it.
@@ -628,9 +643,7 @@ impl Session {
         };
         let own = self.bp.shape(view).loops.len();
         if l >= own {
-            if l - own < self.bp.details.len() {
-                self.bp.details.remove(l - own);
-            }
+            remove_detail(&mut self.bp, view, l);
         } else if l > 0 {
             self.bp.shape_mut(view).loops.remove(l);
         } else {
@@ -650,9 +663,8 @@ impl Session {
         let Some(points) = all_loops(&self.bp, view).loops.get(l).cloned() else {
             return false;
         };
-        let raise = (l >= own)
-            .then(|| self.bp.details.get(l - own).map(|d| d.raise))
-            .flatten();
+        let _ = own;
+        let raise = self.selected_detail().map(|d| d.raise);
         let mm = points
             .iter()
             .map(|p| [p[0] * size[0], p[1] * size[1]])
@@ -706,15 +718,17 @@ impl Session {
             .iter()
             .map(|p| [(p[0] / size[0]).clamp(0.0, 1.0), (p[1] / size[1]).clamp(0.0, 1.0)])
             .collect();
-        let as_detail = self.bp.detail_view == view && self.bp.build == Build::Views;
+        let as_detail = self.bp.build == Build::Views;
         let index = match raise {
             Some(raise) if as_detail => {
                 self.bp.details.push(gc_blueprint::Detail {
                     outline: points,
                     raise,
                     both: false,
+                    far: false,
+                    view: Some(view),
                 });
-                self.bp.shape(view).loops.len() + self.bp.details.len() - 1
+                self.bp.shape(view).loops.len() + self.bp.details_in(view).len() - 1
             }
             _ => {
                 let loops = &mut self.bp.shape_mut(view).loops;
@@ -776,6 +790,14 @@ impl Session {
         } else {
             View::Top
         };
+        // What was drawn on the front is now drawn on the top, and back.
+        for d in &mut bp.details {
+            d.view = match d.view {
+                Some(View::Front) => Some(View::Top),
+                Some(View::Top) => Some(View::Front),
+                other => other,
+            };
+        }
         self.shown = bp.detail_view;
         self.outline = None;
         if let Some(photo) = &mut self.photo {
@@ -822,9 +844,7 @@ impl Session {
             // For the self-test: the first hole extruded.
             self.outline = Some((self.shown, 1));
             let _ = self.extrude_selected(DETAIL_RAISE);
-            if let Some(b) = self.extrusion_both() {
-                *b = true;
-            }
+            self.set_faces(2);
             return;
         }
         if n == 5 {
@@ -868,7 +888,7 @@ impl Session {
                     }
                 }
             } else if l >= own {
-                self.bp.details.remove(l - own);
+                remove_detail(&mut self.bp, view, l);
             } else if l > 0 {
                 self.bp.shape_mut(view).loops.remove(l);
             } else {
@@ -932,7 +952,7 @@ impl Session {
         if points.len() > 3 {
             points.remove(index.min(points.len() - 1));
         } else if outline >= own {
-            self.bp.details.remove(outline - own);
+            remove_detail(&mut self.bp, view, outline);
         } else if outline > 0 {
             // A hole with fewer than three points is no hole.
             self.bp.shape_mut(view).loops.remove(outline);
@@ -945,10 +965,8 @@ impl Session {
 /// first, then holes), followed by the details on that face.
 fn all_loops(bp: &Blueprint, view: View) -> Shape {
     let mut shape = bp.shape(view).clone();
-    if bp.detail_view == view && bp.build == Build::Views {
-        shape
-            .loops
-            .extend(bp.details.iter().map(|d| d.outline.clone()));
+    for i in bp.details_in(view) {
+        shape.loops.push(bp.details[i].outline.clone());
     }
     shape
 }
@@ -997,10 +1015,23 @@ fn keep_circles(before: &Blueprint, bp: &mut Blueprint) {
             }
         };
         bp.shape_mut(view).loops.iter_mut().for_each(fix);
-        if bp.detail_view == view {
-            bp.details.iter_mut().for_each(|d| fix(&mut d.outline));
+        for i in bp.details_in(view) {
+            fix(&mut bp.details[i].outline);
         }
     }
+}
+
+/// Which of the blueprint's details outline `index` of `all_loops` is.
+fn detail_at(bp: &Blueprint, view: View, index: usize) -> Option<usize> {
+    let own = bp.shape(view).loops.len();
+    bp.details_in(view).get(index.checked_sub(own)?).copied()
+}
+
+/// Where detail `i` is in `all_loops`: its drawing and its outline there.
+fn loop_of_detail(bp: &Blueprint, i: usize) -> Option<(View, usize)> {
+    let view = bp.face_of(bp.details.get(i)?);
+    let at = bp.details_in(view).iter().position(|&d| d == i)?;
+    Some((view, bp.shape(view).loops.len() + at))
 }
 
 /// Outline `index` of `all_loops`.
@@ -1008,10 +1039,16 @@ fn loop_mut(bp: &mut Blueprint, view: View, index: usize) -> Option<&mut Vec<[f3
     let own = bp.shape(view).loops.len();
     if index < own {
         bp.shape_mut(view).loops.get_mut(index)
-    } else if bp.detail_view == view {
-        bp.details.get_mut(index - own).map(|d| &mut d.outline)
     } else {
-        None
+        let i = detail_at(bp, view, index)?;
+        bp.details.get_mut(i).map(|d| &mut d.outline)
+    }
+}
+
+/// Take outline `index` of `all_loops` away when it is a bump or pocket.
+fn remove_detail(bp: &mut Blueprint, view: View, index: usize) {
+    if let Some(i) = detail_at(bp, view, index) {
+        bp.details.remove(i);
     }
 }
 
@@ -1194,18 +1231,23 @@ fn retrace(session: &mut Session, resize: bool) -> Result<(), String> {
     *session.bp.shape_mut(view) = traced.shape;
     if view != View::Side {
         // Keep the heights the user already gave to details that are found again in the same order.
-        let old: Vec<f32> = session.bp.details.iter().map(|d| d.raise).collect();
-        session.bp.detail_view = view;
-        session.bp.details = traced
-            .details
-            .into_iter()
-            .enumerate()
-            .map(|(i, outline)| Detail {
-                outline,
-                raise: old.get(i).copied().unwrap_or(DETAIL_RAISE),
-                both: false,
-            })
+        let old: Vec<f32> = session
+            .bp
+            .details_in(view)
+            .iter()
+            .map(|&i| session.bp.details[i].raise)
             .collect();
+        let bp = &mut session.bp;
+        let default = bp.detail_view;
+        bp.details.retain(|d| d.view.unwrap_or(default) != view);
+        bp.detail_view = view;
+        bp.details.extend(traced.details.into_iter().enumerate().map(|(i, outline)| Detail {
+            outline,
+            raise: old.get(i).copied().unwrap_or(DETAIL_RAISE),
+            both: false,
+            far: false,
+            view: Some(view),
+        }));
     }
     if resize {
         match view {
@@ -1294,15 +1336,32 @@ impl App {
             (self.bed.min[1] + self.bed.max[1]) / 2.0 - session.bp.depth / 2.0,
         ];
         let mesh = &session.mesh;
+        let block = [session.bp.width, session.bp.depth, session.bp.height];
         let mut triangles = Vec::with_capacity(mesh.triangles.len());
         let mut colors = Vec::with_capacity(mesh.triangles.len());
         for t in 0..mesh.triangles.len() {
             let n = mesh.normal(t);
-            let shade = (0.62 + 0.30 * n[2] + 0.10 * n[0] + 0.05 * n[1]).clamp(0.2, 1.0);
+            let mut shade = (0.62 + 0.30 * n[2] + 0.10 * n[0] + 0.05 * n[1]).clamp(0.2, 1.0);
+            // A flat face that is not one of the block's own six faces is
+            // the top of a bump (drawn lighter) or the floor of a pocket
+            // (darker), so thin raised and sunk shapes can be told apart.
+            let [a, b, c] = mesh.corners(t);
+            for k in 0..3 {
+                if n[k].abs() < 0.95 {
+                    continue;
+                }
+                let at = (a[k] + b[k] + c[k]) / 3.0;
+                let most = [block[0], block[1], block[2]][k];
+                if at < -0.05 || at > most + 0.05 {
+                    shade = (shade * 1.22).min(1.0) + 0.04;
+                } else if at > 0.05 && at < most - 0.05 {
+                    shade *= 0.72;
+                }
+            }
             colors.push([
-                (70.0 * shade) as u8,
-                (150.0 * shade) as u8,
-                (235.0 * shade) as u8,
+                (70.0 * shade).min(255.0) as u8,
+                (150.0 * shade).min(255.0) as u8,
+                (235.0 * shade).min(255.0) as u8,
                 255,
             ]);
             triangles.push(
@@ -1896,36 +1955,31 @@ impl App {
             }
 
             // ---- 3. Details ----------------------------------------------
-            2 if !turned && session.shown != session.bp.detail_view => {
-                ui.strong("Details");
-                let face = if from_above { "top" } else { "front" };
-                ui.weak(format!("Bumps, pockets and holes go on the {face} drawing."));
-                if ui.button(format!("Show the {face} drawing")).clicked() {
-                    session.shown = session.bp.detail_view;
-                    session.outline = None;
-                    session.selected = None;
-                }
-            }
             2 => {
                 ui.strong("Details");
                 if turned {
                     ui.label("A turned part has no details.");
                 } else {
-                    let face = if from_above { "top" } else { "front" };
+                    let dv = session.shown;
                     ui.label(format!(
-                        "Green shapes on the {face} of the part: bumps, pockets and holes."
+                        "Green shapes in the {} drawing: bumps, pockets and holes.",
+                        dv.label().to_lowercase()
                     ));
                     ui.weak("• Drag inside a shape to move it\n• Drag its points to reshape it");
                     ui.add_space(6.0);
-                    let size = session.bp.view_size(session.bp.detail_view);
-                    let own = session.bp.shape(session.bp.detail_view).loops.len();
+                    let size = session.bp.view_size(dv);
+                    let own = session.bp.shape(dv).loops.len();
+                    let in_view = session.bp.details_in(dv);
                     let chosen = session
                         .outline
-                        .filter(|o| o.0 == session.bp.detail_view && o.1 >= own)
-                        .map(|o| o.1 - own);
+                        .filter(|o| o.0 == dv)
+                        .and_then(|o| detail_at(&session.bp, dv, o.1));
                     let mut remove = None;
                     let mut choose = None;
                     for (i, detail) in session.bp.details.iter_mut().enumerate() {
+                        let Some(number) = in_view.iter().position(|&d| d == i) else {
+                            continue;
+                        };
                         let frame = if chosen == Some(i) {
                             egui::Frame::group(ui.style()).fill(ui.visuals().faint_bg_color)
                         } else {
@@ -1936,7 +1990,7 @@ impl App {
                                 if ui
                                     .selectable_label(
                                         chosen == Some(i),
-                                        format!("Detail {}", i + 1),
+                                        format!("Detail {}", number + 1),
                                     )
                                     .clicked()
                                 {
@@ -2004,7 +2058,7 @@ impl App {
                         });
                     }
                     if let Some(i) = choose {
-                        session.outline = Some((session.bp.detail_view, own + i));
+                        session.outline = loop_of_detail(&session.bp, i);
                         session.selected = None;
                     }
                     if let Some(i) = remove {
@@ -2012,7 +2066,7 @@ impl App {
                         session.selected = None;
                         session.outline = None;
                     }
-                    if session.bp.details.is_empty() {
+                    if in_view.is_empty() {
                         ui.weak("No details yet.");
                     }
                     ui.add_space(6.0);
@@ -2023,19 +2077,22 @@ impl App {
                             outline: new_basic(kind, size),
                             raise: DETAIL_RAISE,
                             both: false,
+                            far: false,
+                            view: Some(dv),
                         });
-                        session.outline =
-                            Some((session.bp.detail_view, own + session.bp.details.len() - 1));
+                        session.outline = Some((dv, own + session.bp.details_in(dv).len() - 1));
                     }
-                    if !session.bp.details.is_empty() {
+                    if !in_view.is_empty() {
                         ui.columns(2, |cols| {
                             if icons::button(&mut cols[0], "Make all circles").clicked() {
-                                for d in &mut session.bp.details {
+                                for &i in &in_view {
+                                    let d = &mut session.bp.details[i];
                                     d.outline = tidy::circle(&d.outline, size);
                                 }
                             }
                             if icons::button(&mut cols[1], "Delete all").clicked() {
-                                session.bp.details.clear();
+                                let default = session.bp.detail_view;
+                                session.bp.details.retain(|d| d.view.unwrap_or(default) != dv);
                                 session.outline = None;
                                 session.selected = None;
                             }
@@ -2398,7 +2455,7 @@ impl App {
             }
             if delete {
                 if l >= own {
-                    session.bp.details.remove(l - own);
+                    remove_detail(&mut session.bp, view, l);
                 } else {
                     session.bp.shape_mut(view).loops.remove(l);
                 }
@@ -2661,6 +2718,10 @@ impl App {
                                 }
                                 if icons::named(ui, "align-v", "To the other side, top to bottom").clicked() {
                                     session.mirror_copy(false);
+                                    ui.close();
+                                }
+                                if icons::named(ui, "symmetric", "To all four corners").clicked() {
+                                    session.mirror_four();
                                     ui.close();
                                 }
                             });
@@ -3647,8 +3708,16 @@ impl App {
                 let selected =
                     session.selected == Some((view, l, i)) || session.multi.contains(&(view, l, i));
                 let hot = selected || (hover_handle == Some((l, i)) && response.hovered());
+                // Points packed closely (a rounded corner) are shown as
+                // small dots, so the corner stays readable.
+                let n = points.len();
+                let crowded = n > 2
+                    && at.distance(points[(i + 1) % n]) < 11.0
+                    && at.distance(points[(i + n - 1) % n]) < 11.0;
                 let radius = if hot {
                     7.0
+                } else if crowded {
+                    1.6
                 } else if chosen || l < own_loops {
                     4.5
                 } else {
@@ -3871,7 +3940,7 @@ mod tests {
         s.extrude_selected(4.0).unwrap();
         assert_eq!(s.bp.shape(View::Front).loops.len(), 1);
         assert_eq!(s.bp.details.len(), 1);
-        assert_eq!(s.bp.detail_view, View::Front);
+        assert_eq!(s.bp.details[0].view, Some(View::Front));
         assert_eq!(s.extrusion(), Some(4.0));
         // Changing the height keeps it one shape.
         s.extrude_selected(-2.0).unwrap();

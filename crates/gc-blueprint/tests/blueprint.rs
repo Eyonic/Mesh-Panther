@@ -342,6 +342,8 @@ fn details_in_a_photo_are_found_and_change_the_solid() {
                 outline: o.clone(),
                 raise,
                 both: false,
+                far: false,
+                view: None,
             })
             .collect();
         let bp = Blueprint {
@@ -366,6 +368,8 @@ fn details_in_a_photo_are_found_and_change_the_solid() {
             outline: vec![[0.4, 0.4], [0.6, 0.4], [0.6, 0.6], [0.4, 0.6]],
             raise: 3.0,
             both: false,
+            far: false,
+            view: None,
         }],
         detail_view: View::Front,
         ..Default::default()
@@ -478,6 +482,8 @@ fn a_hole_goes_through_a_bump_on_top_of_it() {
             outline: square(0.25),
             raise: 5.0,
             both: false,
+            far: false,
+            view: None,
         }],
         detail_view: View::Top,
         ..Default::default()
@@ -491,4 +497,43 @@ fn a_hole_goes_through_a_bump_on_top_of_it() {
         "{} vs {expected}",
         mesh.volume()
     );
+}
+
+#[test]
+fn bumps_and_pockets_on_any_face() {
+    let square = vec![[0.4, 0.4], [0.6, 0.4], [0.6, 0.6], [0.4, 0.6]];
+    let block = Blueprint {
+        width: 40.0,
+        depth: 30.0,
+        height: 20.0,
+        ..Default::default()
+    };
+    let plain = build(&block, 0.5).volume();
+    let with = |view: View, raise: f32, both: bool, far: bool| {
+        let mut bp = block.clone();
+        bp.details.push(Detail {
+            outline: square.clone(),
+            raise,
+            both,
+            far,
+            view: Some(view),
+        });
+        let mesh = build(&bp, 0.5);
+        assert!(is_closed(&mesh));
+        mesh
+    };
+    // A bump on the right side sticks out past the width; on the left, before zero.
+    let (lo, hi) = with(View::Side, 4.0, false, false).bounds().unwrap();
+    assert!((hi[0] - 44.0).abs() < 0.3 && lo[0].abs() < 0.3);
+    let (lo, hi) = with(View::Side, 4.0, false, true).bounds().unwrap();
+    assert!((lo[0] + 4.0).abs() < 0.3 && (hi[0] - 40.0).abs() < 0.3);
+    // Only the underside: below the bed, nothing above the top.
+    let (lo, hi) = with(View::Top, 3.0, false, true).bounds().unwrap();
+    assert!((lo[2] + 3.0).abs() < 0.3 && (hi[2] - 20.0).abs() < 0.3);
+    // A pocket in the back takes away its own volume: 8 x 4 mm, 5 deep.
+    let pocket = with(View::Front, -5.0, false, true).volume();
+    assert!((plain - pocket - 8.0 * 4.0 * 5.0).abs() < 12.0, "{}", plain - pocket);
+    // A bump can be taller than 50 mm.
+    let (_, hi) = with(View::Top, 80.0, false, false).bounds().unwrap();
+    assert!((hi[2] - 100.0).abs() < 0.5);
 }

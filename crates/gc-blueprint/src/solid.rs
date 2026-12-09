@@ -300,23 +300,36 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
     } else {
         &[]
     };
-    let out = details.iter().map(|d| d.raise).fold(0.0f32, f32::max);
+    // Room for what sticks out of each face.
     let mut lo = [0.0f32; 3];
     let mut hi = [bp.width, bp.depth, bp.height];
-    // The same for what also sticks out of the opposite face.
-    let out_back = details
-        .iter()
-        .filter(|d| d.both)
-        .map(|d| d.raise)
-        .fold(0.0f32, f32::max);
-    match bp.detail_view {
-        View::Front => {
-            lo[1] -= out;
-            hi[1] += out_back;
-        }
-        _ => {
-            hi[2] += out;
-            lo[2] -= out_back;
+    for d in details.iter().filter(|d| d.raise > 0.0) {
+        let (near, far) = d.faces();
+        match bp.face_of(d) {
+            View::Front => {
+                if near {
+                    lo[1] = lo[1].min(-d.raise);
+                }
+                if far {
+                    hi[1] = hi[1].max(bp.depth + d.raise);
+                }
+            }
+            View::Top => {
+                if near {
+                    hi[2] = hi[2].max(bp.height + d.raise);
+                }
+                if far {
+                    lo[2] = lo[2].min(-d.raise);
+                }
+            }
+            View::Side => {
+                if near {
+                    hi[0] = hi[0].max(bp.width + d.raise);
+                }
+                if far {
+                    lo[0] = lo[0].min(-d.raise);
+                }
+            }
         }
     }
     let mut cell = if cell > 0.0 { cell } else { auto_cell(&bp) };
@@ -358,69 +371,72 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                 nx,
                 ny,
             );
-            let on_front = bp.detail_view == View::Front;
-            let detail_fields: Vec<(Field2, f32, bool)> = details
+            // A drawing's grid: where it starts and how many nodes each way.
+            let grid = |view: View| match view {
+                View::Front => ([ox, oz], nx, nz),
+                View::Top => ([ox, oy], nx, ny),
+                View::Side => ([oy, oz], ny, nz),
+            };
+            let detail_fields: Vec<(Field2, View, f32, (bool, bool))> = details
                 .iter()
                 .filter(|d| d.raise != 0.0)
                 .map(|d| {
-                    let loops = [d.outline.clone()];
-                    let field = if on_front {
-                        Field2::new(&loops, bp.view_size(View::Front), cell, [ox, oz], nx, nz)
-                    } else {
-                        Field2::new(&loops, bp.view_size(View::Top), cell, [ox, oy], nx, ny)
-                    };
-                    (field, d.raise, d.both)
+                    let view = bp.face_of(d);
+                    let (origin, na, nb) = grid(view);
+                    let field =
+                        Field2::new(&[d.outline.clone()], bp.view_size(view), cell, origin, na, nb);
+                    (field, view, d.raise, d.faces())
                 })
                 .collect();
-            // The holes of the face with the bumps go through the bumps too.
-            let drawn = bp.shape(if on_front { View::Front } else { View::Top });
-            let drilled = (drawn.loops.len() > 1 && details.iter().any(|d| d.raise > 0.0)).then(|| {
-                if on_front {
-                    Field2::of(&drawn.loops[1..], false, bp.view_size(View::Front), cell, [ox, oz], nx, nz)
-                } else {
-                    Field2::of(&drawn.loops[1..], false, bp.view_size(View::Top), cell, [ox, oy], nx, ny)
-                }
-            });
+            // The holes of a drawing go through the bumps drawn in it too.
+            let drilled: Vec<(View, Field2)> = View::ALL
+                .into_iter()
+                .filter(|&v| {
+                    bp.shape(v).loops.len() > 1
+                        && details.iter().any(|d| d.raise > 0.0 && bp.face_of(d) == v)
+                })
+                .map(|v| {
+                    let (origin, na, nb) = grid(v);
+                    let holes = &bp.shape(v).loops[1..];
+                    (v, Field2::of(holes, false, bp.view_size(v), cell, origin, na, nb))
+                })
+                .collect();
             let mut field = Vec::with_capacity(nx * ny * nz);
             for k in 0..nz {
+                let z = oz + k as f32 * cell;
                 for j in 0..ny {
+                    let y = oy + j as f32 * cell;
                     for i in 0..nx {
+                        let x = ox + i as f32 * cell;
                         let mut f = front.at(i, k).max(side.at(j, k)).max(top.at(i, j));
-                        if !detail_fields.is_empty() {
-                            // How far the node is outside the detailed face.
-                            let beyond = if on_front {
-                                -(oy + j as f32 * cell)
-                            } else {
-                                oz + k as f32 * cell - bp.height
+                        let at = |field: &Field2, view: View| match view {
+                            View::Front => field.at(i, k),
+                            View::Top => field.at(i, j),
+                            View::Side => field.at(j, k),
+                        };
+                        for (detail, view, raise, (near, far)) in &detail_fields {
+                            let s = at(detail, *view);
+                            // How far the node is outside each of the two faces.
+                            let (out_near, out_far) = match view {
+                                View::Front => (-y, y - bp.depth),
+                                View::Top => (z - bp.height, -z),
+                                View::Side => (x - bp.width, -x),
                             };
-                            // The same for the opposite face.
-                            let beyond_back = if on_front {
-                                oy + j as f32 * cell - bp.depth
-                            } else {
-                                -(oz + k as f32 * cell)
-                            };
-                            for (detail, raise, both) in &detail_fields {
-                                let s = if on_front {
-                                    detail.at(i, k)
+                            for beyond in [near.then_some(out_near), far.then_some(out_far)]
+                                .into_iter()
+                                .flatten()
+                            {
+                                if *raise > 0.0 {
+                                    // A block from just under the face up to `raise`.
+                                    f = f.min(s.max(beyond - raise).max(-beyond - 2.0 * cell));
                                 } else {
-                                    detail.at(i, j)
-                                };
-                                for beyond in [Some(beyond), both.then_some(beyond_back)]
-                                    .into_iter()
-                                    .flatten()
-                                {
-                                    if *raise > 0.0 {
-                                        // A block from just under the face up to `raise`.
-                                        f = f.min(s.max(beyond - raise).max(-beyond - 2.0 * cell));
-                                    } else {
-                                        // A pocket `-raise` deep.
-                                        f = f.max(-(s.max(raise - beyond)));
-                                    }
+                                    // A pocket `-raise` deep.
+                                    f = f.max(-(s.max(raise - beyond)));
                                 }
                             }
                         }
-                        if let Some(holes) = &drilled {
-                            f = f.max(-if on_front { holes.at(i, k) } else { holes.at(i, j) });
+                        for (view, holes) in &drilled {
+                            f = f.max(-at(holes, *view));
                         }
                         field.push(f);
                     }

@@ -227,9 +227,24 @@ fn default_detail_view() -> View {
 pub struct Detail {
     pub outline: Vec<Point>,
     pub raise: f32,
-    /// Also on the opposite face (the back, or the underside).
+    /// Also on the opposite face (the back, the underside, the left).
     #[serde(default)]
     pub both: bool,
+    /// On the opposite face only.
+    #[serde(default)]
+    pub far: bool,
+    /// The drawing it is drawn in: its near face is the front (front
+    /// drawing), the top (top drawing) or the right side (side drawing).
+    /// None in older files: the blueprint's `detail_view`.
+    #[serde(default)]
+    pub view: Option<View>,
+}
+
+impl Detail {
+    /// On the face the drawing looks at, and on the one opposite it.
+    pub fn faces(&self) -> (bool, bool) {
+        (self.both || !self.far, self.both || self.far)
+    }
 }
 
 impl Default for Blueprint {
@@ -249,6 +264,21 @@ impl Default for Blueprint {
 }
 
 impl Blueprint {
+    /// The drawing a detail is drawn in.
+    pub fn face_of(&self, detail: &Detail) -> View {
+        detail.view.unwrap_or(self.detail_view)
+    }
+
+    /// Which of `details` are drawn in `view`, in order.
+    pub fn details_in(&self, view: View) -> Vec<usize> {
+        if self.build != Build::Views {
+            return Vec::new();
+        }
+        (0..self.details.len())
+            .filter(|&i| self.face_of(&self.details[i]) == view)
+            .collect()
+    }
+
     pub fn shape(&self, view: View) -> &Shape {
         match view {
             View::Front => &self.front,
@@ -289,7 +319,7 @@ impl Blueprint {
         self.details.retain(|d| d.outline.len() >= 3);
         for detail in &mut self.details {
             detail.raise = if detail.raise.is_finite() {
-                detail.raise.clamp(-1000.0, 50.0)
+                detail.raise.clamp(-1000.0, 500.0)
             } else {
                 0.0
             };
@@ -303,6 +333,9 @@ impl Blueprint {
         }
         if self.detail_view == View::Side {
             self.detail_view = View::Top;
+        }
+        for detail in &mut self.details {
+            detail.view.get_or_insert(self.detail_view);
         }
         for view in View::ALL {
             let shape = self.shape_mut(view);

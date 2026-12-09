@@ -212,8 +212,13 @@ drawing works like a drawing program: the pointer, one shape icon with all
 shapes behind it, the measure tool (click two things, type the distance),
 copies in rows and in a ring, a mirrored copy, extrude (a shape that
 sticks out, on one face or both) and hole depth (a hole that goes only
-part-way in). **New part → Drawn examples** has twenty parts made this
+part-way in). **New part → Drawn examples** has forty parts made this
 way; `gcode-cad new:drawing:flange` opens one directly.
 
 ![Twenty drawn parts](docs/img/drawn-examples.png)
+
+Twenty more use bumps and pockets on any face: the front or back, the top
+or underside, the right or left side.
+
+![Twenty more drawn parts](docs/img/drawn-examples-2.png)
 
