@@ -297,6 +297,11 @@ shapes overlap the later one wins), and a "More" section:
   on the part in the 3D view puts that shape where you clicked, in the
   drawing that looks at that face (it switches to it), standing square
   on the surface there. Undo takes it back.
+- **Draw on the part**: with a shape tool picked, drag from corner to
+  corner on a face of the part in the 3D view. The new shape is made on
+  that face, as a bump standing square on it, and is selected so its
+  height or depth can be set. A drag that starts beside the part turns
+  the view as usual.
 - **Changes into**: a second shape it changes into along its height or
   depth: square to round, wide to narrow, or narrow to wide. A third
   shape can be passed halfway (a belly, a waist). The three are joined

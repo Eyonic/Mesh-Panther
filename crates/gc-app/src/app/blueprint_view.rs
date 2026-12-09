@@ -374,6 +374,9 @@ pub struct Session {
     /// the 3D view (none: all of them), and what the view was built with.
     upto: Option<usize>,
     built_upto: Option<usize>,
+    /// A shape being drawn on the part in the 3D view: where on the
+    /// screen and on the part the drag began, and on which face.
+    draw_on_part: Option<(egui::Pos2, glam::Vec3, View, bool)>,
     mesh: Mesh,
     slicing: Option<Receiver<Result<PathBuf, String>>>,
     slicer: Option<PathBuf>,
@@ -434,6 +437,7 @@ impl Session {
             built: None,
             upto: None,
             built_upto: None,
+            draw_on_part: None,
             mesh: Mesh::default(),
             slicing: None,
             slicer: find_slicer(),
@@ -1505,6 +1509,71 @@ fn keep_circles(before: &Blueprint, bp: &mut Blueprint) {
     }
 }
 
+/// Where the part stands on the bed.
+fn part_offset(session: &Session, bed: &super::Bed) -> glam::Vec3 {
+    glam::Vec3::new(
+        (bed.min[0] + bed.max[0]) / 2.0 - session.bp.width / 2.0,
+        (bed.min[1] + bed.max[1]) / 2.0 - session.bp.depth / 2.0,
+        session.mesh.bounds().map_or(0.0, |(lo, _)| (-lo[2]).max(0.0)),
+    )
+}
+
+/// A place of the part in the drawing `view`, in mm.
+fn in_view(view: View, p: glam::Vec3) -> [f32; 2] {
+    match view {
+        View::Top => [p.x, p.y],
+        View::Front => [p.x, p.z],
+        View::Side => [p.y, p.z],
+    }
+}
+
+/// Where a ray (in bed coordinates) first meets the part: the place, the
+/// drawing that looks at that face most squarely, whether it is that
+/// drawing's near face, and the place in that drawing.
+fn hit_part(
+    session: &Session,
+    bed: &super::Bed,
+    eye: glam::Vec3,
+    toward: glam::Vec3,
+) -> Option<(glam::Vec3, View, bool, [f32; 2])> {
+    let eye = eye - part_offset(session, bed);
+    let mut best: Option<(f32, glam::Vec3)> = None;
+    for t in 0..session.mesh.triangles.len() {
+        let [a, b, c] = session.mesh.corners(t).map(glam::Vec3::from);
+        let (ab, ac) = (b - a, c - a);
+        let p = toward.cross(ac);
+        let det = ab.dot(p);
+        if det.abs() < 1e-9 {
+            continue;
+        }
+        let s = eye - a;
+        let u = s.dot(p) / det;
+        let q = s.cross(ab);
+        let v = toward.dot(q) / det;
+        let far = ac.dot(q) / det;
+        if u < 0.0 || v < 0.0 || u + v > 1.0 || far <= 0.0 {
+            continue;
+        }
+        if best.is_none_or(|(d, _)| far < d) {
+            best = Some((far, ab.cross(ac).normalize_or_zero()));
+        }
+    }
+    let (far, mut normal) = best?;
+    if normal.dot(toward) > 0.0 {
+        normal = -normal;
+    }
+    let hit = eye + toward * far;
+    let n = normal.abs();
+    let (view, near) = if n.z >= n.x && n.z >= n.y {
+        (View::Top, normal.z > 0.0)
+    } else if n.y >= n.x {
+        (View::Front, normal.y < 0.0)
+    } else {
+        (View::Side, normal.x > 0.0)
+    };
+    Some((hit, view, near, in_view(view, hit)))
+}
+
 /// Which of the blueprint's details outline `index` of `all_loops` is.
 fn detail_at(bp: &Blueprint, view: View, index: usize) -> Option<usize> {
     let own = bp.shape(view).loops.len();
@@ -1933,56 +2002,8 @@ impl App {
         let Some(i) = session.outline.and_then(|(view, l)| detail_at(&session.bp, view, l)) else {
             return false;
         };
-        let offset = glam::Vec3::new(
-            (bed.min[0] + bed.max[0]) / 2.0 - session.bp.width / 2.0,
-            (bed.min[1] + bed.max[1]) / 2.0 - session.bp.depth / 2.0,
-            session.mesh.bounds().map_or(0.0, |(lo, _)| (-lo[2]).max(0.0)),
-        );
-        let eye = eye - offset;
-        // The nearest triangle the ray goes through.
-        let mut best: Option<(f32, glam::Vec3)> = None;
-        for t in 0..session.mesh.triangles.len() {
-            let [a, b, c] = session.mesh.corners(t).map(glam::Vec3::from);
-            let (ab, ac) = (b - a, c - a);
-            let p = toward.cross(ac);
-            let det = ab.dot(p);
-            if det.abs() < 1e-9 {
-                continue;
-            }
-            let s = eye - a;
-            let u = s.dot(p) / det;
-            let q = s.cross(ab);
-            let v = toward.dot(q) / det;
-            let far = ac.dot(q) / det;
-            if u < 0.0 || v < 0.0 || u + v > 1.0 || far <= 0.0 {
-                continue;
-            }
-            if best.is_none_or(|(d, _)| far < d) {
-                best = Some((far, ab.cross(ac).normalize_or_zero()));
-            }
-        }
-        let Some((far, mut normal)) = best else {
+        let Some((_, view, near, at)) = hit_part(session, &bed, eye, toward) else {
             return false;
-        };
-        if normal.dot(toward) > 0.0 {
-            normal = -normal;
-        }
-        let hit = eye + toward * far;
-        // The drawing that looks at this face most squarely.
-        let (view, near) = {
-            let n = normal.abs();
-            if n.z >= n.x && n.z >= n.y {
-                (View::Top, normal.z > 0.0)
-            } else if n.y >= n.x {
-                (View::Front, normal.y < 0.0)
-            } else {
-                (View::Side, normal.x > 0.0)
-            }
-        };
-        let at = match view {
-            View::Top => [hit.x, hit.y],
-            View::Front => [hit.x, hit.z],
-            View::Side => [hit.y, hit.z],
         };
         session.checkpoint();
         let old = session.bp.view_size(session.bp.face_of(&session.bp.details[i]));
@@ -2004,6 +2025,102 @@ impl App {
         session.outline = loop_of_detail(&session.bp, i);
         session.selected = None;
         true
+    }
+
+    /// Drawing a new shape straight on the part in the 3D view, with a
+    /// shape tool: drag from corner to corner on a face. `rays` gives the
+    /// ray (eye, direction) through a place on the screen. True while it
+    /// uses the drag, so the camera stays still.
+    pub(super) fn blueprint_draw_on_part(
+        &mut self,
+        ui: &egui::Ui,
+        response: &egui::Response,
+        rays: impl Fn(egui::Pos2) -> (glam::Vec3, glam::Vec3),
+    ) -> bool {
+        let bed = self.bed.clone();
+        let Some(session) = self.blueprint.as_mut() else {
+            return false;
+        };
+        let Tool::Shape(kind) = session.tool else {
+            session.draw_on_part = None;
+            return false;
+        };
+        let (origin, now) = ui.input(|i| (i.pointer.press_origin(), i.pointer.latest_pos()));
+        if response.drag_started_by(egui::PointerButton::Primary) {
+            session.draw_on_part = origin.and_then(|from| {
+                let (eye, toward) = rays(from);
+                hit_part(session, &bed, eye, toward).map(|(hit, view, near, _)| (from, hit, view, near))
+            });
+        }
+        let Some((from, hit, view, near)) = session.draw_on_part else {
+            return false;
+        };
+        // The corner under the mouse now, in the plane of the first one.
+        let corner = |to: egui::Pos2, session: &Session| -> Option<[f32; 2]> {
+            let (eye, toward) = rays(to);
+            // (On the part itself when the mouse is still over it.)
+            if let Some((there, ..)) = hit_part(session, &bed, eye, toward) {
+                return Some(in_view(view, there));
+            }
+            let offset = part_offset(session, &bed);
+            let axis = match view {
+                View::Top => glam::Vec3::Z,
+                View::Front => glam::Vec3::Y,
+                View::Side => glam::Vec3::X,
+            };
+            let down = toward.dot(axis);
+            if down.abs() < 1e-4 {
+                return None;
+            }
+            let p = eye - offset + toward * ((hit - (eye - offset)).dot(axis) / down);
+            Some(in_view(view, p))
+        };
+        if response.dragged_by(egui::PointerButton::Primary) {
+            if let Some(now) = now {
+                let stroke = egui::Stroke::new(1.5, ui.visuals().selection.bg_fill);
+                ui.painter().rect_stroke(egui::Rect::from_two_pos(from, now), 0.0, stroke, egui::StrokeKind::Middle);
+            }
+            return true;
+        }
+        if response.drag_stopped() {
+            session.draw_on_part = None;
+            let (Some(to), a) = (now, in_view(view, hit)) else {
+                return true;
+            };
+            let Some(b) = corner(to, session) else {
+                return true;
+            };
+            let size = session.bp.view_size(view);
+            let lo = [0, 1].map(|k| a[k].min(b[k]).clamp(0.0, size[k]));
+            let hi = [0, 1].map(|k| a[k].max(b[k]).clamp(0.0, size[k]));
+            if hi[0] - lo[0] < 1.0 || hi[1] - lo[1] < 1.0 {
+                return true;
+            }
+            session.checkpoint();
+            session.bp.details.push(Detail {
+                outline: gc_blueprint::tidy::basic(kind, lo, hi, size),
+                raise: DETAIL_RAISE,
+                both: false,
+                far: !near,
+                pin: false,
+                start: 0.0,
+                slant: 0.0,
+                more: Default::default(),
+                view: Some(view),
+            });
+            let i = session.bp.details.len() - 1;
+            if let Some((tilt, sink, lift)) = gc_blueprint::stand_on(&session.bp, i) {
+                let more = &mut session.bp.details[i].more;
+                (more.tilt, more.sink, more.lift) = (tilt, sink, lift);
+            }
+            session.shown = view;
+            session.outline = loop_of_detail(&session.bp, i);
+            session.selected = None;
+            session.tool = Tool::Pointer;
+            return true;
+        }
+        session.draw_on_part = None;
+        false
     }
 
     /// Box of the solid as it stands on the bed.

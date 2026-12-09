@@ -1448,11 +1448,25 @@ impl App {
         // The view cube takes clicks before the camera does.
         let cube_used = self.view_cube_click(ui, rect, &response);
 
+        // With a shape tool, a drag on the part draws on it.
+        let camera = self.camera;
+        let drawing = !cube_used
+            && self.blueprint_draw_on_part(ui, &response, |pos| {
+                let ndc = glam::Vec2::new(
+                    (pos.x - rect.left()) / rect.width() * 2.0 - 1.0,
+                    1.0 - (pos.y - rect.top()) / rect.height() * 2.0,
+                );
+                let back = camera.view_proj(aspect).inverse();
+                let from = back.project_point3(ndc.extend(0.0));
+                (from, (back.project_point3(ndc.extend(1.0)) - from).normalize_or_zero())
+            });
+
         // Camera input.
         let before = self.camera;
         let shift = ui.input(|i| i.modifiers.shift);
         let drag = response.drag_delta() * ppp;
-        if response.dragged_by(egui::PointerButton::Primary) && !shift {
+        if drawing {
+        } else if response.dragged_by(egui::PointerButton::Primary) && !shift {
             self.camera.orbit(drag.x, drag.y);
         } else if response.dragged_by(egui::PointerButton::Secondary)
             || response.dragged_by(egui::PointerButton::Middle)
