@@ -95,6 +95,22 @@ impl Maker {
         self
     }
 
+    /// The finish: outer edges rounded `edge` mm; hollow with `wall` mm
+    /// walls when that is not 0, open at the top or closed.
+    fn finish(&mut self, edge: f32, wall: f32, open: bool) -> &mut Self {
+        self.0.bp.edge = edge;
+        self.0.bp.shell = wall;
+        self.0.bp.shell_open = open;
+        self
+    }
+
+    /// The finish: inside corners filled `radius` mm round.
+    fn inner(&mut self, radius: f32) -> &mut Self {
+        self.0.bp.inner = radius;
+        self.0.bp.edge = 1.0;
+        self
+    }
+
     /// The "from" number: the pocket begins this far in from the face.
     fn from(&mut self, start: f32) -> &mut Self {
         self.0.selected_detail_mut().expect("a pocket is selected").start = start;
@@ -150,7 +166,7 @@ impl Maker {
 }
 
 /// The names of the examples, easiest first.
-pub const NAMES: [&str; 81] = [
+pub const NAMES: [&str; 85] = [
     "key tag",
     "washer",
     "coaster",
@@ -232,6 +248,10 @@ pub const NAMES: [&str; 81] = [
     "chess rook",
     "drone arm",
     "engine block",
+    "soft box",
+    "bar of soap",
+    "money box",
+    "strong bracket",
 ];
 
 /// The example with that name.
@@ -1760,6 +1780,40 @@ pub fn make(name: &str) -> Option<Session> {
             .depth(-8.0, false)
             .face(1)
             .ring(10, [60.0, 50.0])
+            .done(),
+        // The finish: edges rounded and the part hollowed in one step each.
+        "soft box" => Maker::new(name, 90.0, 60.0, 40.0)
+            .outside(Basic::Rounded)
+            .finish(3.0, 2.4, true)
+            .view(View::Front)
+            .draw(Basic::Slot, [30.0, 14.0], [60.0, 24.0])
+            .depth(-2.4, true)
+            .done(),
+        "bar of soap" => Maker::new(name, 80.0, 50.0, 22.0)
+            .outside(Basic::Rounded)
+            .finish(6.0, 0.0, false)
+            .draw(Basic::Oval, [20.0, 14.0], [60.0, 36.0])
+            .depth(-1.5, false)
+            .done(),
+        "money box" => Maker::new(name, 70.0, 70.0, 60.0)
+            .outside(Basic::Rounded)
+            .finish(5.0, 2.0, false)
+            // A coin slot through the lid, a plug hole underneath.
+            .draw(Basic::Slot, [20.0, 33.0], [50.0, 37.0])
+            .depth(-2.0, false)
+            .circle([35.0, 35.0], 24.0)
+            .depth(-2.0, false)
+            .face(1)
+            .done(),
+        // An angle bracket whose inside corner is filled round, which is
+        // where a sharp one would crack.
+        "strong bracket" => Maker::new(name, 60.0, 40.0, 60.0)
+            .circle([40.0, 20.0], 6.0)
+            .view(View::Front)
+            .outline(&[[0.0, 0.0], [60.0, 0.0], [60.0, 8.0], [8.0, 8.0], [8.0, 60.0], [0.0, 60.0]])
+            .view(View::Side)
+            .circle([20.0, 40.0], 6.0)
+            .inner(8.0)
             .done(),
         _ => return None,
     };

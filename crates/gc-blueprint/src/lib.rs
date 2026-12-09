@@ -216,6 +216,21 @@ pub struct Blueprint {
     pub details: Vec<Detail>,
     #[serde(default = "default_detail_view")]
     pub detail_view: View,
+    /// Round every outer edge of the part by this many mm (0: sharp).
+    /// The face it stands on stays flat, and walls too thin for it keep
+    /// their sharp edges.
+    #[serde(default)]
+    pub edge: f32,
+    /// Fill every inside corner with a round of this many mm (0: sharp),
+    /// the way a milling cutter or a fillet weld leaves it. Stronger.
+    #[serde(default)]
+    pub inner: f32,
+    /// Hollow the part, leaving walls this thick (0: solid).
+    #[serde(default)]
+    pub shell: f32,
+    /// The hollow is open at the top, like a box, instead of closed.
+    #[serde(default)]
+    pub shell_open: bool,
 }
 
 fn default_detail_view() -> View {
@@ -269,6 +284,10 @@ impl Default for Blueprint {
             build: Build::Views,
             details: Vec::new(),
             detail_view: View::Top,
+            edge: 0.0,
+            inner: 0.0,
+            shell: 0.0,
+            shell_open: false,
         }
     }
 }

@@ -378,6 +378,13 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
             }
         }
     }
+    if bp.inner > 0.0 {
+        // Rounding inside corners looks at the space around the part:
+        // there has to be enough of it on every side.
+        let room = bp.inner.min(20.0) + 1.0;
+        lo = lo.map(|l| l - room);
+        hi = hi.map(|h| h + room);
+    }
     let mut cell = if cell > 0.0 { cell } else { auto_cell(&bp) };
     // Never more than about 8 million grid nodes.
     let count = |cell: f32| -> [usize; 3] {
@@ -391,8 +398,17 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
     let origin = lo.map(|l| l - 1.5 * cell);
     let (ox, oy, oz) = (origin[0], origin[1], origin[2]);
 
+    // (See below: when the body is rounded, its holes are cut afterwards.)
+    let rounding = (bp.edge > 0.0 || bp.inner > 0.0) && bp.build == Build::Views;
+    let body = |shape: &crate::Shape| -> Vec<Vec<[f32; 2]>> {
+        if rounding {
+            shape.loops.iter().take(1).cloned().collect()
+        } else {
+            shape.loops.clone()
+        }
+    };
     let front = Field2::new(
-        &bp.front.loops,
+        &body(&bp.front),
         bp.view_size(View::Front),
         cell,
         [ox, oz],
@@ -402,7 +418,7 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
     let field: Vec<f32> = match bp.build {
         Build::Views => {
             let side = Field2::new(
-                &bp.side.loops,
+                &body(&bp.side),
                 bp.view_size(View::Side),
                 cell,
                 [oy, oz],
@@ -410,7 +426,7 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                 nz,
             );
             let top = Field2::new(
-                &bp.top.loops,
+                &body(&bp.top),
                 bp.view_size(View::Top),
                 cell,
                 [ox, oy],
@@ -444,6 +460,22 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
         }
     };
     let mut field = field;
+    // The body is rounded first and the holes, bumps and pockets are made
+    // in it afterwards, so those come out clean and are never mistaken for
+    // something to round away.
+    if bp.edge > 0.0 {
+        round_edges(&mut field, [nx, ny, nz], cell, bp.edge.min(20.0), Some(oz));
+    }
+    if bp.inner > 0.0 {
+        // The same, done to the space around the part.
+        for f in field.iter_mut() {
+            *f = -*f;
+        }
+        round_edges(&mut field, [nx, ny, nz], cell, bp.inner.min(20.0), None);
+        for f in field.iter_mut() {
+            *f = -*f;
+        }
+    }
     {
         // A flat detail (neither raised nor sunk) only matters when it
         // lies over an earlier pocket or bump.
@@ -474,7 +506,8 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
         let drilled: Vec<(View, Field2)> = View::ALL
             .into_iter()
             .filter(|&v| {
-                bp.shape(v).loops.len() > 1 && details.iter().any(|d| bp.face_of(d) == v)
+                bp.shape(v).loops.len() > 1
+                    && (rounding || details.iter().any(|d| bp.face_of(d) == v))
             })
             .map(|v| {
                 let (origin, na, nb) = grid(v);
@@ -613,7 +646,194 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
             }
         }
     }
+    if bp.shell > 0.0 {
+        hollow(&mut field, [nx, ny, nz], bp.shell, bp.shell_open);
+    }
     surface(&field, [nx, ny, nz], cell, origin)
+}
+
+/// Hollow the solid, leaving walls `wall` mm thick. `open`: the hollow
+/// runs on up through the top.
+fn hollow(field: &mut [f32], [nx, ny, nz]: [usize; 3], wall: f32, open: bool) {
+    for j in 0..ny {
+        for i in 0..nx {
+            // The hollow is where the part is more than a wall deep.
+            let mut above = f32::MAX;
+            for k in 0..nz {
+                let at = (k * ny + j) * nx + i;
+                let mut inner = field[at] + wall;
+                if open {
+                    above = above.min(inner);
+                    inner = above;
+                }
+                field[at] = field[at].max(-inner);
+            }
+        }
+    }
+}
+
+/// Round the outer edges by `r` mm: the part is shrunk by `r` and grown
+/// back round. What is too thin to shrink keeps its shape. The face at
+/// z = 0 stays flat when nothing reaches below it.
+fn round_edges(field: &mut [f32], [nx, ny, nz]: [usize; 3], cell: f32, r: f32, oz: Option<f32>) {
+    // Near the floor the shrunk part is carried straight down, as if the
+    // part went on below it: the edges of the face it is printed on are
+    // then no edges, and stay sharp.
+    let floor = oz.map_or(0.0, |oz| -oz / cell);
+    let k0 = floor.ceil() as usize;
+    let nothing_below = oz.is_some()
+        && (0..k0.saturating_sub(1).min(nz))
+            .all(|k| field[k * ny * nx..(k + 1) * ny * nx].iter().all(|f| *f > 0.0));
+    let before = field.to_vec();
+    let carried = (floor + r / cell + 1.5).ceil() as usize;
+    let value = |i: usize, j: usize, k: usize| {
+        let k = if nothing_below { k.max(carried).min(nz - 1) } else { k };
+        before[(k * ny + j) * nx + i]
+    };
+    // How far each node near the shrunk part is from it.
+    // (A corner of three faces is the furthest a rounded spot can be.)
+    let reach = r * 1.9 + 1.5 * cell;
+    let span = (reach / cell).ceil() as isize;
+    let mut far = vec![f32::MAX; field.len()];
+    // Each seed is a spot on the shrunk part's surface with the way the
+    // surface faces there: right above it the distance is measured to the
+    // surface, not to the spot, so flat faces come back exactly flat.
+    let mut seed = |p: [f32; 3], n: [f32; 3]| {
+        let base = [p[0].round() as isize, p[1].round() as isize, p[2].round() as isize];
+        for dk in -span..=span {
+            let k = base[2] + dk;
+            if k < 0 || k >= nz as isize {
+                continue;
+            }
+            for dj in -span..=span {
+                let j = base[1] + dj;
+                if j < 0 || j >= ny as isize {
+                    continue;
+                }
+                for di in -span..=span {
+                    let i = base[0] + di;
+                    if i < 0 || i >= nx as isize {
+                        continue;
+                    }
+                    let v = [i as f32 - p[0], j as f32 - p[1], k as f32 - p[2]];
+                    let square = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+                    let up = v[0] * n[0] + v[1] * n[1] + v[2] * n[2];
+                    let d = if up > 0.0 && square - up * up <= 0.6 {
+                        up * cell
+                    } else {
+                        square.sqrt() * cell
+                    };
+                    let at = (k as usize * ny + j as usize) * nx + i as usize;
+                    if d < far[at] {
+                        far[at] = d;
+                    }
+                }
+            }
+        }
+    };
+    // The surface of the shrunk part, found between neighbouring nodes.
+    for k in 0..nz {
+        for j in 0..ny {
+            for i in 0..nx {
+                let a = value(i, j, k) + r;
+                for (axis, (ni, nj, nk)) in [(i + 1, j, k), (i, j + 1, k), (i, j, k + 1)].into_iter().enumerate() {
+                    if ni >= nx || nj >= ny || nk >= nz {
+                        continue;
+                    }
+                    let b = value(ni, nj, nk) + r;
+                    if (a < 0.0) != (b < 0.0) {
+                        let t = a / (a - b);
+                        let mut p = [i as f32, j as f32, k as f32];
+                        p[axis] += t;
+                        // Which way the surface faces, from the node inside.
+                        let (ci, cj, ck) = if a < 0.0 { (i, j, k) } else { (ni, nj, nk) };
+                        let slope = |lo: f32, hi: f32| hi - lo;
+                        let mut n = [
+                            slope(value(ci.saturating_sub(1), cj, ck), value((ci + 1).min(nx - 1), cj, ck)),
+                            slope(value(ci, cj.saturating_sub(1), ck), value(ci, (cj + 1).min(ny - 1), ck)),
+                            slope(value(ci, cj, ck.saturating_sub(1)), value(ci, cj, (ck + 1).min(nz - 1))),
+                        ];
+                        let long = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+                        if long > 1e-6 {
+                            n = n.map(|c| c / long);
+                        }
+                        seed(p, n);
+                    }
+                }
+            }
+        }
+    }
+    for k in 0..nz {
+        for j in 0..ny {
+            for i in 0..nx {
+                let at = (k * ny + j) * nx + i;
+                let f = field[at];
+                let mirrored = value(i, j, k);
+                if mirrored + r < 0.0 || far[at] > reach {
+                    continue; // deep inside, or nowhere near
+                }
+                field[at] = f.max(far[at] - r);
+            }
+        }
+    }
+    // What was taken away comes in pieces. A piece along an edge never
+    // lies further from the shrunk part than a corner of three faces does;
+    // one that does is something thin - a rib, a pin, a wall (or, when
+    // this is done to the space around the part, a hole or a slot) - and
+    // is put back whole.
+    let taken = |at: usize, field: &[f32]| before[at] < 0.0 && field[at] >= 0.0;
+    let mut seen = vec![false; field.len()];
+    let mut piece: Vec<usize> = Vec::new();
+    for start in 0..field.len() {
+        if seen[start] || !taken(start, field) {
+            continue;
+        }
+        piece.clear();
+        piece.push(start);
+        seen[start] = true;
+        let mut thin = false;
+        let mut next = 0;
+        while next < piece.len() {
+            let at = piece[next];
+            next += 1;
+            thin |= far[at] > r * 1.8;
+            let (i, j, k) = (at % nx, at / nx % ny, at / (nx * ny));
+            let mut visit = |ok: bool, to: usize| {
+                if ok && !seen[to] {
+                    if taken(to, field) {
+                        seen[to] = true;
+                        piece.push(to);
+                    } else if before[to] < 0.0 && far[to] > reach {
+                        // It runs on into something left alone.
+                        thin = true;
+                    }
+                }
+            };
+            visit(i > 0, at.wrapping_sub(1));
+            visit(i + 1 < nx, at + 1);
+            visit(j > 0, at.wrapping_sub(nx));
+            visit(j + 1 < ny, at + nx);
+            visit(k > 0, at.wrapping_sub(nx * ny));
+            visit(k + 1 < nz, at + nx * ny);
+        }
+        if thin {
+            // With the nodes right around it, so its surface is exactly
+            // where it was.
+            for &at in &piece {
+                let (i, j, k) = (at % nx, at / nx % ny, at / (nx * ny));
+                for dk in k.saturating_sub(1)..=(k + 1).min(nz - 1) {
+                    for dj in j.saturating_sub(1)..=(j + 1).min(ny - 1) {
+                        for di in i.saturating_sub(1)..=(i + 1).min(nx - 1) {
+                            let to = (dk * ny + dj) * nx + di;
+                            if !taken(to, field) || seen[to] {
+                                field[to] = before[to];
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 const CELL_EDGES: [(usize, usize); 12] = [

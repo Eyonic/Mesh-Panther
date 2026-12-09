@@ -184,6 +184,36 @@ impl Shaping {
     }
 }
 
+/// When only the sizes of a part were changed (typed), the part as it
+/// should be: bigger or smaller, with what is drawn in it unstretched.
+fn unstretched(old: &Blueprint, now: &Blueprint) -> Option<Blueprint> {
+    let mut same = old.clone();
+    (same.width, same.depth, same.height) = (now.width, now.depth, now.height);
+    let sized = (old.width, old.depth, old.height) != (now.width, now.depth, now.height);
+    if !sized || same != *now || old.build != Build::Views {
+        return None;
+    }
+    let mut new = old.clone();
+    new.resize_view(View::Front, [now.width, now.height], [false; 2]);
+    new.resize_view(View::Top, [now.width, now.depth], [false; 2]);
+    Some(new)
+}
+
+/// How far a shape whose low edge, middle and high edge are at `mine`
+/// is pulled to catch on the nearest of `lines`, and that line. None when
+/// nothing is within `reach`.
+fn caught(mine: [f32; 3], lines: &[f32], reach: f32) -> Option<(f32, f32)> {
+    let mut best: Option<(f32, f32)> = None;
+    for &line in lines {
+        for &c in &mine {
+            if (line - c).abs() < best.map_or(reach, |b| b.0.abs()) {
+                best = Some((line - c, line));
+            }
+        }
+    }
+    best
+}
+
 /// The box `lo`..`hi` after handle `k` is pulled to `to` (all in mm).
 /// `even` keeps its proportions.
 fn pulled_box(lo: [f32; 2], hi: [f32; 2], k: usize, to: [f32; 2], even: bool) -> ([f32; 2], [f32; 2]) {
@@ -1632,15 +1662,10 @@ impl App {
         // bigger or smaller, but what is drawn in it is not stretched.
         // Not for a traced photo or a round part, which scale as a whole.
         if let Some((old, _)) = &session.built {
-            let mut same = old.clone();
-            (same.width, same.depth, same.height) =
-                (session.bp.width, session.bp.depth, session.bp.height);
-            let sized = (old.width, old.depth, old.height) != (same.width, same.depth, same.height);
-            if sized && same == session.bp && session.photo.is_none() && old.build == Build::Views {
-                let mut new = old.clone();
-                new.resize_view(View::Front, [same.width, same.height], [false; 2]);
-                new.resize_view(View::Top, [same.width, same.depth], [false; 2]);
-                session.bp = new;
+            if session.photo.is_none() {
+                if let Some(new) = unstretched(old, &session.bp) {
+                    session.bp = new;
+                }
             }
         }
         let cell = gc_blueprint::auto_cell(&session.bp) * if coarse { 3.0 } else { 1.0 };
@@ -2497,6 +2522,46 @@ impl App {
                         ui.visuals().warn_fg_color,
                         "This is larger than the printer bed.",
                     );
+                }
+                ui.add_space(12.0);
+                ui.strong("Finish");
+                egui::Grid::new("bp-finish")
+                    .num_columns(2)
+                    .spacing([14.0, 8.0])
+                    .show(ui, |ui| {
+                        ui.label("Round the edges")
+                            .on_hover_text("Every outer edge of the part is rounded this much. The face it is printed on stays flat. Walls thinner than twice this keep sharp edges.");
+                        ui.add(
+                            egui::DragValue::new(&mut bp.edge)
+                                .speed(0.1)
+                                .range(0.0..=20.0)
+                                .suffix(" mm")
+                                .max_decimals(1),
+                        );
+                        ui.end_row();
+                        ui.label("Round the inside corners")
+                            .on_hover_text("Every inside corner is filled with a round this big, which makes the part stronger there.");
+                        ui.add(
+                            egui::DragValue::new(&mut bp.inner)
+                                .speed(0.1)
+                                .range(0.0..=20.0)
+                                .suffix(" mm")
+                                .max_decimals(1),
+                        );
+                        ui.end_row();
+                        ui.label("Hollow, with walls of")
+                            .on_hover_text("Empty the inside of the part, leaving walls this thick. 0: solid.");
+                        ui.add(
+                            egui::DragValue::new(&mut bp.shell)
+                                .speed(0.1)
+                                .range(0.0..=50.0)
+                                .suffix(" mm")
+                                .max_decimals(1),
+                        );
+                        ui.end_row();
+                    });
+                if bp.shell > 0.0 {
+                    ui.checkbox(&mut bp.shell_open, "Open at the top (a box or a cup)");
                 }
                 ui.add_space(12.0);
                 ui.strong("Kind of part");
@@ -3707,6 +3772,18 @@ impl App {
                     since = 0.0;
                 }
             }
+            // Still a crowd (a gear, a saw edge): one every so often will do.
+            if flags.iter().filter(|f| **f).count() > 48 {
+                flags.fill(false);
+                let mut since = f32::MAX;
+                for i in 0..n {
+                    since += at[i].distance(at[(i + n - 1) % n]);
+                    if since >= 44.0 {
+                        flags[i] = true;
+                        since = 0.0;
+                    }
+                }
+            }
             flags
         };
         // The points that follow point `i` when it is dragged.
@@ -4138,15 +4215,7 @@ impl App {
                                 }
                             }
                             let reach = 6.0 / (scale * size[a]);
-                            let mut best: Option<(f32, f32)> = None;
-                            for &line in &lines {
-                                for &c in &mine {
-                                    if (line - c).abs() < best.map_or(reach, |b| b.0.abs()) {
-                                        best = Some((line - c, line));
-                                    }
-                                }
-                            }
-                            if let Some((pull, line)) = best {
+                            if let Some((pull, line)) = caught(mine, &lines, reach) {
                                 session.snapped[a] = pull;
                                 if a == 0 {
                                     dx += pull;
@@ -4752,6 +4821,28 @@ mod tests {
         // And all sharp again with the number.
         assert!(session.round_selected(0.0));
         assert_eq!(session.bp.shape(view).loops[l].len(), 4);
+    }
+
+    #[test]
+    fn a_typed_size_does_not_stretch_a_hole_and_a_moved_shape_catches_on_guides() {
+        let mut old = Blueprint::default();
+        let size = old.view_size(View::Top);
+        old.top.loops.push(tidy::circle_at([20.0, 10.0], 3.0, size));
+        let mut now = old.clone();
+        now.width = 120.0;
+        let new = unstretched(&old, &now).expect("only the size changed");
+        let (c, r) = tidy::as_circle(&new.top.loops[1], new.view_size(View::Top)).expect("a circle");
+        assert!((r - 3.0).abs() < 0.01 && (c[0] - 20.0).abs() < 0.01);
+        assert_eq!(new.width, 120.0);
+        // Something else changed as well: left alone.
+        now.top.loops.pop();
+        assert!(unstretched(&old, &now).is_none());
+        assert!(unstretched(&old, &old).is_none());
+
+        // The middle (0.48) catches on the middle of the drawing.
+        let (pull, line) = caught([0.4, 0.48, 0.56], &[0.0, 0.5, 1.0], 0.03).unwrap();
+        assert!((pull - 0.02).abs() < 1e-6 && line == 0.5);
+        assert!(caught([0.2, 0.3, 0.4], &[0.0, 0.5, 1.0], 0.03).is_none());
     }
 
     #[test]

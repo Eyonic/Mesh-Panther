@@ -212,7 +212,7 @@ drawing works like a drawing program: the pointer, one shape icon with all
 shapes behind it, the measure tool (click two things, type the distance),
 copies in rows and in a ring, a mirrored copy, extrude (a shape that
 sticks out, on one face or both) and hole depth (a hole that goes only
-part-way in). **New part → Drawn examples** has eighty-one parts made this
+part-way in). **New part → Drawn examples** has eighty-five parts made this
 way; `gcode-cad new:drawing:flange` opens one directly.
 
 ![Twenty drawn parts](docs/img/drawn-examples.png)
@@ -238,6 +238,16 @@ inside a wall, webs standing in the crankcase, gears, a ring and a boss
 with a dish and a stud in it.
 
 ![The engine block](docs/img/engine-block.png)
+
+### Finishing the solid
+
+In the Size step, under Finish: round every outer edge of the part, fill
+every inside corner with a round, and hollow the part to a wall thickness
+(open at the top, or closed). The body is rounded first and its holes,
+bumps and pockets are made afterwards, so those stay clean. The face the
+part is printed on stays flat.
+
+![Rounded edges, a hollow box, a filled inside corner](docs/img/finish.png)
 
 ### Resizing and round corners
 

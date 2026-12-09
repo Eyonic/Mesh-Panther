@@ -528,6 +528,68 @@ fn a_part_is_made_bigger_without_stretching_its_holes() {
 }
 
 #[test]
+fn edges_are_rounded_and_a_part_is_hollowed() {
+    let block = Blueprint {
+        width: 40.0,
+        depth: 30.0,
+        height: 20.0,
+        ..Default::default()
+    };
+    let plain = build(&block, 0.5).volume() as f32;
+    // Rounded 4 mm: the four upright edges and the four top ones lose
+    // (1 - pi/4) r^2 per mm; the face it stands on stays whole.
+    let round = build(&Blueprint { edge: 4.0, ..block.clone() }, 0.5);
+    assert!(is_closed(&round));
+    let lost = plain - round.volume() as f32;
+    let expect = (1.0 - std::f32::consts::FRAC_PI_4) * 16.0 * (4.0 * 20.0 + 2.0 * 40.0 + 2.0 * 30.0);
+    assert!((lost - expect).abs() < expect * 0.15, "{lost} {expect}");
+    let (lo, hi) = round.bounds().unwrap();
+    assert!(lo[2].abs() < 0.2 && (hi[2] - 20.0).abs() < 0.2 && (hi[0] - 40.0).abs() < 0.2);
+    // Hollow with 2 mm walls, open on top: a box.
+    let open = build(&Blueprint { shell: 2.0, shell_open: true, ..block.clone() }, 0.5);
+    assert!(is_closed(&open));
+    let expect = plain - 36.0 * 26.0 * 18.0;
+    assert!((open.volume() as f32 - expect).abs() < expect * 0.06, "{} {expect}", open.volume() as f32);
+    // Closed: the hollow is inside.
+    let closed = build(&Blueprint { shell: 2.0, ..block.clone() }, 0.5);
+    let expect = plain - 36.0 * 26.0 * 16.0;
+    assert!((closed.volume() as f32 - expect).abs() < expect * 0.06, "{} {expect}", closed.volume() as f32);
+    // An L of two 10 mm slabs: its one inside corner filled 4 mm round
+    // gains (1 - pi/4) r^2 along the 30 mm.
+    let mut l = block.clone();
+    l.front.loops[0] = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 0.5], [0.25, 0.5], [0.25, 1.0], [0.0, 1.0]];
+    let sharp = build(&l, 0.5).volume() as f32;
+    let filled = build(&Blueprint { inner: 4.0, ..l.clone() }, 0.5);
+    assert!(is_closed(&filled));
+    let gained = filled.volume() as f32 - sharp;
+    let expect = (1.0 - std::f32::consts::FRAC_PI_4) * 16.0 * 30.0;
+    assert!((gained - expect).abs() < expect * 0.25, "{gained} {expect}");
+    // A small hole through it stays a hole.
+    let mut drilled = l.clone();
+    drilled.top.loops.push(gc_blueprint::tidy::circle_at([30.0, 15.0], 3.0, drilled.view_size(View::Top)));
+    let open = build(&drilled, 0.5).volume() as f32;
+    let still = build(&Blueprint { inner: 4.0, ..drilled.clone() }, 0.5).volume() as f32;
+    assert!((still - open - expect).abs() < expect * 0.3, "{} {expect} gained {gained} open {open} sharp {sharp}", still - open);
+    // A 2 mm rib on top of the block is not eaten by rounding it 4 mm.
+    let mut ribbed = block.clone();
+    ribbed.details.push(Detail {
+        outline: vec![[0.3, 0.2], [0.35, 0.2], [0.35, 0.8], [0.3, 0.8]],
+        raise: 10.0,
+        both: false,
+        far: false,
+        pin: false,
+        start: 0.0,
+        view: Some(View::Top),
+    });
+    let rib = build(&Blueprint { edge: 4.0, ..ribbed.clone() }, 0.5);
+    assert!((rib.bounds().unwrap().1[2] - 30.0).abs() < 0.3);
+    assert!(rib.volume() as f32 > round.volume() as f32 + 0.85 * 2.0 * 18.0 * 10.0);
+    // A thin wall is not eaten by a round bigger than it.
+    let thin = Blueprint { depth: 3.0, edge: 4.0, ..block.clone() };
+    assert!(build(&thin, 0.5).volume() as f32 > 0.8 * 40.0 * 3.0 * 20.0);
+}
+
+#[test]
 fn a_pocket_can_begin_inside_the_part() {
     let mut bp = Blueprint {
         width: 40.0,
