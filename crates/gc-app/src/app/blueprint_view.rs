@@ -255,6 +255,71 @@ impl Session {
         index
     }
 
+    /// How far the selected shape sticks out of the face (below zero: how
+    /// deep it is sunk in). None for a hole that goes through, or when
+    /// nothing fitting is selected.
+    fn extrusion(&self) -> Option<f32> {
+        let (view, l) = self.outline?;
+        let own = self.bp.shape(view).loops.len();
+        (view == self.bp.detail_view && l >= own)
+            .then(|| self.bp.details.get(l - own).map(|d| d.raise))
+            .flatten()
+    }
+
+    /// Turn the selected hole into a shape that sticks out `height` mm
+    /// (below zero: a pocket that deep), or change one that already does.
+    fn extrude_selected(&mut self, height: f32) -> Result<(), String> {
+        let Some((view, l)) = self.outline.filter(|o| o.1 > 0) else {
+            return Err("Click a hole or shape in the drawing first".into());
+        };
+        if self.bp.build != Build::Views {
+            return Err("A turned part has no faces to extrude from".into());
+        }
+        let own = self.bp.shape(view).loops.len();
+        if l >= own {
+            if let Some(d) = self.bp.details.get_mut(l - own) {
+                d.raise = height;
+            }
+            return Ok(());
+        }
+        if view != self.bp.detail_view {
+            if !self.bp.details.is_empty() {
+                return Err(format!(
+                    "The bumps and pockets of this part are in the {} drawing; a part has them on one face only",
+                    self.bp.detail_view.label().to_lowercase()
+                ));
+            }
+            self.bp.detail_view = view;
+        }
+        let outline = self.bp.shape_mut(view).loops.remove(l);
+        self.bp.details.push(Detail {
+            outline,
+            raise: height,
+        });
+        let index = self.bp.shape(view).loops.len() + self.bp.details.len() - 1;
+        self.outline = Some((view, index));
+        self.selected = None;
+        self.multi.clear();
+        Ok(())
+    }
+
+    /// Turn the selected bump or pocket back into a hole right through.
+    fn make_hole_again(&mut self) {
+        let Some((view, l)) = self.outline else {
+            return;
+        };
+        let own = self.bp.shape(view).loops.len();
+        if view != self.bp.detail_view || l < own || l - own >= self.bp.details.len() {
+            return;
+        }
+        let detail = self.bp.details.remove(l - own);
+        let loops = &mut self.bp.shape_mut(view).loops;
+        loops.push(detail.outline);
+        self.outline = Some((view, loops.len() - 1));
+        self.selected = None;
+        self.multi.clear();
+    }
+
     /// The distance between the two measured things, the way it is
     /// measured now.
     fn measured(&self) -> Option<f32> {
@@ -567,6 +632,12 @@ impl Session {
     pub fn set_step(&mut self, n: usize) {
         if n == 6 {
             self.open_shapes = true;
+            return;
+        }
+        if n == 7 {
+            // For the self-test: the first hole extruded.
+            self.outline = Some((self.shown, 1));
+            let _ = self.extrude_selected(DETAIL_RAISE);
             return;
         }
         if n == 5 {
@@ -2315,6 +2386,55 @@ impl App {
                             session.paste_outline();
                         }
                     });
+                    // Extrude: the selected hole becomes a shape that
+                    // sticks out; a small box beside it sets how far.
+                    let extrude = ui
+                        .add_enabled_ui(movable && !turned, |ui| {
+                            icons::selectable_named(
+                                ui,
+                                session.extrusion().is_some(),
+                                "extrude",
+                                "Extrude: make the selected hole stick out of the part instead (or sink it in as a pocket), and set how far",
+                            )
+                        })
+                        .inner;
+                    if extrude.clicked() && session.extrusion().is_none() {
+                        session.checkpoint();
+                        if let Err(e) = session.extrude_selected(DETAIL_RAISE) {
+                            session.pending_error = Some(e);
+                        }
+                    }
+                    egui::Popup::menu(&extrude)
+                        .align(egui::RectAlign::RIGHT_START)
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                        .show(|ui| {
+                            let Some(mut height) = session.extrusion() else {
+                                ui.close();
+                                return;
+                            };
+                            ui.horizontal(|ui| {
+                                ui.label("Sticks out");
+                                let field = ui.add(
+                                    egui::DragValue::new(&mut height)
+                                        .speed(0.1)
+                                        .range(-200.0..=200.0)
+                                        .suffix(" mm")
+                                        .max_decimals(1),
+                                );
+                                if field.drag_started() || field.gained_focus() {
+                                    session.checkpoint();
+                                }
+                                if field.changed() {
+                                    let _ = session.extrude_selected(height);
+                                }
+                                field.on_hover_text("Above zero it sticks out; below zero it is a pocket that deep");
+                                if icons::named(ui, "through-hole", "Make it a hole right through again").clicked() {
+                                    session.checkpoint();
+                                    session.make_hole_again();
+                                    ui.close();
+                                }
+                            });
+                        });
                     ui.add_enabled_ui(movable, |ui| {
                         if icons::named(ui, "delete", "Delete it").clicked() {
                             session.checkpoint();
@@ -3469,6 +3589,35 @@ mod tests {
         assert!((second[1] - 30.0).abs() < 0.05);
         s.undo();
         assert!((s.measured().unwrap() - 30.0).abs() < 0.05);
+    }
+
+    #[test]
+    fn a_hole_is_extruded_and_made_a_hole_again() {
+        let mut bp = Blueprint {
+            width: 100.0,
+            depth: 10.0,
+            height: 60.0,
+            ..Blueprint::default()
+        };
+        let size = bp.view_size(View::Front);
+        bp.shape_mut(View::Front)
+            .loops
+            .push(gc_blueprint::tidy::circle_at([30.0, 30.0], 5.0, size));
+        let mut s = Session::new(bp, "t".into());
+        s.outline = Some((View::Front, 1));
+        assert_eq!(s.extrusion(), None);
+        s.extrude_selected(4.0).unwrap();
+        assert_eq!(s.bp.shape(View::Front).loops.len(), 1);
+        assert_eq!(s.bp.details.len(), 1);
+        assert_eq!(s.bp.detail_view, View::Front);
+        assert_eq!(s.extrusion(), Some(4.0));
+        // Changing the height keeps it one shape.
+        s.extrude_selected(-2.0).unwrap();
+        assert_eq!((s.bp.details.len(), s.extrusion()), (1, Some(-2.0)));
+        s.make_hole_again();
+        assert!(s.bp.details.is_empty());
+        assert_eq!(s.bp.shape(View::Front).loops.len(), 2);
+        assert_eq!(s.outline, Some((View::Front, 1)));
     }
 
     #[test]
