@@ -86,6 +86,14 @@ fn script(actions: &[String]) -> Result<Vec<Vec<egui::Event>>, String> {
                     modifiers: egui::Modifiers::NONE,
                 }]);
             }
+        } else if let Some(zoom) = action.strip_prefix('@') {
+            // The wheel turned at a place: @X,Y,FACTOR.
+            let (at, factor) = zoom.rsplit_once(',').ok_or(format!("--mouse: {zoom} is not X,Y,FACTOR"))?;
+            let factor = factor.parse::<f32>().map_err(|_| format!("--mouse: {zoom} is not X,Y,FACTOR"))?;
+            frames.push(vec![egui::Event::PointerMoved(point(at)?)]);
+            frames.push(Vec::new());
+            frames.push(vec![egui::Event::Zoom(factor)]);
+            frames.push(Vec::new());
         } else if let Some(text) = action.strip_prefix('=') {
             // Typed into whatever has the keyboard, then Enter.
             frames.push(vec![egui::Event::Text(text.to_string())]);

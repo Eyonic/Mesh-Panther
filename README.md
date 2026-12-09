@@ -149,6 +149,13 @@ PrusaSlicer installed, and there is no STL import), the AI assistant,
 clicking faces and edges of the solid, section view, measuring, autosave,
 the webcam and the files stored on the printer.
 
+### Zooming in on the drawing
+
+The mouse wheel zooms the flat drawing in on the place under the mouse
+(up to 40 times), for small holes and fine work; when zoomed in far
+enough the grid shows every millimetre. Drag with the middle button, or
+hold the space bar and drag, to move the paper. Ctrl+0 fits it again.
+
 ### Lettering
 
 The **T** tool (key T) puts text on a part: click in a drawing where it

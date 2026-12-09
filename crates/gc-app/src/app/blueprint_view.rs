@@ -400,6 +400,10 @@ pub struct Session {
     raised: f32,
     /// The window that lists them is open.
     pub fit_open: bool,
+    /// How far the flat drawing is zoomed in (1: it fits), and how far its
+    /// paper is dragged from the middle, on the screen.
+    zoom: f32,
+    pan: egui::Vec2,
     /// Lettering being typed: the drawing and the place it begins.
     text_at: Option<(View, [f32; 2])>,
     /// The font file chosen for lettering (empty: the usual one), and the
@@ -478,6 +482,8 @@ impl Session {
             draw_on_part: None,
             pen: (View::Top, Vec::new()),
             pen_face: None,
+            zoom: 1.0,
+            pan: egui::Vec2::ZERO,
             text_at: None,
             text_draft: (String::new(), 8.0, false),
             text_font: String::new(),
@@ -5370,11 +5376,43 @@ impl App {
             (rect.width() - 200.0).max(20.0),
             (rect.height() - 110.0).max(20.0),
         );
-        let scale = (room.x / size[0]).min(room.y / size[1]);
-        let paper = egui::Rect::from_center_size(
-            rect.center() + egui::vec2(38.0, 0.0),
-            egui::vec2(size[0], size[1]) * scale,
-        );
+        let fitted = (room.x / size[0]).min(room.y / size[1]);
+        // The wheel zooms in on the place under the mouse; the middle
+        // button (or the space bar held) drags the paper; Ctrl+0 fits it.
+        let home = rect.center() + egui::vec2(38.0, 0.0);
+        if ui.rect_contains_pointer(rect) {
+            let (wheel, pinch, at, moved, middle, space, fit) = ui.input(|i| {
+                (
+                    i.smooth_scroll_delta.y,
+                    i.zoom_delta(),
+                    i.pointer.hover_pos(),
+                    i.pointer.delta(),
+                    i.pointer.middle_down(),
+                    i.key_down(egui::Key::Space) && i.pointer.primary_down(),
+                    i.modifiers.command && i.key_pressed(egui::Key::Num0),
+                )
+            });
+            let factor = pinch * (wheel * 0.004).exp();
+            if (factor - 1.0).abs() > 1e-4 {
+                let new = (session.zoom * factor).clamp(1.0, 40.0);
+                if let Some(at) = at {
+                    let middle = home + session.pan;
+                    session.pan = at - (at - middle) * (new / session.zoom) - home;
+                }
+                session.zoom = new;
+            }
+            if middle || space {
+                session.pan += moved;
+            }
+            if fit || session.zoom <= 1.0 {
+                (session.zoom, session.pan) = (1.0, egui::Vec2::ZERO);
+            }
+        }
+        let scale = fitted * session.zoom;
+        // (Some of the paper always stays in sight.)
+        let reach = (egui::vec2(size[0], size[1]) * scale + rect.size()) / 2.0 - egui::vec2(60.0, 60.0);
+        session.pan = session.pan.clamp(-reach, reach);
+        let paper = egui::Rect::from_center_size(home + session.pan, egui::vec2(size[0], size[1]) * scale);
         let to_screen = |p: [f32; 2]| {
             egui::pos2(
                 paper.left() + p[0] * paper.width(),
@@ -5434,7 +5472,10 @@ impl App {
             }
         }
         let grid = visuals.weak_text_color().gamma_multiply(0.25);
-        let step = if size[0].max(size[1]) > 200.0 {
+        let step = if scale > 14.0 {
+            // (Zoomed in: a line for every millimetre.)
+            1.0
+        } else if size[0].max(size[1]) > 200.0 && scale < 3.0 {
             50.0
         } else {
             10.0
@@ -5467,7 +5508,11 @@ impl App {
         painter.text(
             rect.right_top() + egui::vec2(-10.0, 8.0),
             egui::Align2::RIGHT_TOP,
-            format!("grid {step:.0} mm"),
+            if session.zoom > 1.0 {
+                format!("grid {step:.0} mm · zoom ×{:.1} (Ctrl+0 fits)", session.zoom)
+            } else {
+                format!("grid {step:.0} mm")
+            },
             small,
             visuals.weak_text_color().gamma_multiply(0.7),
         );
