@@ -5667,6 +5667,13 @@ impl App {
                 upward,
             ),
         ] {
+            // (While a drawing tool is in hand the sizes are only shown:
+            // a shape begun beside the part must not stretch the part.)
+            if session.tool != Tool::Pointer {
+                ui.put(at, egui::Label::new(format!("{:.1} mm", new_size[k])).selectable(false).sense(egui::Sense::hover()))
+                    .on_hover_text("Pick the pointer (V) to change this size.");
+                continue;
+            }
             let field = ui.put(
                 at,
                 egui::DragValue::new(&mut new_size[k])
