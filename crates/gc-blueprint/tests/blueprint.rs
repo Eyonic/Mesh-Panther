@@ -750,6 +750,10 @@ fn the_less_common_options_of_a_detail() {
     // A square groove of 4 mm, 2 mm deep, along the circle: 2 x 4 x 2 pi 8.
     let square = plain - with(0.0, More { sweep: 4.0, sweep_square: true, ..Default::default() }).volume();
     assert!((square - 402.0).abs() < 40.0, "{square}");
+    // A wall along the circle, 2 mm thick and 6 mm high, standing on the
+    // face: 2 x 6 x 2 pi 8.
+    let wall = with(3.0, More { sweep: 2.0, sweep_tall: 6.0, sweep_square: true, ..Default::default() }).volume() - plain;
+    assert!((wall - 603.0).abs() < 60.0, "{wall}");
     // A sweep: a 4 mm bar along the circle, half sunk in the face: half a ring.
     let bar = with(0.5, More { sweep: 4.0, ..Default::default() }).volume() - plain;
     assert!(bar > 0.4 * 632.0 && bar < 0.75 * 632.0, "{bar}");
@@ -786,7 +790,7 @@ fn the_less_common_options_of_a_detail() {
         more: More::default(),
         view: Some(View::Top),
     });
-    let (stand, sink) = gc_blueprint::stand_on(&wedge, 0).unwrap();
+    let (stand, sink, _) = gc_blueprint::stand_on(&wedge, 0).unwrap();
     assert!((stand[0] - 11.3).abs() < 1.0 && stand[1] == 0.0, "{stand:?}");
     assert!((sink - 4.0).abs() < 0.4, "{sink}");
     // ...so it adds a whole post there, and its top is 8 mm from the slope.
@@ -797,6 +801,18 @@ fn the_less_common_options_of_a_detail() {
     let top = stood.bounds().unwrap().1[2];
     let expect = 6.0 + 8.0 * 11.3f32.to_radians().cos() + 8.0 * 11.3f32.to_radians().sin();
     assert!((top - expect).abs() < 0.6, "{top} {expect}");
+    // A hole drawn over that post goes into its top along its axis: it
+    // takes a 3 mm round, 6 mm deep, out of the post and nothing else.
+    let mut bore = wedge.details[0].clone();
+    (bore.outline, bore.raise) = (tidy::circle_at([20.0, 20.0], 3.0, size), -6.0);
+    bore.more = More::default();
+    wedge.details.push(bore);
+    let (tilt, sink, lift) = gc_blueprint::stand_on(&wedge, 1).unwrap();
+    assert_eq!((tilt, lift), (stand, 8.0));
+    wedge.details[1].more = More { tilt, sink, lift, ..Default::default() };
+    let bored = stood.volume() - build(&wedge, 0.4).volume();
+    let expect = std::f64::consts::PI * 9.0 * 6.0;
+    assert!((bored - expect).abs() < expect * 0.12, "{bored} {expect}");
     // Leaning 30 degrees: the same post, its top shifted 8 tan 30 = 4.6 mm.
     let lean = with(8.0, More { lean: [30.0, 0.0], ..Default::default() });
     assert!((lean.volume() - plain - post).abs() < post * 0.05);

@@ -283,6 +283,11 @@ pub struct More {
     /// than nothing is above the face: on top of a bump.
     #[serde(default)]
     pub sink: f32,
+    /// The bar of a sweep is this many mm high (out of the face) where
+    /// `sweep` is how wide it is: a flat band, a wall along the line.
+    /// Nothing: as high as it is wide.
+    #[serde(default)]
+    pub sweep_tall: f32,
     /// The bar of a sweep is square instead of round.
     #[serde(default)]
     pub sweep_square: bool,

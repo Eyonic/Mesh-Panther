@@ -277,7 +277,9 @@ shapes overlap the later one wins), and a "More" section:
   own way; mirrored copies lean the other way.
 - **A bar along the line**: instead of a filled shape, a round bar that
   follows the outline (a rim, a ring around a tower). In a pocket it is a
-  groove. The bar can be square instead of round.
+  groove. The bar can be square instead of round. It can also be higher
+  or flatter than it is thick: a flat band, or a thin wall standing along
+  the line (a cookie cutter).
 - **Tilted**: the shape's whole drawing plane is tilted about its middle,
   as if it were drawn on a slanted plane. It keeps its true shape: a
   tilted hole stays round and its floor is square to it (a pen hole
@@ -287,9 +289,9 @@ shapes overlap the later one wins), and a "More" section:
   lowers the shape so it stands square on the surface of the part under
   its middle. Draw a circle from above over a sloping roof, press it, and
   the pipe stands square on the slope. The number is how far inside the
-  part the shape's plane lies. To bore a pipe that stands this way, give
-  the hole the same Tilted and Below the face numbers as the pipe and let
-  it start above the face by the pipe's height.
+  part the shape's plane lies. A hole drawn over a pipe that
+  stands this way goes into the pipe's top, along it, with the same
+  button.
 - **Changes into**: a second shape it changes into along its height or
   depth: square to round, wide to narrow, or narrow to wide. A third
   shape can be passed halfway (a belly, a waist). The three are joined

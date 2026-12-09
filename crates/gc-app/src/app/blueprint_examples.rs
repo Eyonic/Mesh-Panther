@@ -155,6 +155,12 @@ impl Maker {
         self
     }
 
+    /// A bar that is higher (or flatter) than it is thick.
+    fn tall(&mut self, high: f32) -> &mut Self {
+        self.0.selected_detail_mut().expect("a bar is selected").more.sweep_tall = high;
+        self
+    }
+
     /// "A bar along the line" under More.
     fn bar(&mut self, thick: f32) -> &mut Self {
         self.0.selected_detail_mut().expect("a bump or pocket is selected").more.sweep = thick;
@@ -185,9 +191,9 @@ impl Maker {
     /// Stand the last shape square on the surface under its middle.
     fn stand(&mut self) -> &mut Self {
         let last = self.0.bp.details.len() - 1;
-        if let Some((tilt, sink)) = gc_blueprint::stand_on(&self.0.bp, last) {
-            self.0.bp.details[last].more.tilt = tilt;
-            self.0.bp.details[last].more.sink = sink;
+        if let Some((tilt, sink, lift)) = gc_blueprint::stand_on(&self.0.bp, last) {
+            let more = &mut self.0.bp.details[last].more;
+            (more.tilt, more.sink, more.lift) = (tilt, sink, lift);
         }
         self
     }
@@ -269,7 +275,7 @@ impl Maker {
 }
 
 /// The names of the examples, easiest first.
-pub const NAMES: [&str; 114] = [
+pub const NAMES: [&str; 115] = [
     "key tag",
     "washer",
     "coaster",
@@ -384,6 +390,7 @@ pub const NAMES: [&str; 114] = [
     "vase",
     "pen rest",
     "roof vent",
+    "cookie cutter",
 ];
 
 /// The example with that name.
@@ -2489,15 +2496,23 @@ pub fn make(name: &str) -> Option<Session> {
             m.outside(Basic::Box);
             m.0.bp.front.loops[0] = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 0.25], [0.0, 1.0]];
             m.circle([45.0, 30.0], 24.0).depth(16.0, false).stand();
-            // (The bore lies in the pipe's own plane and begins at its top.)
-            let like = m.0.bp.details.last().expect("the pipe").more.clone();
-            m.circle([45.0, 30.0], 18.0).depth(-60.0, false).above(16.0);
-            let bore = m.0.bp.details.last_mut().expect("the bore");
-            (bore.more.tilt, bore.more.sink) = (like.tilt, like.sink);
+            m.circle([45.0, 30.0], 18.0).depth(-60.0, false).stand();
             m.draw(Basic::Box, [12.0, 10.0], [22.0, 20.0]).depth(6.0, false).stand();
             m.draw(Basic::Box, [68.0, 40.0], [78.0, 50.0]).depth(6.0, false).stand();
             m.done()
         }
+        // Nothing but walls along lines: a star-shaped cutter 1.2 mm
+        // thick and 18 mm high with a wider flat band as its grip.
+        "cookie cutter" => Maker::new(name, 80.0, 80.0, 0.6)
+            .outside(Basic::Circle)
+            .draw(Basic::Star, [6.0, 6.0], [74.0, 74.0])
+            .depth(-5.0, false)
+            .draw(Basic::Star, [4.0, 4.0], [76.0, 76.0])
+            .depth(9.0, false)
+            .bar(1.2)
+            .tall(18.0)
+            .square()
+            .done(),
         _ => return None,
     };
     Some(s)

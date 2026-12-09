@@ -357,9 +357,10 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
     // Room for what sticks out of each face.
     let mut lo = [0.0f32; 3];
     let mut hi = [bp.width, bp.depth, bp.height];
-    for d in details.iter().filter(|d| d.raise + d.more.sweep / 2.0 > 0.0) {
+    for d in details.iter().filter(|d| d.raise + d.more.sweep.max(d.more.sweep_tall) / 2.0 > 0.0) {
         // (A swept bar reaches half its thickness further.)
-        let mut reach = d.raise + d.more.sweep.max(0.0) / 2.0;
+        let mut reach = d.raise
+            + if d.more.sweep > 0.0 { d.more.sweep.max(d.more.sweep_tall) / 2.0 } else { 0.0 };
         if d.more.tilt != [0.0; 2] {
             // (Tilted, one side of its top stands higher.)
             let size = bp.view_size(bp.face_of(d));
@@ -633,6 +634,7 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                     top,
                     sweep: d.more.sweep.max(0.0),
                     square: d.more.sweep_square,
+                    tall: if d.more.sweep_tall > 0.0 { d.more.sweep_tall } else { d.more.sweep.max(0.0) },
                     mid: (d.more.mid.len() >= 3 && d.more.top.len() >= 3).then(|| {
                         let size = bp.view_size(view);
                         let mid = crate::tidy::placed(&d.more.mid, &d.outline, size);
@@ -834,11 +836,15 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                                 // A sweep: a round bar along the outline, or
                                 // a groove when it lies in the face.
                                 if extra.sweep > 0.0 {
+                                    let (wide, tall) = (extra.sweep / 2.0, extra.tall / 2.0);
                                     let bar = if extra.square {
-                                        straight.abs().max((beyond - raise).abs())
+                                        (straight.abs() - wide).max((beyond - raise).abs() - tall)
                                     } else {
-                                        (straight * straight + (beyond - raise) * (beyond - raise)).sqrt()
-                                    } - extra.sweep / 2.0;
+                                        // (Round, or an oval when higher or
+                                        // flatter than it is wide.)
+                                        let (a, b) = (straight / wide, (beyond - raise) / tall);
+                                        ((a * a + b * b).sqrt() - 1.0) * wide.min(tall)
+                                    };
                                     f = if *raise > 0.0 { f.min(bar) } else { f.max(-bar) };
                                     continue;
                                 }
@@ -942,7 +948,11 @@ fn shared<T: Sync, U: Send>(items: &[T], make: impl Fn(&T) -> U + Sync) -> Vec<U
 /// For the shape `index` of the part: the tilt and the sink that put it
 /// square on the surface that the steps before it leave under its middle.
 /// A shape drawn from above over a sloping roof then stands on that slope.
-pub fn stand_on(bp: &Blueprint, index: usize) -> Option<([f32; 2], f32)> {
+///
+/// Gives the tilt, how far below the face, and for a pocket how far above
+/// its plane it starts: a pocket over an earlier bump that already stands
+/// tilted goes into the top of that bump along its axis (boring a pipe).
+pub fn stand_on(bp: &Blueprint, index: usize) -> Option<([f32; 2], f32, f32)> {
     let detail = bp.details.get(index)?;
     let view = bp.face_of(detail);
     let size = bp.view_size(view);
@@ -959,6 +969,33 @@ pub fn stand_on(bp: &Blueprint, index: usize) -> Option<([f32; 2], f32)> {
         }
     }
     let centre = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+    if detail.raise < 0.0 {
+        let at = [centre[0] / size[0], centre[1] / size[1]];
+        let inside = |outline: &[crate::Point]| {
+            let mut odd = false;
+            for (i, a) in outline.iter().enumerate() {
+                let b = outline[(i + 1) % outline.len()];
+                if (a[1] > at[1]) != (b[1] > at[1])
+                    && at[0] < a[0] + (at[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0])
+                {
+                    odd = !odd;
+                }
+            }
+            odd
+        };
+        let stands = bp.details[..index].iter().rev().find(|e| {
+            bp.face_of(e) == view
+                && e.raise > 0.0
+                && !e.more.off
+                && e.more.sweep <= 0.0
+                && e.faces().0 == near
+                && (e.more.tilt != [0.0; 2] || e.more.sink != 0.0)
+                && inside(&e.outline)
+        });
+        if let Some(e) = stands {
+            return Some((e.more.tilt, e.more.sink, e.raise));
+        }
+    }
     // A corner of the part as (across, up, out of the face) of the drawing.
     let local = |v: [f32; 3]| -> [f32; 3] {
         let (u, w, out) = match view {
@@ -1002,7 +1039,7 @@ pub fn stand_on(bp: &Blueprint, index: usize) -> Option<([f32; 2], f32)> {
     let length = (du * du + dv * dv + 1.0).sqrt();
     let tilt = [(-du).atan().to_degrees(), (-dv / length).asin().to_degrees()];
     let round = |t: f32| if t.abs() < 0.5 { 0.0 } else { (t * 2.0).round() / 2.0 };
-    Some((tilt.map(round), (-middle * 10.0).round() / 10.0))
+    Some((tilt.map(round), (-middle * 10.0).round() / 10.0, 0.0))
 }
 
 /// The less common options of a detail, ready for the grid.
@@ -1010,6 +1047,8 @@ struct Extra {
     round: f32,
     top: Option<Field2>,
     sweep: f32,
+    /// How high the swept bar is (`sweep` is its width).
+    tall: f32,
     /// The swept bar is square.
     square: bool,
     /// A loft passes this outline halfway.

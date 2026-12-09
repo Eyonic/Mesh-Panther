@@ -2758,7 +2758,7 @@ impl App {
                                             );
                                             if ui
                                                 .button("Stand on the surface")
-                                                .on_hover_text("Tilts and lowers this shape so it stands square on the surface of the part under its middle: a chimney on a sloping roof, a hole square into a slanted face")
+                                                .on_hover_text("Tilts and lowers this shape so it stands square on the surface of the part under its middle: a chimney on a sloping roof, a hole square into a slanted face. A hole over a bump that already stands this way goes into its top, along it")
                                                 .clicked()
                                             {
                                                 stand = Some(i);
@@ -2777,8 +2777,18 @@ impl App {
                                         ui.end_row();
                                         if more.sweep > 0.0 {
                                             ui.label("");
-                                            ui.checkbox(&mut more.sweep_square, "square bar")
-                                                .on_hover_text("The bar (or groove) is square instead of round");
+                                            ui.horizontal(|ui| {
+                                                ui.checkbox(&mut more.sweep_square, "square bar")
+                                                    .on_hover_text("The bar (or groove) is square instead of round");
+                                                ui.add(
+                                                    egui::DragValue::new(&mut more.sweep_tall)
+                                                        .speed(0.1)
+                                                        .range(0.0..=500.0)
+                                                        .suffix(" mm high")
+                                                        .max_decimals(1),
+                                                )
+                                                .on_hover_text("How high the bar is, when that is not the same as its thickness: a flat band, or a thin wall standing along the line. Nothing: as high as it is thick.");
+                                            });
                                             ui.end_row();
                                         }
                                         if dv != View::Top {
@@ -2852,9 +2862,10 @@ impl App {
                     }
                     if let Some(i) = stand {
                         match gc_blueprint::stand_on(&session.bp, i) {
-                            Some((tilt, sink)) => {
+                            Some((tilt, sink, lift)) => {
                                 session.bp.details[i].more.tilt = tilt;
                                 session.bp.details[i].more.sink = sink;
+                                session.bp.details[i].more.lift = lift;
                                 session.outline = None;
                             }
                             // (Nothing of the part under its middle: left as it is.)
