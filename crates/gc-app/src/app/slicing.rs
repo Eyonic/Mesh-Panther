@@ -23,6 +23,8 @@ pub struct SliceSettings {
     pub pattern: u8,
     /// Its own slicer smooths the top.
     pub iron: bool,
+    /// Thinner layers where the outside slopes (own slicer only).
+    pub fine: bool,
 }
 
 impl Default for SliceSettings {
@@ -36,6 +38,7 @@ impl Default for SliceSettings {
             own: false,
             pattern: 0,
             iron: false,
+            fine: false,
         }
     }
 }
@@ -173,6 +176,7 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         own: false,
         pattern: 0,
         iron: false,
+        fine: false,
     }
 }
 
@@ -277,6 +281,7 @@ pub fn slice_own(stl: &[u8], out: &Path, s: SliceSettings, bed: Bed, tail: &str)
         first_layer: s.layer as f64,
         supports: s.supports,
         iron: s.iron,
+        adaptive: s.fine,
         solid_below: number("solid_infill_below_area", base.solid_below).clamp(0.0, 1000.0),
         layer_seconds: number("slowdown_below_layer_time", base.layer_seconds).clamp(0.0, 60.0),
         pattern: [gc_slice::Pattern::Lines, gc_slice::Pattern::Grid, gc_slice::Pattern::Triangles, gc_slice::Pattern::Gyroid]
@@ -330,6 +335,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
         match word.as_str() {
             "supports" => s.supports = true,
             "smooth" => s.iron = true,
+            "fine" => s.fine = true,
             "lines" => s.pattern = 0,
             "squares" => s.pattern = 1,
             "triangles" => s.pattern = 2,
@@ -503,6 +509,9 @@ pub fn settings_ui(
         });
         ui.checkbox(&mut s.iron, "Smooth the top").on_hover_text(
             "The nozzle goes over the top of the part once more with a trickle of plastic (ironing). Takes extra time.",
+        );
+        ui.checkbox(&mut s.fine, "Finer layers on slopes").on_hover_text(
+            "Where the outside of the part slopes or curves, the layers are made thinner so the steps show less. Straight walls keep the usual layer height.",
         );
     }
     if overhang > 15.0 && !s.supports {

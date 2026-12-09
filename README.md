@@ -586,6 +586,8 @@ What it does:
   a wall hangs out over the layer below;
 - one line down the middle where the part, or the room between two
   walls, is too thin for a wall on each side;
+- finer layers where the outside slopes or curves, if you tick
+  "Finer layers on slopes"
 - closed layers on top and below, and the top smoothed once more on
   request (ironing);
 - small layers printed slower, so they have time to cool;
@@ -605,7 +607,7 @@ more than one material, short ways round instead of across the part. It has not
 been proven on a real print yet, so PrusaSlicer stays the standard.
 
 From a terminal, with your printer profile: `gcode-cad --slice part.stl
-part.gcode [20%] [supports] [smooth] [lines|squares|triangles|gyroid]`.
+part.gcode [20%] [supports] [smooth] [fine] [lines|squares|triangles|gyroid]`.
 
 Two tools to judge what it makes, both in `crates/gc-slice/examples`:
 
