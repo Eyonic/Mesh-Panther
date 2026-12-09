@@ -1599,7 +1599,10 @@ impl App {
             return;
         };
         let coarse =
-            session.drag.is_some() || session.drag_whole.is_some() || session.drag_multi.is_some();
+            session.drag.is_some()
+                || session.drag_whole.is_some()
+                || session.drag_multi.is_some()
+                || session.shaping.is_some();
         if session
             .built
             .as_ref()
@@ -1607,7 +1610,7 @@ impl App {
         {
             return;
         }
-        let cell = gc_blueprint::auto_cell(&session.bp) * if coarse { 2.0 } else { 1.0 };
+        let cell = gc_blueprint::auto_cell(&session.bp) * if coarse { 3.0 } else { 1.0 };
         session.mesh = gc_blueprint::build(&session.bp, cell);
         session.overhang = session.mesh.overhang_area();
         session.built = Some((session.bp.clone(), coarse));

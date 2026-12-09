@@ -335,7 +335,7 @@ impl Field2 {
 /// Grid step used when the caller passes 0: fine enough to look smooth,
 /// coarse enough to rebuild while a point is being dragged.
 pub fn auto_cell(bp: &Blueprint) -> f32 {
-    (bp.width.max(bp.depth).max(bp.height) / 150.0).clamp(0.15, 4.0)
+    (bp.width.max(bp.depth).max(bp.height) / 280.0).clamp(0.15, 4.0)
 }
 
 /// Build the solid. `cell` is the grid step in mm (0 picks one); smaller is

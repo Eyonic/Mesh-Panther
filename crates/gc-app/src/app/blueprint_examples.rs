@@ -150,7 +150,7 @@ impl Maker {
 }
 
 /// The names of the examples, easiest first.
-pub const NAMES: [&str; 80] = [
+pub const NAMES: [&str; 81] = [
     "key tag",
     "washer",
     "coaster",
@@ -231,6 +231,7 @@ pub const NAMES: [&str; 80] = [
     "tool tray",
     "chess rook",
     "drone arm",
+    "engine block",
 ];
 
 /// The example with that name.
@@ -1668,6 +1669,97 @@ pub fn make(name: &str) -> Option<Session> {
             .draw(Basic::Slot, [44.0, 19.0], [150.0, 25.0])
             .depth(-3.0, false)
             .face(1)
+            .done(),
+        // Everything at once: all three drawings, all six faces, holes
+        // across and inside, posts in pockets, frames, gears, round corners.
+        "engine block" => Maker::new(name, 200.0, 120.0, 140.0)
+            // Four cylinders, 43 mm apart (set with the measure tool).
+            .circle([35.5, 60.0], 40.0)
+            .depth(-110.0, false)
+            .circle([70.0, 60.0], 40.0)
+            .depth(-110.0, false)
+            .apart(1, 43.0)
+            .circle([110.0, 60.0], 40.0)
+            .depth(-110.0, false)
+            .apart(1, 43.0)
+            .circle([150.0, 60.0], 40.0)
+            .depth(-110.0, false)
+            .apart(1, 43.0)
+            // Head bolts, water passages, and holes in the sump flange.
+            .circle([14.0, 22.0], 6.0)
+            .depth(-25.0, false)
+            .grid(5, 2, [43.0, 76.0])
+            .draw(Basic::Oval, [31.5, 29.0], [39.5, 37.0])
+            .depth(-60.0, false)
+            .grid(4, 2, [43.0, 54.0])
+            .circle([5.0, 20.0], 5.0)
+            .grid(1, 3, [0.0, 40.0])
+            .circle([195.0, 20.0], 5.0)
+            .grid(1, 3, [0.0, 40.0])
+            // The crankcase, hollow from underneath, with the bearing webs
+            // left standing in it.
+            .draw(Basic::Box, [14.0, 18.0], [186.0, 102.0])
+            .round(8.0)
+            .depth(-62.0, false)
+            .face(1)
+            .draw(Basic::Box, [54.0, 18.0], [60.0, 102.0])
+            .depth(-10.0, false)
+            .face(1)
+            .pin()
+            .grid(3, 1, [43.0, 0.0])
+            // The long sides: a flange at the bottom, ribs, core plugs,
+            // engine mounts, all the same on the front and the back.
+            .view(View::Front)
+            .outline(&[
+                [0.0, 0.0], [200.0, 0.0], [200.0, 10.0], [190.0, 10.0], [190.0, 140.0],
+                [10.0, 140.0], [10.0, 10.0], [0.0, 10.0],
+            ])
+            .draw(Basic::Box, [55.0, 14.0], [59.0, 134.0])
+            .depth(3.0, true)
+            .grid(3, 1, [43.0, 0.0])
+            .circle([35.5, 100.0], 24.0)
+            .depth(-3.0, true)
+            .grid(4, 1, [43.0, 0.0])
+            .circle([35.5, 100.0], 18.0)
+            .depth(-1.5, true)
+            .pin()
+            .grid(4, 1, [43.0, 0.0])
+            .draw(Basic::Box, [22.0, 36.0], [50.0, 64.0])
+            .round(6.0)
+            .depth(8.0, true)
+            .circle([36.0, 50.0], 9.0)
+            .depth(-14.0, true)
+            // The oil filter seat on the front: a boss, a dish in it, a
+            // stud in the dish.
+            .circle([150.0, 44.0], 40.0)
+            .depth(10.0, false)
+            .circle([150.0, 44.0], 28.0)
+            .depth(4.0, false)
+            .circle([150.0, 44.0], 10.0)
+            .depth(10.0, false)
+            // The ends. The crank bore goes right through, along the block.
+            .view(View::Side)
+            .circle([60.0, 34.0], 46.0)
+            // On the right: the timing gears, and an oil gallery that begins
+            // inside the wall and runs the length of the block.
+            .draw(Basic::Gear, [26.0, 0.0], [94.0, 68.0])
+            .depth(6.0, false)
+            .draw(Basic::Gear, [39.0, 66.0], [81.0, 108.0])
+            .depth(6.0, false)
+            .circle([60.0, 87.0], 12.0)
+            .depth(-12.0, false)
+            .circle([16.0, 70.0], 6.0)
+            .depth(-188.0, false)
+            .from(12.0)
+            // On the left: the flywheel housing ring with its bolt holes.
+            .circle([60.0, 50.0], 100.0)
+            .depth(9.0, false)
+            .face(1)
+            .frame(9.0)
+            .circle([60.0, 95.5], 5.0)
+            .depth(-8.0, false)
+            .face(1)
+            .ring(10, [60.0, 50.0])
             .done(),
         _ => return None,
     };

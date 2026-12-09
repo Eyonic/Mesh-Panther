@@ -212,7 +212,7 @@ drawing works like a drawing program: the pointer, one shape icon with all
 shapes behind it, the measure tool (click two things, type the distance),
 copies in rows and in a ring, a mirrored copy, extrude (a shape that
 sticks out, on one face or both) and hole depth (a hole that goes only
-part-way in). **New part → Drawn examples** has eighty parts made this
+part-way in). **New part → Drawn examples** has eighty-one parts made this
 way; `gcode-cad new:drawing:flange` opens one directly.
 
 ![Twenty drawn parts](docs/img/drawn-examples.png)
@@ -231,6 +231,13 @@ Twenty more, harder again: round parts with holes across them, frames and
 rings, posts standing in pockets, features on all six faces.
 
 ![Twenty harder drawn parts](docs/img/drawn-examples-4.png)
+
+The last one, the engine block, uses everything at once: all three
+drawings, all six faces, a bore right through, an oil gallery that begins
+inside a wall, webs standing in the crankcase, gears, a ring and a boss
+with a dish and a stud in it.
+
+![The engine block](docs/img/engine-block.png)
 
 ### Resizing and round corners
 
