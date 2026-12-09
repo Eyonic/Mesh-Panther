@@ -731,7 +731,11 @@ fn the_less_common_options_of_a_detail() {
     let ring = (1.0 - std::f64::consts::FRAC_PI_4) * 9.0 * std::f64::consts::TAU * 7.33;
     assert!((post - round - ring).abs() < ring * 0.25, "{} {ring}", post - round);
     // A loft from the 16 mm circle to an 8 mm one: a cone frustum.
-    let top = tidy::circle_at([20.0, 20.0], 4.0, size);
+    let top = tidy::within(
+        &tidy::circle_at([20.0, 20.0], 4.0, size),
+        &tidy::circle_at([20.0, 20.0], 8.0, size),
+        size,
+    );
     let loft = with(8.0, More { top, ..Default::default() }).volume() - plain;
     let frustum = std::f64::consts::PI * 8.0 / 3.0 * (64.0 + 32.0 + 16.0);
     assert!((loft - frustum).abs() < frustum * 0.06, "{loft} {frustum}");
@@ -753,6 +757,26 @@ fn the_less_common_options_of_a_detail() {
         sum / n
     };
     assert!((top_middle - 24.6).abs() < 0.5, "{top_middle}");
+    // A pocket that starts on top of the post: a cup with 2 mm walls and
+    // a 3 mm floor.
+    let mut cup = block.clone();
+    for (r, raise, lift) in [(8.0, 8.0, 0.0), (6.0, -5.0, 8.0)] {
+        cup.details.push(Detail {
+            outline: tidy::circle_at([20.0, 20.0], r, size),
+            raise,
+            both: false,
+            far: false,
+            pin: false,
+            start: 0.0,
+            slant: 0.0,
+            more: More { lift, ..Default::default() },
+            view: Some(View::Top),
+        });
+    }
+    let cup = build(&cup, 0.4);
+    assert!(is_closed(&cup));
+    let inside = std::f64::consts::PI * 36.0 * 5.0;
+    assert!((plain + post - cup.volume() - inside).abs() < inside * 0.06, "{}", plain + post - cup.volume());
     // A hole drilled at that angle comes out 2.9 mm (half of 10 tan 30) off.
     let hole = with(-10.0, More { lean: [30.0, 0.0], ..Default::default() });
     assert!((plain - hole.volume() - std::f64::consts::PI * 64.0 * 10.0).abs() < 100.0);

@@ -257,12 +257,39 @@ pocket a casting lets go of.
 
 The edges can also be cut flat (a chamfer) instead of rounded.
 
-### Starting from an STL file
+### More for each bump or pocket
 
-Open an STL file (File, Open, or as the program's argument) and it
-becomes the body of a new part: draw holes, bumps and pockets on it, round
-or hollow it, and slice it like any other part. The saved part remembers
-where the STL file is; it does not copy it.
+Every bump and pocket in the list has an "on" tick (off: it stays in the
+drawing but is left out of the part), "earlier" and "later" buttons (where
+shapes overlap the later one wins), and a "More" section:
+
+- **Round its edge**: the top edge of a bump or the edge around the floor
+  of a pocket. As much as it is high it makes a dome or a bowl.
+- **Leaning**: it leans by so many degrees as it leaves the face. A hole
+  drilled at an angle, a leaning leg. Copies in a ring each lean their
+  own way; mirrored copies lean the other way.
+- **A bar along the line**: instead of a filled shape, a round bar that
+  follows the outline (a rim, a ring around a tower). In a pocket it is a
+  groove.
+- **Changes into**: a second shape it changes into along its height or
+  depth: square to round, wide to narrow, or narrow to wide.
+- **Starts above the face**: a pocket cut into the top of a bump, such as
+  the inside of a cup.
+- **Turn it**: turn the shape in its drawing by any angle.
+
+![The More section, on a part that uses it](docs/img/more-options.png)
+
+Twenty parts made with these:
+
+![Twenty parts with leaning, changing and swept shapes](docs/img/drawn-examples-5.png)
+
+### Starting from an STL or STEP file
+
+Open an STL or STEP file (File, Open, or as the program's argument) and
+it becomes the body of a new part: draw holes, bumps and pockets on it,
+round or hollow it, and slice it like any other part. Its outline is shown
+in the three drawings to draw on. The saved part remembers where the file
+is; it does not copy it. STEP sizes are read as millimetres.
 
 ![An STL file opened as a part](docs/img/stl-import.png)
 

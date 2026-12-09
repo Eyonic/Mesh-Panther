@@ -508,26 +508,32 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
             View::Top => ([ox, oy], nx, ny),
             View::Side => ([oy, oz], ny, nz),
         };
-        let detail_fields: Vec<(Field2, View, f32, (bool, bool), bool, f32, f32, Extra)> = details
+        let used: Vec<&crate::Detail> = details
             .iter()
             .filter(|d| d.raise != 0.0 || overlapped(d) || d.more.sweep > 0.0)
-            .map(|d| {
+            .collect();
+        let bp_ref = &bp;
+        let detail_fields: Vec<(Field2, View, f32, (bool, bool), bool, f32, f32, Extra)> =
+            shared(&used, |d| {
+                let bp = bp_ref;
                 let view = bp.face_of(d);
                 let (origin, na, nb) = grid(view);
                 let field =
                     Field2::new(&[d.outline.clone()], bp.view_size(view), cell, origin, na, nb);
                 let top = (d.more.top.len() >= 3).then(|| {
-                    Field2::new(&[d.more.top.clone()], bp.view_size(view), cell, origin, na, nb)
+                    let size = bp.view_size(view);
+                    let top = crate::tidy::placed(&d.more.top, &d.outline, size);
+                    Field2::new(&[top], size, cell, origin, na, nb)
                 });
                 let extra = Extra {
                     round: d.more.round.clamp(0.0, d.raise.abs()),
                     top,
                     sweep: d.more.sweep.max(0.0),
+                    lift: if d.raise < 0.0 { d.more.lift.max(0.0) } else { 0.0 },
                     lean: d.more.lean.map(|a| a.clamp(-75.0, 75.0).to_radians().tan() / cell),
                 };
                 (field, view, d.raise, d.faces(), d.pin, if d.raise < 0.0 { d.start.max(0.0) } else { 0.0 }, d.slant.clamp(0.0, 80.0).to_radians().tan(), extra)
-            })
-            .collect();
+            });
         // The holes of a drawing go through the bumps drawn in it too.
         let drilled: Vec<(View, Field2)> = View::ALL
             .into_iter()
@@ -600,13 +606,21 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
             }
         }
         if !detail_fields.is_empty() || !drilled.is_empty() {
-            for k in 0..nz {
+            // Layer by layer, shared out over the processor's cores.
+            let slab = nx * ny;
+            let per = nz.div_ceil(cores()).max(1);
+            let (detail_fields, drilled, below, bp) = (&detail_fields, &drilled, &below, &bp);
+            std::thread::scope(|scope| {
+            for (group, part) in field.chunks_mut(per * slab).enumerate() {
+            scope.spawn(move || {
+            for (dk, layer) in part.chunks_mut(slab).enumerate() {
+                let k = group * per + dk;
                 let z = oz + k as f32 * cell;
                 for j in 0..ny {
                     let y = oy + j as f32 * cell;
                     for i in 0..nx {
                         let x = ox + i as f32 * cell;
-                        let mut f = field[(k * ny + j) * nx + i];
+                        let mut f = layer[j * nx + i];
                         let at = |field: &Field2, view: View| match view {
                             View::Front => field.at(i, k),
                             View::Top => field.at(i, j),
@@ -617,7 +631,7 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                         // to its level; a pocket only does when it is marked
                         // as a pin standing in a deeper pocket.
                         let mut lowest = [0.0f32; 6];
-                        for (detail, view, raise, (near, far), pin, start, slant, extra) in &detail_fields {
+                        for (detail, view, raise, (near, far), pin, start, slant, extra) in detail_fields {
                             let upright = at(detail, *view);
                             let place = match view {
                                 View::Front => (i as f32, k as f32),
@@ -637,6 +651,9 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                             {
                                 // Slanted sides: the outline shrinks the
                                 // further out (a bump) or in (a pocket).
+                                // (A pocket in the top of a bump is measured
+                                // from up there.)
+                                let beyond = beyond - extra.lift;
                                 // Leaning: looked up where it has shifted to.
                                 let leaning = extra.lean != [0.0; 2];
                                 let shifted = (
@@ -720,13 +737,16 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                                 }
                             }
                         }
-                        for (view, holes) in &drilled {
+                        for (view, holes) in drilled {
                             f = f.max(-at(holes, *view));
                         }
-                        field[(k * ny + j) * nx + i] = f;
+                        layer[j * nx + i] = f;
                     }
                 }
             }
+            });
+            }
+            });
         }
     }
     if bp.shell > 0.0 {
@@ -735,11 +755,34 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
     surface(&field, [nx, ny, nz], cell, origin)
 }
 
+/// How many threads the heavy loops are shared over.
+fn cores() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get()).min(32)
+}
+
+/// `make` of every item, in order, worked out on several cores at once.
+fn shared<T: Sync, U: Send>(items: &[T], make: impl Fn(&T) -> U + Sync) -> Vec<U> {
+    let per = items.len().div_ceil(cores()).max(1);
+    let make = &make;
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = items
+            .chunks(per)
+            .map(|part| scope.spawn(move || part.iter().map(make).collect::<Vec<U>>()))
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|w| w.join().expect("a worker stopped"))
+            .collect()
+    })
+}
+
 /// The less common options of a detail, ready for the grid.
 struct Extra {
     round: f32,
     top: Option<Field2>,
     sweep: f32,
+    /// A pocket begins this far above the face.
+    lift: f32,
     /// Grid steps it shifts per mm out of the face.
     lean: [f32; 2],
 }
@@ -796,46 +839,11 @@ fn round_edges(
     // How far each node near the shrunk part is from it.
     // (A corner of three faces is the furthest a rounded spot can be.)
     let reach = r * (corner + 0.1) + 1.5 * cell;
-    let span = (reach / cell).ceil() as isize;
     let mut far = vec![f32::MAX; field.len()];
     // Each seed is a spot on the shrunk part's surface with the way the
     // surface faces there: right above it the distance is measured to the
     // surface, not to the spot, so flat faces come back exactly flat.
-    let mut seed = |p: [f32; 3], n: [f32; 3]| {
-        let base = [p[0].round() as isize, p[1].round() as isize, p[2].round() as isize];
-        for dk in -span..=span {
-            let k = base[2] + dk;
-            if k < 0 || k >= nz as isize {
-                continue;
-            }
-            for dj in -span..=span {
-                let j = base[1] + dj;
-                if j < 0 || j >= ny as isize {
-                    continue;
-                }
-                for di in -span..=span {
-                    let i = base[0] + di;
-                    if i < 0 || i >= nx as isize {
-                        continue;
-                    }
-                    let v = [i as f32 - p[0], j as f32 - p[1], k as f32 - p[2]];
-                    let square = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
-                    let up = v[0] * n[0] + v[1] * n[1] + v[2] * n[2];
-                    let d = if up > 0.0 && square - up * up <= 0.6 {
-                        up * cell
-                    } else if flat {
-                        ((v[0] * v[0] + v[1] * v[1]).sqrt() + v[2].abs()) * cell
-                    } else {
-                        square.sqrt() * cell
-                    };
-                    let at = (k as usize * ny + j as usize) * nx + i as usize;
-                    if d < far[at] {
-                        far[at] = d;
-                    }
-                }
-            }
-        }
-    };
+    let mut seeds: Vec<([f32; 3], [f32; 3])> = Vec::new();
     // The surface of the shrunk part, found between neighbouring nodes.
     for k in 0..nz {
         for j in 0..ny {
@@ -862,12 +870,77 @@ fn round_edges(
                         if long > 1e-6 {
                             n = n.map(|c| c / long);
                         }
-                        seed(p, n);
+                        seeds.push((p, n));
                     }
                 }
             }
         }
     }
+    // Every node near the shrunk part learns which seed is nearest. The
+    // nodes right at a seed get it first; from there it is handed on from
+    // neighbour to neighbour, forwards and backwards through the grid, so
+    // the work grows with the number of nodes and not with the radius.
+    let mut nearest = vec![u32::MAX; field.len()];
+    let away = |id: u32, i: usize, j: usize, k: usize| {
+        let (p, n) = &seeds[id as usize];
+        let v = [i as f32 - p[0], j as f32 - p[1], k as f32 - p[2]];
+        let square = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+        let up = v[0] * n[0] + v[1] * n[1] + v[2] * n[2];
+        if up > 0.0 && square - up * up <= 0.6 {
+            up * cell
+        } else if flat {
+            ((v[0] * v[0] + v[1] * v[1]).sqrt() + v[2].abs()) * cell
+        } else {
+            square.sqrt() * cell
+        }
+    };
+    let around = |c: usize, n: usize| c.saturating_sub(1)..=(c + 1).min(n - 1);
+    for (id, (p, _)) in seeds.iter().enumerate() {
+        let base = [0, 1, 2].map(|a| p[a].round().max(0.0) as usize);
+        for k in around(base[2].min(nz - 1), nz) {
+            for j in around(base[1].min(ny - 1), ny) {
+                for i in around(base[0].min(nx - 1), nx) {
+                    let at = (k * ny + j) * nx + i;
+                    let d = away(id as u32, i, j, k);
+                    if d < far[at] {
+                        far[at] = d;
+                        nearest[at] = id as u32;
+                    }
+                }
+            }
+        }
+    }
+    for sweep in 0..4 {
+        let mut changed = false;
+        for step in 0..field.len() {
+            let from = if sweep % 2 == 0 { step } else { field.len() - 1 - step };
+            let id = nearest[from];
+            if id == u32::MAX {
+                continue;
+            }
+            let (i, j, k) = (from % nx, from / nx % ny, from / (nx * ny));
+            for nk in around(k, nz) {
+                for nj in around(j, ny) {
+                    for ni in around(i, nx) {
+                        let at = (nk * ny + nj) * nx + ni;
+                        if nearest[at] == id {
+                            continue;
+                        }
+                        let d = away(id, ni, nj, nk);
+                        if d < far[at] && d <= reach {
+                            far[at] = d;
+                            nearest[at] = id;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    drop(nearest);
     for k in 0..nz {
         for j in 0..ny {
             for i in 0..nx {

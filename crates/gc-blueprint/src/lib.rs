@@ -257,6 +257,8 @@ pub struct More {
     pub round: f32,
     /// A second outline it changes into along its height or depth (a
     /// loft): what the top of a bump or the floor of a pocket looks like.
+    /// Given in the box around the outline (see `tidy::within`), so it
+    /// moves, grows and is copied along with it.
     #[serde(default)]
     pub top: Vec<Point>,
     /// Not filled: a round bar of this many mm thick that follows the
@@ -269,6 +271,28 @@ pub struct More {
     /// angle, a leaning post.
     #[serde(default)]
     pub lean: [f32; 2],
+    /// A pocket that begins this many mm above the face: cut into the
+    /// top of a bump that stands there (the inside of a cup).
+    #[serde(default)]
+    pub lift: f32,
+}
+
+impl More {
+    /// For a mirrored copy: what it leans to and changes into, mirrored
+    /// left to right (`x`) and/or bottom to top (`y`).
+    pub fn flip(&mut self, x: bool, y: bool) {
+        for (a, flip) in [x, y].into_iter().enumerate() {
+            if flip {
+                self.lean[a] = -self.lean[a];
+                for p in &mut self.top {
+                    p[a] = 1.0 - p[a];
+                }
+            }
+        }
+        if x != y {
+            self.top.reverse();
+        }
+    }
 }
 
 /// A closed outline on one face that is raised (positive) or sunk

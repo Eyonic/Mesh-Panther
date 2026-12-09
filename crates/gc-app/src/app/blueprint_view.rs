@@ -813,7 +813,33 @@ impl Session {
                     [centre[0] + x * cos - y * sin, centre[1] + x * sin + y * cos]
                 })
                 .collect();
-            added += self.add_copy(view, &turned, detail.as_ref()) as usize;
+            if self.add_copy(view, &turned, detail.as_ref()) {
+                added += 1;
+                let size = self.bp.view_size(view);
+                if let (Some(like), Some(copy)) = (&detail, self.bp.details.last_mut()) {
+                    // What it leans to and changes into turns along.
+                    let [a, b] = like.more.lean.map(|d| d.to_radians().tan());
+                    copy.more.lean = [a * cos - b * sin, a * sin + b * cos].map(|t| t.atan().to_degrees());
+                    if !like.more.top.is_empty() {
+                        let top = gc_blueprint::tidy::placed(&like.more.top, &like.outline, size);
+                        let degrees = i as f32 * 360.0 / count as f32;
+                        let around: Vec<[f32; 2]> = {
+                            let (lo, hi) = gc_blueprint::tidy::box_mm(&like.outline, size);
+                            let c = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+                            let (lo, hi) = gc_blueprint::tidy::box_mm(&copy.outline, size);
+                            let to = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+                            let (sin, cos) = degrees.to_radians().sin_cos();
+                            top.iter()
+                                .map(|p| {
+                                    let (x, y) = (p[0] * size[0] - c[0], p[1] * size[1] - c[1]);
+                                    [(to[0] + x * cos - y * sin) / size[0], (to[1] + x * sin + y * cos) / size[1]]
+                                })
+                                .collect()
+                        };
+                        copy.more.top = gc_blueprint::tidy::within(&around, &copy.outline, size);
+                    }
+                }
+            }
         }
         added
     }
@@ -831,7 +857,11 @@ impl Session {
             .map(|p| if across { [size[0] - p[0], p[1]] } else { [p[0], size[1] - p[1]] })
             .collect();
         flipped.reverse();
-        self.add_copy(view, &flipped, detail.as_ref())
+        let added = self.add_copy(view, &flipped, detail.as_ref());
+        if let (true, Some(_), Some(copy)) = (added, &detail, self.bp.details.last_mut()) {
+            copy.more.flip(across, !across);
+        }
+        added
     }
 
     /// Mirrored copies in the three other corners of the drawing.
@@ -855,7 +885,11 @@ impl Session {
             if fx != fy {
                 copy.reverse();
             }
-            all &= self.add_copy(view, &copy, detail.as_ref());
+            let added = self.add_copy(view, &copy, detail.as_ref());
+            if let (true, Some(_), Some(copy)) = (added, &detail, self.bp.details.last_mut()) {
+                copy.more.flip(fx, fy);
+            }
+            all &= added;
         }
         all
     }
@@ -1799,9 +1833,14 @@ impl App {
             (self.bed.min[1] + self.bed.max[1]) / 2.0,
         ];
         let half = [session.bp.width / 2.0, session.bp.depth / 2.0];
+        // As high (and as far below the face) as its bumps reach.
+        let (low, high) = session
+            .mesh
+            .bounds()
+            .map_or((0.0, session.bp.height), |(lo, hi)| (lo[2].min(0.0), hi[2].max(session.bp.height)));
         Some((
-            glam::Vec3::new(centre[0] - half[0], centre[1] - half[1], 0.0),
-            glam::Vec3::new(centre[0] + half[0], centre[1] + half[1], session.bp.height),
+            glam::Vec3::new(centre[0] - half[0], centre[1] - half[1], low),
+            glam::Vec3::new(centre[0] + half[0], centre[1] + half[1], high),
         ))
     }
 
@@ -2545,6 +2584,18 @@ impl App {
                                                 .max_decimals(1),
                                         );
                                         ui.end_row();
+                                        if detail.raise < 0.0 {
+                                            ui.label("Starts above the face")
+                                                .on_hover_text("For a pocket in the top of a bump (the inside of a cup): how high above the face it begins. Its depth is counted down from there.");
+                                            ui.add(
+                                                egui::DragValue::new(&mut more.lift)
+                                                    .speed(0.5)
+                                                    .range(0.0..=500.0)
+                                                    .suffix(" mm")
+                                                    .max_decimals(1),
+                                            );
+                                            ui.end_row();
+                                        }
                                         ui.label("Turn it");
                                         let mut turn = 0.0f32;
                                         if ui
@@ -2552,10 +2603,9 @@ impl App {
                                             .on_hover_text("Drag to turn the shape, or type an angle to turn it that much")
                                             .changed()
                                         {
+                                            let top = tidy::placed(&more.top, &detail.outline, size);
                                             detail.outline = tidy::turned(&detail.outline, turn, size);
-                                            if !more.top.is_empty() {
-                                                more.top = tidy::turned(&more.top, turn, size);
-                                            }
+                                            more.top = tidy::within(&tidy::turned(&top, turn, size), &detail.outline, size);
                                         }
                                         ui.end_row();
                                     });
@@ -2564,12 +2614,13 @@ impl App {
                                         .on_hover_text("Pick a shape: the bump or pocket changes smoothly from its outline into that shape (square to round, wide to narrow)");
                                     let (lo, hi) = tidy::box_mm(&detail.outline, size);
                                     let (w, h) = (hi[0] - lo[0], hi[1] - lo[1]);
-                                    let mut share = if more.top.is_empty() {
-                                        50.0
-                                    } else {
-                                        let (tl, th) = tidy::box_mm(&more.top, size);
-                                        ((th[0] - tl[0]) / w.max(1e-3) * 100.0).round()
+                                    let across = |top: &[[f32; 2]]| {
+                                        let lo = top.iter().map(|p| p[0]).fold(f32::MAX, f32::min);
+                                        let hi = top.iter().map(|p| p[0]).fold(f32::MIN, f32::max);
+                                        ((hi - lo) * 100.0).round().max(1.0)
                                     };
+                                    let mut share = if more.top.is_empty() { 50.0 } else { across(&more.top) };
+                                    let was = share;
                                     let picked = palette(ui, "Changes into a");
                                     ui.horizontal(|ui| {
                                         let sized = !more.top.is_empty()
@@ -2582,12 +2633,9 @@ impl App {
                                                 )
                                                 .changed();
                                         if sized {
-                                            more.top = tidy::resized(
-                                                &more.top,
-                                                w * share / 100.0,
-                                                h * share / 100.0,
-                                                size,
-                                            );
+                                            for p in &mut more.top {
+                                                *p = [0, 1].map(|a| 0.5 + (p[a] - 0.5) * share / was);
+                                            }
                                         }
                                         if !more.top.is_empty() && ui.button("nothing").clicked() {
                                             more.top.clear();
@@ -2596,12 +2644,24 @@ impl App {
                                     if let Some(kind) = picked {
                                         let c = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
                                         let half = [w * share / 200.0, h * share / 200.0];
-                                        more.top = tidy::basic(
-                                            kind,
-                                            [c[0] - half[0], c[1] - half[1]],
-                                            [c[0] + half[0], c[1] + half[1]],
-                                            size,
+                                        // (Drawn in a roomy drawing, so a top wider
+                                        // than the shape is not cut off.)
+                                        let room = [w.max(h) * 8.0; 2];
+                                        let mid = [room[0] / 2.0, room[1] / 2.0];
+                                        let frame = tidy::basic(
+                                            tidy::Basic::Box,
+                                            [mid[0] - w / 2.0, mid[1] - h / 2.0],
+                                            [mid[0] + w / 2.0, mid[1] + h / 2.0],
+                                            room,
                                         );
+                                        let top = tidy::basic(
+                                            kind,
+                                            [mid[0] - half[0], mid[1] - half[1]],
+                                            [mid[0] + half[0], mid[1] + half[1]],
+                                            room,
+                                        );
+                                        let _ = c;
+                                        more.top = tidy::within(&top, &frame, room);
                                     }
                                 });
                             });

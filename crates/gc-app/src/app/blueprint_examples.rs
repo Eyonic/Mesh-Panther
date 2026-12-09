@@ -131,13 +131,20 @@ impl Maker {
         let (lo, hi) = gc_blueprint::tidy::box_mm(&d.outline, size);
         let c = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
         let half = [(hi[0] - lo[0]) * share / 200.0, (hi[1] - lo[1]) * share / 200.0];
-        d.more.top = gc_blueprint::tidy::basic(kind, [c[0] - half[0], c[1] - half[1]], [c[0] + half[0], c[1] + half[1]], size);
+        let top = gc_blueprint::tidy::basic(kind, [c[0] - half[0], c[1] - half[1]], [c[0] + half[0], c[1] + half[1]], size);
+        d.more.top = gc_blueprint::tidy::within(&top, &d.outline, size);
         self
     }
 
     /// "A bar along the line" under More.
     fn bar(&mut self, thick: f32) -> &mut Self {
         self.0.selected_detail_mut().expect("a bump or pocket is selected").more.sweep = thick;
+        self
+    }
+
+    /// "Starts above the face" under More: a pocket in the top of a bump.
+    fn above(&mut self, lift: f32) -> &mut Self {
+        self.0.selected_detail_mut().expect("a pocket is selected").more.lift = lift;
         self
     }
 
@@ -152,7 +159,9 @@ impl Maker {
         let view = self.0.shown;
         let size = self.0.bp.view_size(view);
         let d = self.0.selected_detail_mut().expect("a bump or pocket is selected");
+        let top = gc_blueprint::tidy::placed(&d.more.top, &d.outline, size);
         d.outline = gc_blueprint::tidy::turned(&d.outline, degrees, size);
+        d.more.top = gc_blueprint::tidy::within(&gc_blueprint::tidy::turned(&top, degrees, size), &d.outline, size);
         self
     }
 
@@ -211,7 +220,7 @@ impl Maker {
 }
 
 /// The names of the examples, easiest first.
-pub const NAMES: [&str; 88] = [
+pub const NAMES: [&str; 108] = [
     "key tag",
     "washer",
     "coaster",
@@ -300,6 +309,26 @@ pub const NAMES: [&str; 88] = [
     "countersunk plate",
     "pyramid award",
     "lamp foot",
+    "stool",
+    "pen holder",
+    "paint palette",
+    "hopper",
+    "gamepad face",
+    "hip roof house",
+    "valve wheel",
+    "chocolate mould",
+    "horn bezel",
+    "brush stand",
+    "pip dice",
+    "toy boat",
+    "turbine wheel",
+    "citrus juicer",
+    "draining dish",
+    "lighthouse",
+    "watering rose",
+    "bearing housing",
+    "crown",
+    "goblet",
 ];
 
 /// The example with that name.
@@ -1902,6 +1931,364 @@ pub fn make(name: &str) -> Option<Session> {
             .lean(20.0, 20.0)
             .edge(2.0)
             .done(),
+
+        // Printed seat down: four legs that lean outwards, each copy
+        // leaning its own way, tied together by a ring.
+        "stool" => Maker::new(name, 120.0, 120.0, 8.0)
+            .outside(Basic::Circle)
+            .finish(2.0, 0.0, false)
+            .circle([60.0, 28.0], 14.0)
+            .depth(70.0, false)
+            .lean(0.0, -12.0)
+            .edge(4.0)
+            .ring(4, [60.0, 60.0])
+            .circle([60.0, 60.0], 82.0)
+            .depth(42.0, false)
+            .bar(6.0)
+            .done(),
+        // Seven holes drilled at a slant, so the pens fan backwards.
+        "pen holder" => Maker::new(name, 90.0, 60.0, 70.0)
+            .outside(Basic::Rounded)
+            .finish(3.0, 0.0, false)
+            .circle([18.0, 22.0], 13.0)
+            .depth(-60.0, false)
+            .lean(0.0, 10.0)
+            .grid(4, 1, [18.0, 0.0])
+            .circle([27.0, 43.0], 13.0)
+            .depth(-60.0, false)
+            .lean(0.0, 10.0)
+            .grid(3, 1, [18.0, 0.0])
+            .view(View::Front)
+            .draw(Basic::Rounded, [20.0, 22.0], [70.0, 48.0])
+            .depth(-1.5, false)
+            .done(),
+        // Wells with a round floor (their edge rounded as deep as they
+        // are), a mixing tray and a thumb hole.
+        "paint palette" => {
+            let mut m = Maker::new(name, 160.0, 110.0, 10.0);
+            m.outside(Basic::Oval).finish(2.0, 0.0, false);
+            for c in [[40.0, 78.0], [72.0, 90.0], [104.0, 86.0], [130.0, 68.0], [128.0, 38.0]] {
+                m.circle(c, 28.0).depth(-7.0, false).edge(7.0);
+            }
+            m.draw(Basic::Rounded, [50.0, 22.0], [105.0, 62.0])
+                .depth(-4.0, false)
+                .edge(4.0)
+                .draw(Basic::Oval, [18.0, 30.0], [40.0, 52.0])
+                .done()
+        }
+        // A square mouth that changes into a round outlet on the way down.
+        "hopper" => Maker::new(name, 90.0, 90.0, 50.0)
+            .finish(2.0, 0.0, false)
+            .draw(Basic::Box, [8.0, 8.0], [82.0, 82.0])
+            .depth(-42.0, false)
+            .into(Basic::Circle, 22.0)
+            .circle([45.0, 45.0], 14.0)
+            .done(),
+        // Domed buttons, a cross, two sticks that lean apart, a groove
+        // around it all.
+        "gamepad face" => Maker::new(name, 150.0, 80.0, 10.0)
+            .outside(Basic::Rounded)
+            .finish(3.0, 0.0, false)
+            .draw(Basic::Box, [22.0, 34.0], [52.0, 46.0])
+            .depth(3.0, false)
+            .edge(1.5)
+            .draw(Basic::Box, [31.0, 25.0], [43.0, 55.0])
+            .depth(3.0, false)
+            .edge(1.5)
+            .circle([118.0, 53.0], 12.0)
+            .depth(5.0, false)
+            .edge(5.0)
+            .ring(4, [118.0, 40.0])
+            .circle([60.0, 20.0], 16.0)
+            .depth(12.0, false)
+            .edge(6.0)
+            .lean(-10.0, 6.0)
+            .mirror(true)
+            .draw(Basic::Slot, [64.0, 52.0], [72.0, 56.0])
+            .depth(1.5, false)
+            .edge(1.0)
+            .mirror(true)
+            .draw(Basic::Rounded, [6.0, 6.0], [144.0, 74.0])
+            .depth(-0.3, false)
+            .bar(2.0)
+            .done(),
+        // The roof is the whole top changing into a small square; the
+        // chimney stands through it.
+        "hip roof house" => Maker::new(name, 80.0, 60.0, 32.0)
+            .draw(Basic::Box, [0.0, 0.0], [80.0, 60.0])
+            .depth(26.0, false)
+            .into(Basic::Box, 12.0)
+            .draw(Basic::Box, [56.0, 36.0], [66.0, 46.0])
+            .depth(30.0, false)
+            .view(View::Front)
+            .draw(Basic::Box, [34.0, 0.0], [46.0, 22.0])
+            .depth(-2.0, false)
+            .draw(Basic::Box, [10.0, 12.0], [24.0, 24.0])
+            .depth(-2.0, true)
+            .mirror(true)
+            .view(View::Side)
+            .draw(Basic::Box, [22.0, 12.0], [38.0, 24.0])
+            .depth(-2.0, true)
+            .done(),
+        // A rim that is a round bar, a tapered hub with a square hole
+        // turned on its point, and a grip.
+        "valve wheel" => Maker::new(name, 120.0, 120.0, 6.0)
+            .outside(Basic::Circle)
+            .circle([60.0, 91.0], 27.0)
+            .ring(5, [60.0, 60.0])
+            .circle([60.0, 60.0], 108.0)
+            .depth(0.5, false)
+            .bar(11.0)
+            .circle([60.0, 60.0], 30.0)
+            .depth(14.0, false)
+            .into(Basic::Circle, 70.0)
+            .edge(2.0)
+            .draw(Basic::Box, [54.0, 54.0], [66.0, 66.0])
+            .depth(-30.0, false)
+            .turn(45.0)
+            .circle([60.0, 7.0], 11.0)
+            .depth(24.0, false)
+            .edge(5.0)
+            .done(),
+        // Six cavities that narrow towards a rounded floor, so the
+        // chocolates let go; a groove catches what spills.
+        "chocolate mould" => Maker::new(name, 110.0, 80.0, 16.0)
+            .outside(Basic::Rounded)
+            .finish(1.5, 0.0, false)
+            .draw(Basic::Rounded, [10.0, 12.0], [36.0, 36.0])
+            .depth(-11.0, false)
+            .into(Basic::Rounded, 70.0)
+            .edge(3.0)
+            .grid(3, 2, [32.0, 32.0])
+            .draw(Basic::Rounded, [4.0, 4.0], [106.0, 76.0])
+            .depth(-0.2, false)
+            .bar(2.5)
+            .done(),
+        // A horn: a wide round mouth narrowing to the hole, countersunk
+        // screws in the corners, a bead around the mouth.
+        "horn bezel" => Maker::new(name, 100.0, 100.0, 22.0)
+            .outside(Basic::Rounded)
+            .finish(2.0, 0.0, false)
+            .circle([50.0, 50.0], 84.0)
+            .depth(-20.0, false)
+            .into(Basic::Circle, 36.0)
+            .circle([50.0, 50.0], 28.0)
+            .circle([9.0, 9.0], 9.0)
+            .depth(-3.0, false)
+            .slant(45.0)
+            .corners()
+            .circle([9.0, 9.0], 4.0)
+            .corners()
+            .circle([50.0, 50.0], 91.0)
+            .depth(0.3, false)
+            .bar(3.0)
+            .done(),
+        // Three tubes, the outer two leaning apart, each bored along
+        // its own lean.
+        "brush stand" => {
+            let mut m = Maker::new(name, 110.0, 50.0, 6.0);
+            m.outside(Basic::Rounded).finish(1.5, 0.0, false);
+            for (x, lean) in [(30.0, -10.0), (55.0, 0.0), (80.0, 10.0)] {
+                m.circle([x, 25.0], 26.0).depth(60.0, false).lean(lean, 0.0);
+            }
+            for (x, lean) in [(30.0, -10.0), (55.0, 0.0), (80.0, 10.0)] {
+                m.circle([x, 25.0], 20.0).depth(-3.0, false).lean(lean, 0.0);
+            }
+            m.done()
+        }
+        // Twenty-one round-bottomed pips on six faces.
+        "pip dice" => {
+            let mut m = Maker::new(name, 30.0, 30.0, 30.0);
+            m.finish(3.0, 0.0, false);
+            let (a, b, c) = (8.0, 15.0, 22.0);
+            let faces: [(View, u8, &[[f32; 2]]); 6] = [
+                (View::Top, 0, &[[b, b]]),
+                (View::Top, 1, &[[a, a], [a, b], [a, c], [c, a], [c, b], [c, c]]),
+                (View::Front, 0, &[[a, c], [c, a]]),
+                (View::Front, 1, &[[a, a], [a, c], [b, b], [c, a], [c, c]]),
+                (View::Side, 0, &[[a, a], [b, b], [c, c]]),
+                (View::Side, 1, &[[a, a], [a, c], [c, a], [c, c]]),
+            ];
+            for (view, face, pips) in faces {
+                m.view(view);
+                for &pip in pips {
+                    m.circle(pip, 6.0).depth(-2.0, false).edge(2.0).face(face);
+                }
+            }
+            m.view(View::Top).done()
+        }
+        // The hull hangs below the deck and narrows to a rounded
+        // bottom; a cabin, a raked funnel and a rail on top.
+        "toy boat" => Maker::new(name, 130.0, 46.0, 4.0)
+            .outside(Basic::Oval)
+            .draw(Basic::Oval, [0.0, 0.0], [130.0, 46.0])
+            .depth(22.0, false)
+            .face(1)
+            .into(Basic::Oval, 45.0)
+            .edge(4.0)
+            .draw(Basic::Rounded, [40.0, 11.0], [84.0, 35.0])
+            .depth(13.0, false)
+            .edge(3.0)
+            .circle([62.0, 23.0], 10.0)
+            .depth(26.0, false)
+            .lean(-10.0, 0.0)
+            .draw(Basic::Oval, [5.0, 4.0], [125.0, 42.0])
+            .depth(1.5, false)
+            .bar(2.5)
+            .done(),
+        // Twelve vanes that all lean the same way round.
+        "turbine wheel" => Maker::new(name, 100.0, 100.0, 5.0)
+            .outside(Basic::Circle)
+            .draw(Basic::Box, [48.5, 8.0], [51.5, 34.0])
+            .depth(16.0, false)
+            .lean(25.0, 0.0)
+            .ring(12, [50.0, 50.0])
+            .circle([50.0, 50.0], 30.0)
+            .depth(16.0, false)
+            .into(Basic::Circle, 60.0)
+            .edge(2.0)
+            .circle([50.0, 50.0], 10.0)
+            .circle([50.0, 50.0], 93.0)
+            .depth(0.5, false)
+            .bar(5.0)
+            .done(),
+        // A star that changes into a small round tip, in a dish with a
+        // moat, a rim and a pouring notch.
+        "citrus juicer" => Maker::new(name, 130.0, 130.0, 14.0)
+            .outside(Basic::Circle)
+            .finish(2.0, 0.0, false)
+            .circle([65.0, 65.0], 88.0)
+            .depth(-0.5, false)
+            .bar(16.0)
+            .draw(Basic::Star, [35.0, 35.0], [95.0, 95.0])
+            .depth(46.0, false)
+            .into(Basic::Circle, 15.0)
+            .edge(5.0)
+            .circle([65.0, 65.0], 122.0)
+            .depth(1.0, false)
+            .bar(6.0)
+            .draw(Basic::Box, [55.0, 0.0], [75.0, 12.0])
+            .depth(-5.0, false)
+            .done(),
+        // A basin that narrows to a rounded floor, ribs left standing
+        // in it, drain slots between the ribs.
+        "draining dish" => Maker::new(name, 120.0, 85.0, 20.0)
+            .outside(Basic::Rounded)
+            .finish(3.0, 0.0, false)
+            .draw(Basic::Rounded, [8.0, 8.0], [112.0, 77.0])
+            .depth(-12.0, false)
+            .into(Basic::Rounded, 85.0)
+            .edge(4.0)
+            .draw(Basic::Slot, [22.0, 20.0], [28.0, 65.0])
+            .depth(-7.0, false)
+            .pin()
+            .grid(6, 1, [14.0, 0.0])
+            .draw(Basic::Slot, [30.0, 28.0], [34.0, 57.0])
+            .grid(5, 1, [14.0, 0.0])
+            .done(),
+        // A tapering tower with two bands and a gallery ring around it,
+        // and a domed lantern on top.
+        "lighthouse" => Maker::new(name, 90.0, 90.0, 10.0)
+            .outside(Basic::Hexagon)
+            .circle([45.0, 45.0], 44.0)
+            .depth(80.0, false)
+            .into(Basic::Circle, 60.0)
+            .circle([45.0, 45.0], 50.0)
+            .depth(1.0, false)
+            .bar(6.0)
+            .circle([45.0, 45.0], 35.5)
+            .depth(40.0, false)
+            .bar(3.0)
+            .circle([45.0, 45.0], 30.0)
+            .depth(78.0, false)
+            .bar(6.0)
+            .circle([45.0, 45.0], 18.0)
+            .depth(98.0, false)
+            .edge(9.0)
+            .done(),
+        // A dome with twenty-three holes that fan outwards.
+        "watering rose" => Maker::new(name, 80.0, 80.0, 8.0)
+            .outside(Basic::Circle)
+            .circle([40.0, 40.0], 76.0)
+            .depth(12.0, false)
+            .edge(12.0)
+            .circle([40.0, 40.0], 3.0)
+            .depth(-8.0, false)
+            .circle([40.0, 28.0], 3.0)
+            .depth(-8.0, false)
+            .lean(0.0, -20.0)
+            .ring(8, [40.0, 40.0])
+            .circle([40.0, 17.0], 3.0)
+            .depth(-8.0, false)
+            .lean(0.0, -32.0)
+            .ring(14, [40.0, 40.0])
+            .done(),
+        // A bearing housing drawn from the front, filleted where it
+        // meets its foot, with oil grooves and a slanted grease port.
+        "bearing housing" => {
+            let mut profile = vec![[0.0, 0.0], [120.0, 0.0], [120.0, 14.0], [88.0, 14.0]];
+            for step in 0..=24 {
+                let a = std::f32::consts::PI * step as f32 / 24.0;
+                profile.push([60.0 + 28.0 * a.cos(), 40.0 + 28.0 * a.sin()]);
+            }
+            profile.extend([[32.0, 14.0], [0.0, 14.0]]);
+            Maker::new(name, 120.0, 40.0, 70.0)
+                .inner(3.0)
+                .view(View::Front)
+                .outline(&profile)
+                .circle([60.0, 40.0], 30.0)
+                .circle([60.0, 40.0], 40.0)
+                .depth(-0.3, true)
+                .bar(3.0)
+                .view(View::Top)
+                .draw(Basic::Slot, [8.0, 14.0], [24.0, 26.0])
+                .depth(-70.0, false)
+                .mirror(true)
+                .circle([66.0, 20.0], 5.0)
+                .depth(-18.0, false)
+                .lean(20.0, 0.0)
+                .done()
+        }
+        // A band with eight points that narrow and lean inwards, and a
+        // pearl between each two.
+        "crown" => Maker::new(name, 100.0, 100.0, 16.0)
+            .outside(Basic::Circle)
+            .circle([50.0, 50.0], 84.0)
+            .circle([50.0, 4.5], 8.0)
+            .depth(26.0, false)
+            .into(Basic::Circle, 15.0)
+            .lean(0.0, 6.0)
+            .ring(8, [50.0, 50.0])
+            .circle([67.6, 7.5], 6.0)
+            .depth(4.0, false)
+            .edge(3.0)
+            .ring(8, [50.0, 50.0])
+            .circle([50.0, 50.0], 92.0)
+            .depth(0.2, false)
+            .bar(4.0)
+            .done(),
+        // A stem that widens into the bowl (a shape changing into one
+        // more than three times as wide), a rolled lip, and the inside
+        // cut into the top: a pocket that starts up there and narrows
+        // to a rounded floor.
+        "goblet" => Maker::new(name, 90.0, 90.0, 6.0)
+            .outside(Basic::Circle)
+            .finish(1.5, 0.0, false)
+            .circle([45.0, 45.0], 60.0)
+            .depth(5.0, false)
+            .into(Basic::Circle, 55.0)
+            .circle([45.0, 45.0], 22.0)
+            .depth(95.0, false)
+            .into(Basic::Circle, 340.0)
+            .circle([45.0, 45.0], 73.0)
+            .depth(95.0, false)
+            .bar(5.0)
+            .circle([45.0, 45.0], 69.0)
+            .depth(-50.0, false)
+            .above(95.0)
+            .into(Basic::Circle, 45.0)
+            .edge(10.0)
+            .done(),
         _ => return None,
     };
     Some(s)
@@ -1911,15 +2298,41 @@ pub fn make(name: &str) -> Option<Session> {
 mod tests {
     use super::*;
 
+    /// How long every example takes: `cargo test --release -p gc-app timing -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn timing() {
+        let mut all = Vec::new();
+        for name in NAMES {
+            let session = make(name).unwrap();
+            let start = std::time::Instant::now();
+            let mesh = gc_blueprint::build(&session.bp, 0.0);
+            all.push((start.elapsed().as_secs_f32(), name, mesh.triangles.len()));
+            if session.bp.edge > 0.0 || session.bp.inner > 0.0 {
+                let (lo, hi) = mesh.bounds().unwrap();
+                println!("VOL {name}: {:.1} mm3, {:?} {:?}", mesh.volume(), lo, hi);
+            }
+        }
+        all.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let total: f32 = all.iter().map(|a| a.0).sum();
+        println!("TOTAL {total:.2} s");
+        for (t, name, n) in all.iter().take(12) {
+            println!("{t:.2} s  {name}  ({n} triangles)");
+        }
+    }
+
     #[test]
     fn every_example_builds_a_solid() {
         for name in NAMES {
             let session = make(name).unwrap_or_else(|| panic!("no example {name}"));
             let mesh = gc_blueprint::build(&session.bp, 0.0);
-            let block = (session.bp.width * session.bp.depth * session.bp.height) as f64;
+            // Measured against the box around everything it reaches (a
+            // thin plate can carry bumps many times its own volume).
+            let (lo, hi) = mesh.bounds().unwrap_or_else(|| panic!("{name} is empty"));
+            let block = ((hi[0] - lo[0]) * (hi[1] - lo[1]) * (hi[2] - lo[2])) as f64;
             assert!(
-                mesh.volume() > 0.05 * block && mesh.volume() < 3.0 * block,
-                "{name}: {} mm3 of a {block} mm3 block",
+                mesh.volume() > 0.03 * block && mesh.volume() < block,
+                "{name}: {} mm3 in a {block} mm3 box",
                 mesh.volume()
             );
         }

@@ -388,6 +388,31 @@ pub fn resized(outline: &[Point], width: f32, height: f32, size: [f32; 2]) -> Ve
     crate::corners::outline(&nodes, size)
 }
 
+/// `points` of a drawing, given instead in the box around `outline`
+/// (0..1 across and up that box), so that they follow it around.
+pub fn within(points: &[Point], outline: &[Point], size: [f32; 2]) -> Vec<Point> {
+    let (lo, hi) = box_mm(outline, size);
+    let span = [(hi[0] - lo[0]).max(1e-3), (hi[1] - lo[1]).max(1e-3)];
+    points
+        .iter()
+        .map(|p| [(p[0] * size[0] - lo[0]) / span[0], (p[1] * size[1] - lo[1]) / span[1]])
+        .collect()
+}
+
+/// The other way: points given in the box around `outline`, in the drawing.
+pub fn placed(points: &[Point], outline: &[Point], size: [f32; 2]) -> Vec<Point> {
+    let (lo, hi) = box_mm(outline, size);
+    points
+        .iter()
+        .map(|p| {
+            [
+                ((lo[0] + p[0] * (hi[0] - lo[0])) / size[0]).clamp(0.0, 1.0),
+                ((lo[1] + p[1] * (hi[1] - lo[1])) / size[1]).clamp(0.0, 1.0),
+            ]
+        })
+        .collect()
+}
+
 /// The outline turned `degrees` anticlockwise around its middle (in mm,
 /// so it keeps its shape), kept inside the view.
 pub fn turned(outline: &[Point], degrees: f32, size: [f32; 2]) -> Vec<Point> {
