@@ -275,6 +275,33 @@ pub struct Other {
     /// Which round hole or boss of the top drawing, counted from 0.
     #[serde(default)]
     pub hole: u32,
+    /// It can slide: how far, in mm to the right, to the back and up.
+    #[serde(default)]
+    pub slide: [f32; 3],
+    /// It can swing on a hinge: 0 no; the hinge pin lies 1 left to right,
+    /// 2 front to back, 3 upright.
+    #[serde(default)]
+    pub hinge: u8,
+    /// A place on the hinge pin, in mm from this part's block corner.
+    #[serde(default)]
+    pub pivot: [f32; 3],
+    /// How far it swings open, in degrees.
+    #[serde(default)]
+    pub swing: f32,
+    /// How far along its slide and swing it is shown: 0 home, 1 all the way.
+    #[serde(default)]
+    pub pose: f32,
+}
+
+impl Other {
+    /// A part at `at` that is not turned, kept or moving.
+    pub fn new(file: String, at: [f32; 3]) -> Self {
+        Other { file, at, turn: 0.0, over: false, stay: [0; 3], hole: 0, slide: [0.0; 3], hinge: 0, pivot: [0.0; 3], swing: 0.0, pose: 0.0 }
+    }
+
+    pub fn moves(&self) -> bool {
+        self.slide != [0.0; 3] || (self.hinge != 0 && self.swing != 0.0)
+    }
 }
 
 fn default_detail_view() -> View {

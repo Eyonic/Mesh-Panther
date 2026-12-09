@@ -391,6 +391,8 @@ pub struct Session {
     /// Making two faces touch: which other part, and the place clicked on
     /// it (from its corner) once that is done.
     touch: Option<(usize, Option<glam::Vec3>)>,
+    /// What trying the whole way of a moving part found: which, and what.
+    travel: Option<(usize, String)>,
     /// How far everything stands above the bed because one of them hangs
     /// below this part.
     raised: f32,
@@ -469,6 +471,7 @@ impl Session {
             others: Vec::new(),
             clash: Vec::new(),
             touch: None,
+            travel: None,
             raised: 0.0,
             fit_open: false,
             curve_drag: None,
@@ -1752,7 +1755,9 @@ fn top_rounds(bp: &Blueprint) -> Vec<([f32; 2], f32)> {
 /// The room another part takes as it is turned, from its corner.
 fn room_of(solid: &gc_blueprint::Mesh, other: &gc_blueprint::Other) -> [f32; 3] {
     let mut most = [f32::MIN; 3];
-    for p in gc_blueprint::fit::placed(solid, other).iter().flatten() {
+    // (At home, not along its slide or swing.)
+    let home = gc_blueprint::Other { pose: 0.0, ..other.clone() };
+    for p in gc_blueprint::fit::placed(solid, &home).iter().flatten() {
         for k in 0..3 {
             most[k] = most[k].max(p[k] - other.at[k]);
         }
@@ -2335,7 +2340,7 @@ impl App {
                 session.others.push((file.clone(), Ok(solid)));
                 // Beside this part to begin with, a little apart.
                 let at = [session.bp.width + 5.0, 0.0, 0.0];
-                session.bp.with.push(gc_blueprint::Other { file, at, turn: 0.0, over: false, stay: [0; 3], hole: 0 });
+                session.bp.with.push(gc_blueprint::Other::new(file, at));
                 session.fit_open = true;
             }
             Err(e) => self.error = Some(format!("Could not show {}: {e}", path.display())),
@@ -2355,6 +2360,7 @@ impl App {
         let mut remove = None;
         let mut with = session.bp.with.clone();
         let mut touch = session.touch;
+        let mut try_travel = None;
         // The room this part takes, and each of the others; the round
         // holes and bosses of the top drawing, to put a part in or on.
         let rooms: Vec<Option<[f32; 3]>> = with
@@ -2452,6 +2458,62 @@ impl App {
                             }
                         });
                     }
+                    // How it moves, and a try of the whole way.
+                    if let Some(room) = rooms[i] {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label("Slides");
+                            for (k, label) in ["right", "back", "up"].into_iter().enumerate() {
+                                ui.add(egui::DragValue::new(&mut other.slide[k]).speed(0.2).suffix(" mm").prefix(format!("{label} ")))
+                                    .on_hover_text("How far it can slide in this direction: a drawer, a sliding lid");
+                            }
+                        });
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label("Hinge");
+                            let was = other.hinge;
+                            egui::ComboBox::from_id_salt(("hinge", i))
+                                .selected_text(["none", "pin left to right", "pin front to back", "pin upright"][other.hinge.min(3) as usize])
+                                .show_ui(ui, |ui| {
+                                    for (code, label) in ["none", "pin left to right", "pin front to back", "pin upright"].into_iter().enumerate() {
+                                        ui.selectable_value(&mut other.hinge, code as u8, label);
+                                    }
+                                });
+                            if other.hinge != was && other.hinge != 0 {
+                                // To begin with: along its back lower edge (a
+                                // lid), or its back left edge (a door).
+                                other.pivot = [other.at[0], other.at[1] + room[1], other.at[2]];
+                                if other.swing == 0.0 {
+                                    other.swing = 90.0;
+                                }
+                            }
+                            if other.hinge != 0 {
+                                ui.add(egui::DragValue::new(&mut other.swing).speed(1.0).range(-360.0..=360.0).suffix("°").prefix("opens "));
+                            }
+                        });
+                        if other.hinge != 0 {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label("Pin at");
+                                for (k, label) in ["right", "back", "up"].into_iter().enumerate() {
+                                    ui.add(egui::DragValue::new(&mut other.pivot[k]).speed(0.1).suffix(" mm").prefix(format!("{label} ")))
+                                        .on_hover_text("A place on the hinge pin, measured from the lowest, leftmost, nearest corner of this part's block");
+                                }
+                            });
+                        }
+                        if other.moves() {
+                            ui.horizontal(|ui| {
+                                ui.label("Move it");
+                                ui.add(egui::Slider::new(&mut other.pose, 0.0..=1.0).show_value(false))
+                                    .on_hover_text("From home to the end of its slide and swing");
+                                if ui.small_button("try the whole way").on_hover_text("Moves it from home to the end in steps and says where it first runs into this part").clicked() {
+                                    try_travel = Some(i);
+                                }
+                            });
+                            if let Some((_, note)) = session.travel.as_ref().filter(|t| t.0 == i) {
+                                ui.label(note);
+                            }
+                        } else {
+                            other.pose = 0.0;
+                        }
+                    }
                     match session.clash.get(i) {
                         Some(Some(shared)) if *shared > 1.0 => {
                             ui.colored_label(
@@ -2474,6 +2536,35 @@ impl App {
             });
         if let Some(i) = remove {
             with.remove(i);
+        }
+        if let Some(i) = try_travel {
+            let own: Vec<[[f32; 3]; 3]> = (0..session.mesh.triangles.len()).map(|t| session.mesh.corners(t)).collect();
+            let solid = with.get(i).and_then(|o| session.others.iter().find(|s| s.0 == o.file)).and_then(|s| s.1.as_ref().ok());
+            if let (Some(solid), Some(other)) = (solid, with.get_mut(i)) {
+                let note = match gc_blueprint::fit::travel(&own, solid, other) {
+                    None => "Goes clear all the way.".to_string(),
+                    Some((pose, shared)) => {
+                        // (Shown where it is stopped.)
+                        other.pose = pose;
+                        let mut at = Vec::new();
+                        let far = other.slide.iter().map(|v| v * v).sum::<f32>().sqrt() * pose;
+                        if far > 0.0 {
+                            at.push(format!("{far:.1} mm"));
+                        }
+                        if other.hinge != 0 && other.swing != 0.0 {
+                            at.push(format!("{:.0}°", other.swing * pose));
+                        }
+                        if pose == 0.0 {
+                            format!("Runs into this part already at home ({:.2} cm³).", shared / 1000.0)
+                        } else {
+                            format!("Runs into this part after {} ({:.2} cm³ there).", at.join(" and "), shared / 1000.0)
+                        }
+                    }
+                };
+                session.travel = Some((i, note));
+            }
+        } else if with != session.bp.with {
+            session.travel = None;
         }
         if with != session.bp.with {
             session.checkpoint();

@@ -700,7 +700,7 @@ fn another_part_is_placed_and_what_runs_into_this_one_is_measured() {
     let own = block(40.0, 30.0, 10.0);
     let own: Vec<[[f32; 3]; 3]> = (0..own.triangles.len()).map(|t| own.corners(t)).collect();
     let lid = block(20.0, 10.0, 6.0);
-    let put = |at: [f32; 3], turn: f32, over: bool| fit::placed(&lid, &Other { file: String::new(), at, turn, over, stay: [0; 3], hole: 0 });
+    let put = |at: [f32; 3], turn: f32, over: bool| fit::placed(&lid, &Other { turn, over, ..Other::new(String::new(), at) });
     // Standing on top: nothing shared.
     assert!(fit::overlap(&own, &put([10.0, 10.0, 10.0], 0.0, false)) < 1.0);
     // Sunk 2 mm into the top: 20 x 10 x 2 = 400 mm3, also upside down.
@@ -708,6 +708,19 @@ fn another_part_is_placed_and_what_runs_into_this_one_is_measured() {
         let shared = fit::overlap(&own, &put([10.0, 10.0, 8.0], 0.0, over));
         assert!((shared - 400.0).abs() < 25.0, "{shared}");
     }
+    // A drawer that slides 30 mm to the right over the top goes clear; one
+    // that slides down into the part is stopped on the way.
+    let drawer = |slide: [f32; 3]| Other { slide, ..Other::new(String::new(), [0.0, 10.0, 12.0]) };
+    assert_eq!(fit::travel(&own, &lid, &drawer([30.0, 0.0, 0.0])), None);
+    let (stop, _) = fit::travel(&own, &lid, &drawer([0.0, 0.0, -16.0])).expect("it hits the part");
+    assert!((stop - 0.1875).abs() < 0.07, "{stop}");
+    // A lid on a hinge along its back lower edge: open a quarter turn, it
+    // stands upright behind where it lay.
+    let lid_on = Other { hinge: 1, pivot: [0.0, 20.0, 10.0], swing: 90.0, pose: 1.0, ..Other::new(String::new(), [10.0, 10.0, 10.0]) };
+    let open = fit::placed(&lid, &lid_on);
+    let top = open.iter().flatten().map(|p| p[2]).fold(f32::MIN, f32::max);
+    let back = open.iter().flatten().map(|p| p[1]).fold(f32::MIN, f32::max);
+    assert!((top - 20.0).abs() < 0.6 && (back - 26.0).abs() < 0.6, "{top} {back}");
     // A quarter turn: it takes 10 x 20, and hangs 5 mm over the back.
     let shared = fit::overlap(&own, &put([10.0, 15.0, 8.0], 90.0, false));
     assert!((shared - 10.0 * 15.0 * 2.0).abs() < 25.0, "{shared}");

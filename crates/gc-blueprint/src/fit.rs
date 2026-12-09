@@ -38,6 +38,27 @@ pub fn placed(mesh: &Mesh, other: &Other) -> Vec<Triangle> {
             p[k] += other.at[k] - low[k];
         }
     }
+    // Along its slide and round its hinge, as far as it is shown.
+    if other.pose != 0.0 && other.moves() {
+        let (sin, cos) = (other.swing * other.pose).to_radians().sin_cos();
+        // (The two directions the hinge turns into each other; opening
+        // lifts the front of a lid hinged at the back.)
+        let (u, v) = match other.hinge {
+            1 => (2, 1),
+            2 => (2, 0),
+            _ => (0, 1),
+        };
+        for p in triangles.iter_mut().flatten() {
+            if other.hinge != 0 {
+                let (a, b) = (p[u] - other.pivot[u], p[v] - other.pivot[v]);
+                p[u] = other.pivot[u] + a * cos - b * sin;
+                p[v] = other.pivot[v] + a * sin + b * cos;
+            }
+            for k in 0..3 {
+                p[k] += other.slide[k] * other.pose;
+            }
+        }
+    }
     triangles
 }
 
@@ -49,6 +70,17 @@ fn bounds(triangles: &[Triangle]) -> ([f32; 3], [f32; 3]) {
         }
     }
     (low, high)
+}
+
+/// Along the whole of its slide and swing: the first place (0..1) where
+/// the other part runs into `own`, and by how much there (mm³); None when
+/// it goes clear all the way.
+pub fn travel(own: &[Triangle], mesh: &Mesh, other: &Other) -> Option<(f32, f32)> {
+    (0..=16).find_map(|step| {
+        let pose = step as f32 / 16.0;
+        let shared = overlap(own, &placed(mesh, &Other { pose, ..other.clone() }));
+        (shared > 1.0).then_some((pose, shared))
+    })
 }
 
 /// How much of two closed solids is in the same place, in mm³. Measured
