@@ -117,6 +117,45 @@ impl Maker {
         self
     }
 
+    /// "Round its edge" under More.
+    fn edge(&mut self, radius: f32) -> &mut Self {
+        self.0.selected_detail_mut().expect("a bump or pocket is selected").more.round = radius;
+        self
+    }
+
+    /// "Changes into" under More: that shape, this many % as wide.
+    fn into(&mut self, kind: Basic, share: f32) -> &mut Self {
+        let view = self.0.shown;
+        let size = self.0.bp.view_size(view);
+        let d = self.0.selected_detail_mut().expect("a bump or pocket is selected");
+        let (lo, hi) = gc_blueprint::tidy::box_mm(&d.outline, size);
+        let c = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+        let half = [(hi[0] - lo[0]) * share / 200.0, (hi[1] - lo[1]) * share / 200.0];
+        d.more.top = gc_blueprint::tidy::basic(kind, [c[0] - half[0], c[1] - half[1]], [c[0] + half[0], c[1] + half[1]], size);
+        self
+    }
+
+    /// "A bar along the line" under More.
+    fn bar(&mut self, thick: f32) -> &mut Self {
+        self.0.selected_detail_mut().expect("a bump or pocket is selected").more.sweep = thick;
+        self
+    }
+
+    /// "Leaning" under More: degrees to the right and upwards.
+    fn lean(&mut self, right: f32, up: f32) -> &mut Self {
+        self.0.selected_detail_mut().expect("a bump or pocket is selected").more.lean = [right, up];
+        self
+    }
+
+    /// "Turn it" under More.
+    fn turn(&mut self, degrees: f32) -> &mut Self {
+        let view = self.0.shown;
+        let size = self.0.bp.view_size(view);
+        let d = self.0.selected_detail_mut().expect("a bump or pocket is selected");
+        d.outline = gc_blueprint::tidy::turned(&d.outline, degrees, size);
+        self
+    }
+
     /// The "from" number: the pocket begins this far in from the face.
     fn from(&mut self, start: f32) -> &mut Self {
         self.0.selected_detail_mut().expect("a pocket is selected").start = start;
@@ -172,7 +211,7 @@ impl Maker {
 }
 
 /// The names of the examples, easiest first.
-pub const NAMES: [&str; 87] = [
+pub const NAMES: [&str; 88] = [
     "key tag",
     "washer",
     "coaster",
@@ -260,6 +299,7 @@ pub const NAMES: [&str; 87] = [
     "strong bracket",
     "countersunk plate",
     "pyramid award",
+    "lamp foot",
 ];
 
 /// The example with that name.
@@ -1844,6 +1884,23 @@ pub fn make(name: &str) -> Option<Session> {
             .circle([30.0, 30.0], 30.0)
             .depth(-1.5, false)
             .face(1)
+            .done(),
+        // A square foot that changes into a round neck, a rolled rim on
+        // top, the neck bored out, and a leaning peg with a rounded top.
+        "lamp foot" => Maker::new(name, 80.0, 80.0, 6.0)
+            .finish(1.5, 0.0, false)
+            .draw(Basic::Rounded, [17.0, 17.0], [63.0, 63.0])
+            .depth(46.0, false)
+            .into(Basic::Circle, 60.0)
+            .circle([40.0, 40.0], 30.0)
+            .depth(46.0, false)
+            .bar(5.0)
+            .circle([40.0, 40.0], 14.0)
+            .depth(-4.0, false)
+            .draw(Basic::Circle, [4.0, 4.0], [14.0, 14.0])
+            .depth(16.0, false)
+            .lean(20.0, 20.0)
+            .edge(2.0)
             .done(),
         _ => return None,
     };

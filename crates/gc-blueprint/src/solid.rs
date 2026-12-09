@@ -345,35 +345,38 @@ pub fn auto_cell(bp: &Blueprint) -> f32 {
 pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
     let mut bp = bp.clone();
     bp.sanitize();
+    bp.details.retain(|d| !d.more.off);
     let details: &[crate::Detail] = &bp.details;
     // Room for what sticks out of each face.
     let mut lo = [0.0f32; 3];
     let mut hi = [bp.width, bp.depth, bp.height];
-    for d in details.iter().filter(|d| d.raise > 0.0) {
+    for d in details.iter().filter(|d| d.raise + d.more.sweep / 2.0 > 0.0) {
+        // (A swept bar reaches half its thickness further.)
+        let reach = d.raise + d.more.sweep.max(0.0) / 2.0;
         let (near, far) = d.faces();
         match bp.face_of(d) {
             View::Front => {
                 if near {
-                    lo[1] = lo[1].min(-d.raise);
+                    lo[1] = lo[1].min(-reach);
                 }
                 if far {
-                    hi[1] = hi[1].max(bp.depth + d.raise);
+                    hi[1] = hi[1].max(bp.depth + reach);
                 }
             }
             View::Top => {
                 if near {
-                    hi[2] = hi[2].max(bp.height + d.raise);
+                    hi[2] = hi[2].max(bp.height + reach);
                 }
                 if far {
-                    lo[2] = lo[2].min(-d.raise);
+                    lo[2] = lo[2].min(-reach);
                 }
             }
             View::Side => {
                 if near {
-                    hi[0] = hi[0].max(bp.width + d.raise);
+                    hi[0] = hi[0].max(bp.width + reach);
                 }
                 if far {
-                    lo[0] = lo[0].min(-d.raise);
+                    lo[0] = lo[0].min(-reach);
                 }
             }
         }
@@ -505,15 +508,24 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
             View::Top => ([ox, oy], nx, ny),
             View::Side => ([oy, oz], ny, nz),
         };
-        let detail_fields: Vec<(Field2, View, f32, (bool, bool), bool, f32, f32)> = details
+        let detail_fields: Vec<(Field2, View, f32, (bool, bool), bool, f32, f32, Extra)> = details
             .iter()
-            .filter(|d| d.raise != 0.0 || overlapped(d))
+            .filter(|d| d.raise != 0.0 || overlapped(d) || d.more.sweep > 0.0)
             .map(|d| {
                 let view = bp.face_of(d);
                 let (origin, na, nb) = grid(view);
                 let field =
                     Field2::new(&[d.outline.clone()], bp.view_size(view), cell, origin, na, nb);
-                (field, view, d.raise, d.faces(), d.pin, if d.raise < 0.0 { d.start.max(0.0) } else { 0.0 }, d.slant.clamp(0.0, 80.0).to_radians().tan())
+                let top = (d.more.top.len() >= 3).then(|| {
+                    Field2::new(&[d.more.top.clone()], bp.view_size(view), cell, origin, na, nb)
+                });
+                let extra = Extra {
+                    round: d.more.round.clamp(0.0, d.raise.abs()),
+                    top,
+                    sweep: d.more.sweep.max(0.0),
+                    lean: d.more.lean.map(|a| a.clamp(-75.0, 75.0).to_radians().tan() / cell),
+                };
+                (field, view, d.raise, d.faces(), d.pin, if d.raise < 0.0 { d.start.max(0.0) } else { 0.0 }, d.slant.clamp(0.0, 80.0).to_radians().tan(), extra)
             })
             .collect();
         // The holes of a drawing go through the bumps drawn in it too.
@@ -605,8 +617,13 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                         // to its level; a pocket only does when it is marked
                         // as a pin standing in a deeper pocket.
                         let mut lowest = [0.0f32; 6];
-                        for (detail, view, raise, (near, far), pin, start, slant) in &detail_fields {
-                            let straight = at(detail, *view);
+                        for (detail, view, raise, (near, far), pin, start, slant, extra) in &detail_fields {
+                            let upright = at(detail, *view);
+                            let place = match view {
+                                View::Front => (i as f32, k as f32),
+                                View::Top => (i as f32, j as f32),
+                                View::Side => (j as f32, k as f32),
+                            };
                             // How far the node is outside each of the two faces.
                             let (out_near, out_far, slot) = match view {
                                 View::Front => (-y, y - bp.depth, 0),
@@ -620,11 +637,51 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                             {
                                 // Slanted sides: the outline shrinks the
                                 // further out (a bump) or in (a pocket).
+                                // Leaning: looked up where it has shifted to.
+                                let leaning = extra.lean != [0.0; 2];
+                                let shifted = (
+                                    place.0 - beyond * extra.lean[0],
+                                    place.1 - beyond * extra.lean[1],
+                                );
+                                let mut straight = if leaning {
+                                    detail.sample(shifted.0, shifted.1)
+                                } else {
+                                    upright
+                                };
+                                let along = if *raise > 0.0 { beyond } else { -beyond };
+                                // A loft: it changes into its second outline.
+                                if let Some(top) = &extra.top {
+                                    let t = (along / raise.abs().max(1e-3)).clamp(0.0, 1.0);
+                                    let other = if leaning {
+                                        top.sample(shifted.0, shifted.1)
+                                    } else {
+                                        at(top, *view)
+                                    };
+                                    straight = straight * (1.0 - t) + other * t;
+                                }
+                                // A sweep: a round bar along the outline, or
+                                // a groove when it lies in the face.
+                                if extra.sweep > 0.0 {
+                                    let bar = (straight * straight + (beyond - raise) * (beyond - raise)).sqrt()
+                                        - extra.sweep / 2.0;
+                                    f = if *raise > 0.0 { f.min(bar) } else { f.max(-bar) };
+                                    continue;
+                                }
                                 let s = if *slant > 0.0 {
-                                    let along = if *raise > 0.0 { beyond } else { -beyond };
                                     straight + slant * along.max(0.0)
                                 } else {
                                     straight
+                                };
+                                // Its own edge rounded.
+                                let r = extra.round;
+                                let meet = |a: f32, b: f32| {
+                                    if r > 0.0 {
+                                        (a + r).max(b + r).min(0.0)
+                                            + ((a + r).max(0.0).powi(2) + (b + r).max(0.0).powi(2)).sqrt()
+                                            - r
+                                    } else {
+                                        a.max(b)
+                                    }
                                 };
                                 if *start > 0.0 {
                                     // Cut only between where it begins
@@ -632,8 +689,11 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                                     f = f.max(-(s.max(raise - beyond).max(beyond + start)));
                                     continue;
                                 }
-                                // Nothing above its level...
-                                f = f.max(-(s.max(raise - beyond)));
+                                // Nothing above its level (a leaning bump
+                                // leaves what is above it alone)...
+                                if *raise < 0.0 || !leaning {
+                                    f = f.max(-if *raise < 0.0 { meet(s, raise - beyond) } else { s.max(raise - beyond) });
+                                }
                                 // ...and material up to it, from the deepest
                                 // level an earlier shape left there.
                                 let low = lowest[slot];
@@ -652,7 +712,8 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                                             from = from.min(-part);
                                         }
                                     }
-                                    f = f.min(s.max(beyond - raise).max(from - 2.0 * cell - beyond));
+                                    let body = if *raise > 0.0 { meet(s, beyond - raise) } else { s.max(beyond - raise) };
+                                    f = f.min(body.max(from - 2.0 * cell - beyond));
                                 }
                                 if *raise > -500.0 {
                                     lowest[slot] = low.min(*raise);
@@ -672,6 +733,15 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
         hollow(&mut field, [nx, ny, nz], bp.shell, bp.shell_open);
     }
     surface(&field, [nx, ny, nz], cell, origin)
+}
+
+/// The less common options of a detail, ready for the grid.
+struct Extra {
+    round: f32,
+    top: Option<Field2>,
+    sweep: f32,
+    /// Grid steps it shifts per mm out of the face.
+    lean: [f32; 2],
 }
 
 /// Hollow the solid, leaving walls `wall` mm thick. `open`: the hollow

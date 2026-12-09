@@ -388,6 +388,24 @@ pub fn resized(outline: &[Point], width: f32, height: f32, size: [f32; 2]) -> Ve
     crate::corners::outline(&nodes, size)
 }
 
+/// The outline turned `degrees` anticlockwise around its middle (in mm,
+/// so it keeps its shape), kept inside the view.
+pub fn turned(outline: &[Point], degrees: f32, size: [f32; 2]) -> Vec<Point> {
+    let (lo, hi) = box_mm(outline, size);
+    let c = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    outline
+        .iter()
+        .map(|p| {
+            let (x, y) = (p[0] * size[0] - c[0], p[1] * size[1] - c[1]);
+            [
+                ((c[0] + x * cos - y * sin) / size[0]).clamp(0.0, 1.0),
+                ((c[1] + x * sin + y * cos) / size[1]).clamp(0.0, 1.0),
+            ]
+        })
+        .collect()
+}
+
 /// The outline turned a quarter (anticlockwise for +1) around its middle,
 /// in mm. None when it would not fit the view.
 pub fn quarter_turn(outline: &[Point], quarters: i32, size: [f32; 2]) -> Option<Vec<Point>> {

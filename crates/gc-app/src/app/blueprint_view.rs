@@ -309,6 +309,8 @@ pub struct Session {
     /// it and the next handle on each side, so a traced line bends
     /// smoothly.
     soft: Vec<(usize, f32)>,
+    /// The outline of an imported body in each drawing (front, top, side).
+    body_lines: [Vec<[[f32; 2]; 2]>; 3],
     /// How far the shape being moved was pulled onto a guide line.
     snapped: [f32; 2],
     shaping: Option<Shaping>,
@@ -379,6 +381,11 @@ impl Session {
         if let Some(body) = &mut bp.body {
             body.load();
         }
+        let body_lines = [View::Front, View::Top, View::Side].map(|v| {
+            bp.body
+                .as_ref()
+                .map_or(Vec::new(), |b| gc_blueprint::import::silhouette(b, v))
+        });
         Session {
             bp,
             name,
@@ -390,6 +397,7 @@ impl Session {
             redo: Vec::new(),
             drag: None,
             soft: Vec::new(),
+            body_lines,
             snapped: [0.0; 2],
             shaping: None,
             selected: None,
@@ -446,6 +454,7 @@ impl Session {
                 pin: false,
                 start: 0.0,
                 slant: 0.0,
+                more: Default::default(),
                 view: Some(view),
             });
             self.bp.shape(view).loops.len() + self.bp.details_in(view).len() - 1
@@ -499,6 +508,7 @@ impl Session {
             pin: false,
             start: 0.0,
             slant: 0.0,
+            more: Default::default(),
             view: Some(view),
         });
         let index = self.bp.shape(view).loops.len() + self.bp.details_in(view).len() - 1;
@@ -1068,6 +1078,7 @@ impl Session {
                     pin: false,
                     start: 0.0,
                     slant: 0.0,
+                    more: Default::default(),
                     view: Some(view),
                 });
                 self.bp.shape(view).loops.len() + self.bp.details_in(view).len() - 1
@@ -1139,6 +1150,11 @@ impl Session {
                 Some(View::Top) => Some(View::Front),
                 other => other,
             };
+        }
+        if let Some(body) = &mut bp.body {
+            body.lay_flat();
+            self.body_lines.swap(0, 1);
+            self.body_lines[2] = gc_blueprint::import::silhouette(body, View::Side);
         }
         self.shown = bp.detail_view;
         self.outline = None;
@@ -1605,6 +1621,7 @@ fn retrace(session: &mut Session, resize: bool) -> Result<(), String> {
             pin: false,
             start: 0.0,
             slant: 0.0,
+            more: Default::default(),
             view: Some(view),
         }));
     }
@@ -1676,7 +1693,7 @@ impl App {
                 session.shown = View::Top;
                 self.error = None;
                 self.enter_blueprint(session);
-                self.say("Opened the STL. Draw holes, bumps and pockets on it, or use the finishes in the Size step.");
+                self.say("Opened the part. Draw holes, bumps and pockets on it, or use the finishes in the Size step.");
             }
             Err(e) => self.error = Some(e),
         }
@@ -2388,6 +2405,8 @@ impl App {
                         .and_then(|o| detail_at(&session.bp, dv, o.1));
                     let mut remove = None;
                     let mut choose = None;
+                    // A step moved earlier (false) or later (true) in the order.
+                    let mut shift: Option<(usize, bool)> = None;
                     for (i, detail) in session.bp.details.iter_mut().enumerate() {
                         let Some(number) = in_view.iter().position(|&d| d == i) else {
                             continue;
@@ -2467,11 +2486,139 @@ impl App {
                                     _ => {}
                                 }
                             });
+                            ui.horizontal(|ui| {
+                                let mut on = !detail.more.off;
+                                if ui
+                                    .checkbox(&mut on, "on")
+                                    .on_hover_text("Switched off it stays in the drawing but is left out of the part")
+                                    .changed()
+                                {
+                                    detail.more.off = !on;
+                                }
+                                if ui
+                                    .small_button("earlier")
+                                    .on_hover_text("Make it earlier. Later shapes win where they overlap.")
+                                    .clicked()
+                                {
+                                    shift = Some((i, false));
+                                }
+                                if ui.small_button("later").on_hover_text("Make it later in the order").clicked() {
+                                    shift = Some((i, true));
+                                }
+                            });
+                            ui.push_id(("more", i), |ui| {
+                                let used = detail.more != gc_blueprint::More::default();
+                                egui::CollapsingHeader::new("More").default_open(used).show(ui, |ui| {
+                                    let more = &mut detail.more;
+                                    egui::Grid::new("more").num_columns(2).show(ui, |ui| {
+                                        ui.label("Round its edge")
+                                            .on_hover_text("The top edge of a bump, or the edge around the floor of a pocket");
+                                        ui.add(
+                                            egui::DragValue::new(&mut more.round)
+                                                .speed(0.1)
+                                                .range(0.0..=50.0)
+                                                .suffix(" mm")
+                                                .max_decimals(1),
+                                        );
+                                        ui.end_row();
+                                        ui.label("Leaning")
+                                            .on_hover_text("Degrees it leans to the right and upwards in this drawing as it goes out of (or into) the face: a hole drilled at an angle, a leaning post");
+                                        ui.horizontal(|ui| {
+                                            for lean in &mut more.lean {
+                                                ui.add(
+                                                    egui::DragValue::new(lean)
+                                                        .speed(0.5)
+                                                        .range(-75.0..=75.0)
+                                                        .suffix("°")
+                                                        .max_decimals(0),
+                                                );
+                                            }
+                                        });
+                                        ui.end_row();
+                                        ui.label("A bar along the line")
+                                            .on_hover_text("Not filled in: a round bar this thick that follows the outline (a rim, a handle ring). In a pocket or flat shape it is a groove instead. The height is where the middle of the bar lies.");
+                                        ui.add(
+                                            egui::DragValue::new(&mut more.sweep)
+                                                .speed(0.1)
+                                                .range(0.0..=50.0)
+                                                .suffix(" mm")
+                                                .max_decimals(1),
+                                        );
+                                        ui.end_row();
+                                        ui.label("Turn it");
+                                        let mut turn = 0.0f32;
+                                        if ui
+                                            .add(egui::DragValue::new(&mut turn).speed(1.0).suffix("°"))
+                                            .on_hover_text("Drag to turn the shape, or type an angle to turn it that much")
+                                            .changed()
+                                        {
+                                            detail.outline = tidy::turned(&detail.outline, turn, size);
+                                            if !more.top.is_empty() {
+                                                more.top = tidy::turned(&more.top, turn, size);
+                                            }
+                                        }
+                                        ui.end_row();
+                                    });
+                                    // A loft: what it changes into.
+                                    ui.label("Changes into, at its top or floor:")
+                                        .on_hover_text("Pick a shape: the bump or pocket changes smoothly from its outline into that shape (square to round, wide to narrow)");
+                                    let (lo, hi) = tidy::box_mm(&detail.outline, size);
+                                    let (w, h) = (hi[0] - lo[0], hi[1] - lo[1]);
+                                    let mut share = if more.top.is_empty() {
+                                        50.0
+                                    } else {
+                                        let (tl, th) = tidy::box_mm(&more.top, size);
+                                        ((th[0] - tl[0]) / w.max(1e-3) * 100.0).round()
+                                    };
+                                    let picked = palette(ui, "Changes into a");
+                                    ui.horizontal(|ui| {
+                                        let sized = !more.top.is_empty()
+                                            && ui
+                                                .add(
+                                                    egui::DragValue::new(&mut share)
+                                                        .speed(1.0)
+                                                        .range(5.0..=300.0)
+                                                        .suffix(" % as wide"),
+                                                )
+                                                .changed();
+                                        if sized {
+                                            more.top = tidy::resized(
+                                                &more.top,
+                                                w * share / 100.0,
+                                                h * share / 100.0,
+                                                size,
+                                            );
+                                        }
+                                        if !more.top.is_empty() && ui.button("nothing").clicked() {
+                                            more.top.clear();
+                                        }
+                                    });
+                                    if let Some(kind) = picked {
+                                        let c = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+                                        let half = [w * share / 200.0, h * share / 200.0];
+                                        more.top = tidy::basic(
+                                            kind,
+                                            [c[0] - half[0], c[1] - half[1]],
+                                            [c[0] + half[0], c[1] + half[1]],
+                                            size,
+                                        );
+                                    }
+                                });
+                            });
                         });
                     }
                     if let Some(i) = choose {
                         session.outline = loop_of_detail(&session.bp, i);
                         session.selected = None;
+                    }
+                    if let Some((i, later)) = shift {
+                        if let Some(at) = in_view.iter().position(|&d| d == i) {
+                            let other = if later { in_view.get(at + 1) } else { at.checked_sub(1).map(|a| &in_view[a]) };
+                            if let Some(&other) = other {
+                                session.bp.details.swap(i, other);
+                                session.outline = None;
+                            }
+                        }
                     }
                     if let Some(i) = remove {
                         session.bp.details.remove(i);
@@ -2493,6 +2640,7 @@ impl App {
                             pin: false,
                             start: 0.0,
                             slant: 0.0,
+                            more: Default::default(),
                             view: Some(dv),
                         });
                         session.outline = Some((dv, own + session.bp.details_in(dv).len() - 1));
@@ -2904,6 +3052,17 @@ impl App {
                 let high = field(ui, &mut h, size[1], "How high it is");
                 if wide || high {
                     replacement = Some(tidy::resized(&current, w, h, size));
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label("Turn it");
+                let mut turn = 0.0f32;
+                if ui
+                    .add(egui::DragValue::new(&mut turn).speed(1.0).suffix("°"))
+                    .on_hover_text("Drag to turn the shape, or type an angle to turn it that much")
+                    .changed()
+                {
+                    replacement = Some(tidy::turned(&current, turn, size));
                 }
             });
             ui.horizontal(|ui| {
@@ -4435,6 +4594,16 @@ impl App {
             );
         }
 
+        // What an imported body looks like from here, to draw on.
+        let seen = match view {
+            View::Front => 0,
+            View::Top => 1,
+            View::Side => 2,
+        };
+        let ghost = egui::Stroke::new(1.0, visuals.selection.bg_fill.gamma_multiply(0.6));
+        for [a, b] in &session.body_lines[seen] {
+            painter.line_segment([to_screen(*a), to_screen(*b)], ghost);
+        }
         // The drawing itself.
         let line = egui::Stroke::new(2.0, visuals.selection.bg_fill);
         let hole_line = egui::Stroke::new(2.0, visuals.warn_fg_color);

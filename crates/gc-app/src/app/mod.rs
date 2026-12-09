@@ -209,8 +209,8 @@ impl App {
         }
         let renderer = Renderer::new(&render_state.device, &render_state.queue);
         let mut file_dialog = FileDialog::new()
-            .add_file_filter_extensions("G-code and STL", vec!["gcode", "gco", "g", "gc", "nc", "stl"])
-            .default_file_filter("G-code and STL");
+            .add_file_filter_extensions("G-code, STL and STEP", vec!["gcode", "gco", "g", "gc", "nc", "stl", "step", "stp"])
+            .default_file_filter("G-code, STL and STEP");
         if let Some(dir) = settings.last_dir.clone().filter(|d| d.is_dir()) {
             file_dialog = file_dialog.initial_directory(dir);
         }
@@ -319,7 +319,7 @@ impl App {
             self.blueprint_from_photo(path);
             return;
         }
-        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("stl")) {
+        if gc_blueprint::import::is_body(path) {
             self.blueprint_from_stl(path);
             return;
         }

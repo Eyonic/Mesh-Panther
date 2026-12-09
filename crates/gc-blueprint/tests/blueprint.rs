@@ -346,6 +346,7 @@ fn details_in_a_photo_are_found_and_change_the_solid() {
                 pin: false,
                 start: 0.0,
                 slant: 0.0,
+                more: Default::default(),
                 view: None,
             })
             .collect();
@@ -375,6 +376,7 @@ fn details_in_a_photo_are_found_and_change_the_solid() {
             pin: false,
             start: 0.0,
             slant: 0.0,
+            more: Default::default(),
             view: None,
         }],
         detail_view: View::Front,
@@ -492,6 +494,7 @@ fn a_hole_goes_through_a_bump_on_top_of_it() {
             pin: false,
             start: 0.0,
             slant: 0.0,
+            more: Default::default(),
             view: None,
         }],
         detail_view: View::Top,
@@ -589,6 +592,7 @@ fn edges_are_rounded_and_a_part_is_hollowed() {
         pin: false,
         start: 0.0,
         slant: 0.0,
+        more: Default::default(),
         view: Some(View::Top),
     });
     let rib = build(&Blueprint { edge: 4.0, ..ribbed.clone() }, 0.5);
@@ -618,6 +622,7 @@ fn slanted_sides_make_a_cone_and_a_countersink() {
         pin: false,
         start: 0.0,
         slant: 45.0,
+        more: Default::default(),
         view: Some(View::Top),
     };
     // A bump 10 mm across the foot and 10 high, at 45 degrees: a cone.
@@ -689,6 +694,92 @@ fn an_stl_is_brought_in_and_drilled() {
 }
 
 #[test]
+fn the_less_common_options_of_a_detail() {
+    use gc_blueprint::{tidy, More};
+    let block = Blueprint {
+        width: 40.0,
+        depth: 40.0,
+        height: 10.0,
+        ..Default::default()
+    };
+    let size = block.view_size(View::Top);
+    let plain = build(&block, 0.4).volume();
+    let with = |raise: f32, more: More| {
+        let mut bp = block.clone();
+        bp.details.push(Detail {
+            outline: tidy::circle_at([20.0, 20.0], 8.0, size),
+            raise,
+            both: false,
+            far: false,
+            pin: false,
+            start: 0.0,
+            slant: 0.0,
+            more,
+            view: Some(View::Top),
+        });
+        let mesh = build(&bp, 0.4);
+        if !is_closed(&mesh) {
+            eprintln!("NOT CLOSED: raise {raise} {:?}", bp.details[0].more);
+        }
+        mesh
+    };
+    let post = std::f64::consts::PI * 64.0 * 8.0;
+    // Switched off: not there.
+    assert!((with(8.0, More { off: true, ..Default::default() }).volume() - plain).abs() < 1.0);
+    // Its top edge rounded 3 mm: a ring of (1 - pi/4) r^2 gone, at about 6.3 mm radius.
+    let round = with(8.0, More { round: 3.0, ..Default::default() }).volume() - plain;
+    let ring = (1.0 - std::f64::consts::FRAC_PI_4) * 9.0 * std::f64::consts::TAU * 7.33;
+    assert!((post - round - ring).abs() < ring * 0.25, "{} {ring}", post - round);
+    // A loft from the 16 mm circle to an 8 mm one: a cone frustum.
+    let top = tidy::circle_at([20.0, 20.0], 4.0, size);
+    let loft = with(8.0, More { top, ..Default::default() }).volume() - plain;
+    let frustum = std::f64::consts::PI * 8.0 / 3.0 * (64.0 + 32.0 + 16.0);
+    assert!((loft - frustum).abs() < frustum * 0.06, "{loft} {frustum}");
+    // A sweep: a 4 mm bar along the circle, half sunk in the face: half a ring.
+    let bar = with(0.5, More { sweep: 4.0, ..Default::default() }).volume() - plain;
+    assert!(bar > 0.4 * 632.0 && bar < 0.75 * 632.0, "{bar}");
+    // ...and as a groove.
+    let groove = plain - with(0.0, More { sweep: 4.0, ..Default::default() }).volume();
+    assert!((groove - 316.0).abs() < 40.0, "{groove}");
+    // Leaning 30 degrees: the same post, its top shifted 8 tan 30 = 4.6 mm.
+    let lean = with(8.0, More { lean: [30.0, 0.0], ..Default::default() });
+    assert!((lean.volume() - plain - post).abs() < post * 0.05);
+    let top_middle = {
+        let (mut sum, mut n) = (0.0, 0.0);
+        for v in lean.vertices.iter().filter(|v| v[2] > 17.5) {
+            sum += v[0];
+            n += 1.0;
+        }
+        sum / n
+    };
+    assert!((top_middle - 24.6).abs() < 0.5, "{top_middle}");
+    // A hole drilled at that angle comes out 2.9 mm (half of 10 tan 30) off.
+    let hole = with(-10.0, More { lean: [30.0, 0.0], ..Default::default() });
+    assert!((plain - hole.volume() - std::f64::consts::PI * 64.0 * 10.0).abs() < 100.0);
+}
+
+#[test]
+fn a_step_file_is_brought_in() {
+    use gc_blueprint::import::{read_step, Body};
+    // A cylinder of 10 mm radius and 20 mm high, as written by a CAD program.
+    let text = include_str!("cylinder.step");
+    let body = Body::of(read_step(text).expect("a shape"), "cylinder.step".into()).unwrap();
+    assert!((body.size[0] - 20.0).abs() < 0.1 && (body.size[2] - 20.0).abs() < 0.1, "{:?}", body.size);
+    let bp = Blueprint {
+        width: 20.0,
+        depth: 20.0,
+        height: 20.0,
+        body: Some(body),
+        ..Default::default()
+    };
+    let mesh = build(&bp, 0.3);
+    assert!(is_closed(&mesh));
+    let expect = std::f64::consts::PI * 100.0 * 20.0;
+    assert!((mesh.volume() - expect).abs() < expect * 0.03, "{} {expect}", mesh.volume());
+    assert!(read_step("not a step file").is_none());
+}
+
+#[test]
 fn a_pocket_can_begin_inside_the_part() {
     let mut bp = Blueprint {
         width: 40.0,
@@ -706,6 +797,7 @@ fn a_pocket_can_begin_inside_the_part() {
         pin: false,
         start: 10.0,
         slant: 0.0,
+        more: Default::default(),
         view: Some(View::Side),
     });
     let mesh = build(&bp, 0.5);
@@ -734,6 +826,7 @@ fn bumps_and_pockets_on_any_face() {
             pin: false,
             start: 0.0,
             slant: 0.0,
+            more: Default::default(),
             view: Some(view),
         });
         let mesh = build(&bp, 0.5);
@@ -778,6 +871,7 @@ fn a_turned_part_takes_holes_and_bumps_from_the_top_drawing() {
         pin: false,
         start: 0.0,
         slant: 0.0,
+        more: Default::default(),
         view: Some(View::Top),
     });
     let mesh = build(&bp, 0.5);
@@ -795,6 +889,7 @@ fn a_turned_part_takes_holes_and_bumps_from_the_top_drawing() {
         pin: false,
         start: 0.0,
         slant: 0.0,
+        more: Default::default(),
         view: Some(View::Front),
     });
     let flat = build(&bp, 0.5);
@@ -820,6 +915,7 @@ fn a_pin_stands_in_a_pocket_and_a_pocket_sinks_into_a_bump() {
         pin: false,
         start: 0.0,
         slant: 0.0,
+        more: Default::default(),
         view: Some(View::Top),
     };
     let plain = 40.0 * 40.0 * 20.0;
@@ -862,6 +958,7 @@ fn a_bump_on_a_cut_away_face_reaches_down_to_the_part() {
         pin: false,
         start: 0.0,
         slant: 0.0,
+        more: Default::default(),
         view: Some(View::Top),
     });
     let mesh = build(&bp, 0.5);

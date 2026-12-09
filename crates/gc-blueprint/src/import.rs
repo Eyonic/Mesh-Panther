@@ -12,6 +12,9 @@ use std::sync::Arc;
 pub struct Body {
     pub path: String,
     pub size: [f32; 3],
+    /// Laid flat: what was its height is now its depth.
+    #[serde(default)]
+    pub flat: bool,
     #[serde(skip)]
     pub mesh: Option<Arc<Mesh>>,
 }
@@ -20,6 +23,7 @@ impl PartialEq for Body {
     fn eq(&self, other: &Self) -> bool {
         self.path == other.path
             && self.size == other.size
+            && self.flat == other.flat
             && match (&self.mesh, &other.mesh) {
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b),
                 (None, None) => true,
@@ -29,10 +33,15 @@ impl PartialEq for Body {
 }
 
 impl Body {
-    /// Read an STL file.
+    /// Read an STL or a STEP file.
     pub fn open(path: &std::path::Path) -> Result<Body, String> {
         let bytes = std::fs::read(path).map_err(|e| format!("Could not read the file: {e}"))?;
-        let mesh = read_stl(&bytes).ok_or("This is not an STL file that can be read")?;
+        let mesh = if is_step(path) {
+            read_step(&String::from_utf8_lossy(&bytes))
+                .ok_or("No shape could be read from this STEP file")?
+        } else {
+            read_stl(&bytes).ok_or("This is not an STL file that can be read")?
+        };
         Body::of(mesh, path.to_string_lossy().into_owned())
     }
 
@@ -48,20 +57,144 @@ impl Body {
         Ok(Body {
             path,
             size,
+            flat: false,
             mesh: Some(Arc::new(mesh)),
         })
+    }
+
+    /// Lay it flat (or stand it up again): its height and depth change places.
+    pub fn lay_flat(&mut self) {
+        self.flat = !self.flat;
+        self.size.swap(1, 2);
+        if let Some(mesh) = &mut self.mesh {
+            for v in &mut Arc::make_mut(mesh).vertices {
+                v.swap(1, 2);
+            }
+        }
     }
 
     /// Read the file again when the surface is not there (after opening a
     /// saved part). False when the file is gone.
     pub fn load(&mut self) -> bool {
         if self.mesh.is_none() {
-            if let Ok(body) = Body::open(std::path::Path::new(&self.path)) {
+            if let Ok(mut body) = Body::open(std::path::Path::new(&self.path)) {
+                if self.flat {
+                    body.lay_flat();
+                }
                 self.mesh = body.mesh;
             }
         }
         self.mesh.is_some()
     }
+}
+
+/// The body's outline as seen in one of the drawings: short lines, in
+/// 0..1 of the drawing, around everything the body covers.
+pub fn silhouette(body: &Body, view: crate::View) -> Vec<[crate::Point; 2]> {
+    let Some(mesh) = &body.mesh else {
+        return Vec::new();
+    };
+    let (ax, ay) = match view {
+        crate::View::Front => (0, 2),
+        crate::View::Top => (0, 1),
+        crate::View::Side => (1, 2),
+    };
+    const N: usize = 200;
+    let mut covered = vec![false; N * N];
+    let place = |v: [f32; 3]| {
+        [
+            v[ax] / body.size[ax].max(1e-6) * N as f32,
+            v[ay] / body.size[ay].max(1e-6) * N as f32,
+        ]
+    };
+    for t in &mesh.triangles {
+        let [a, b, c] = t.map(|i| place(mesh.vertices[i as usize]));
+        let area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+        if area.abs() < 1e-9 {
+            continue;
+        }
+        let cells = |lo: f32, hi: f32| (lo.floor().max(0.0) as usize)..=(hi.ceil().min(N as f32 - 1.0) as usize);
+        for j in cells(a[1].min(b[1]).min(c[1]), a[1].max(b[1]).max(c[1])) {
+            for i in cells(a[0].min(b[0]).min(c[0]), a[0].max(b[0]).max(c[0])) {
+                let (x, y) = (i as f32 + 0.5, j as f32 + 0.5);
+                let u = ((x - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (y - a[1])) / area;
+                let v = ((b[0] - a[0]) * (y - a[1]) - (x - a[0]) * (b[1] - a[1])) / area;
+                if u >= -0.02 && v >= -0.02 && u + v <= 1.02 {
+                    covered[j * N + i] = true;
+                }
+            }
+        }
+    }
+    let is = |i: isize, j: isize| {
+        i >= 0 && j >= 0 && i < N as isize && j < N as isize && covered[j as usize * N + i as usize]
+    };
+    let step = 1.0 / N as f32;
+    let mut lines = Vec::new();
+    for j in 0..N as isize {
+        for i in 0..N as isize {
+            if !is(i, j) {
+                continue;
+            }
+            let (x, y) = (i as f32 * step, j as f32 * step);
+            if !is(i - 1, j) {
+                lines.push([[x, y], [x, y + step]]);
+            }
+            if !is(i + 1, j) {
+                lines.push([[x + step, y], [x + step, y + step]]);
+            }
+            if !is(i, j - 1) {
+                lines.push([[x, y], [x + step, y]]);
+            }
+            if !is(i, j + 1) {
+                lines.push([[x, y + step], [x + step, y + step]]);
+            }
+        }
+    }
+    lines
+}
+
+/// Whether the file is a body that can be brought in.
+pub fn is_body(path: &std::path::Path) -> bool {
+    is_step(path) || path.extension().is_some_and(|e| e.eq_ignore_ascii_case("stl"))
+}
+
+fn is_step(path: &std::path::Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("step") || e.eq_ignore_ascii_case("stp"))
+}
+
+/// Read the shapes of a STEP file as triangles. Sizes are taken as mm.
+pub fn read_step(text: &str) -> Option<Mesh> {
+    use truck_meshalgo::prelude::*;
+    let text = text.to_owned();
+    // The reader gives up loudly on files it does not understand.
+    let read = std::panic::catch_unwind(move || {
+        let exchange = ruststep::parser::parse(&text).ok()?;
+        let mut mesh = Mesh::default();
+        for data in &exchange.data {
+            let table = truck_stepio::r#in::Table::from_data_section(data);
+            for shell in table.shell.values() {
+                let Ok(shell) = table.to_compressed_shell(shell) else {
+                    continue;
+                };
+                let rough = shell.robust_triangulation(0.05).to_polygon();
+                let fine = (rough.bounding_box().diameter() * 0.0015).clamp(0.005, 0.5);
+                let poly = shell.robust_triangulation(fine).to_polygon();
+                let points = poly.positions();
+                for t in poly.faces().triangle_iter() {
+                    let from = mesh.vertices.len() as u32;
+                    for v in t {
+                        let p = points[v.pos];
+                        mesh.vertices.push([p.x as f32, p.y as f32, p.z as f32]);
+                    }
+                    mesh.triangles.push([from, from + 1, from + 2]);
+                }
+            }
+        }
+        Some(mesh)
+    });
+    let mesh = read.ok().flatten()?;
+    (mesh.triangles.len() >= 4 && mesh.vertices.iter().flatten().all(|c| c.is_finite())).then_some(mesh)
 }
 
 /// Read a binary or text STL.

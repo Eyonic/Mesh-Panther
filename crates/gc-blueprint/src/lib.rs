@@ -245,6 +245,32 @@ fn default_detail_view() -> View {
     View::Top
 }
 
+/// The less common options of a bump or pocket.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct More {
+    /// Switched off: kept in the drawing, left out of the part.
+    #[serde(default)]
+    pub off: bool,
+    /// Its own edge rounded by this many mm: the top edge of a bump, the
+    /// edge around the floor of a pocket.
+    #[serde(default)]
+    pub round: f32,
+    /// A second outline it changes into along its height or depth (a
+    /// loft): what the top of a bump or the floor of a pocket looks like.
+    #[serde(default)]
+    pub top: Vec<Point>,
+    /// Not filled: a round bar of this many mm thick that follows the
+    /// outline (a sweep). `raise` is how high the middle of the bar lies
+    /// above the face; at or below the face it is a groove instead.
+    #[serde(default)]
+    pub sweep: f32,
+    /// Leaning: degrees across and up in its drawing that it shifts for
+    /// every mm it goes out of (or into) the face. A hole drilled at an
+    /// angle, a leaning post.
+    #[serde(default)]
+    pub lean: [f32; 2],
+}
+
 /// A closed outline on one face that is raised (positive) or sunk
 /// (negative) by `raise` mm.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -271,6 +297,9 @@ pub struct Detail {
     /// (a countersink, a mould that lets go).
     #[serde(default)]
     pub slant: f32,
+    /// The less common options.
+    #[serde(default)]
+    pub more: More,
     /// The drawing it is drawn in: its near face is the front (front
     /// drawing), the top (top drawing) or the right side (side drawing).
     /// None in older files: the blueprint's `detail_view`.
