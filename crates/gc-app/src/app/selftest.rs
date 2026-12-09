@@ -98,9 +98,12 @@ fn script(actions: &[String]) -> Result<Vec<Vec<egui::Event>>, String> {
                 None => (egui::Modifiers::NONE, name),
             };
             let key = egui::Key::from_name(name).ok_or(format!("--mouse: no key called {name}"))?;
+            // (Ctrl is held down around the key, as on a keyboard.)
+            frames.push(vec![egui::Event::ModifiersChanged(modifiers)]);
             for pressed in [true, false] {
                 frames.push(vec![egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers }]);
             }
+            frames.push(vec![egui::Event::ModifiersChanged(egui::Modifiers::NONE)]);
         } else if let Some(zoom) = action.strip_prefix('@') {
             // The wheel turned at a place: @X,Y,FACTOR.
             let (at, factor) = zoom.rsplit_once(',').ok_or(format!("--mouse: {zoom} is not X,Y,FACTOR"))?;
