@@ -389,8 +389,8 @@ pub struct Session {
     /// For each of them: how much runs into this part, in mm3.
     clash: Vec<Option<f32>>,
     /// Making two faces touch: which other part, and the place clicked on
-    /// it (from its corner) once that is done.
-    touch: Option<(usize, Option<glam::Vec3>)>,
+    /// it (which of its triangles, and where on it) once that is done.
+    touch: Option<(usize, Option<(usize, f32, f32)>)>,
     /// What trying the whole way of a moving part found: which, and what.
     travel: Option<(usize, String)>,
     /// How far everything stands above the bed because one of them hangs
@@ -1806,12 +1806,9 @@ fn in_view(view: View, p: glam::Vec3) -> [f32; 2] {
 /// Where a ray (in bed coordinates) first meets the part: the place, the
 /// drawing that looks at that face most squarely, whether it is that
 /// drawing's near face, and the place in that drawing.
-fn hit_part(
-    session: &Session,
-    bed: &super::Bed,
-    eye: glam::Vec3,
-    toward: glam::Vec3,
-) -> Option<(glam::Vec3, View, bool, [f32; 2])> {
+/// Where a ray (in bed coordinates) first meets the part, in the part's
+/// own coordinates, and which way the face there looks.
+fn ray_hit(session: &Session, bed: &super::Bed, eye: glam::Vec3, toward: glam::Vec3) -> Option<(glam::Vec3, glam::Vec3)> {
     let eye = eye - part_offset(session, bed);
     let mut best: Option<(f32, glam::Vec3)> = None;
     for t in 0..session.mesh.triangles.len() {
@@ -1838,7 +1835,16 @@ fn hit_part(
     if normal.dot(toward) > 0.0 {
         normal = -normal;
     }
-    let hit = eye + toward * far;
+    Some((eye + toward * far, normal))
+}
+
+fn hit_part(
+    session: &Session,
+    bed: &super::Bed,
+    eye: glam::Vec3,
+    toward: glam::Vec3,
+) -> Option<(glam::Vec3, View, bool, [f32; 2])> {
+    let (hit, normal) = ray_hit(session, bed, eye, toward)?;
     let n = normal.abs();
     let (view, near) = if n.z >= n.x && n.z >= n.y {
         (View::Top, normal.z > 0.0)
@@ -2399,6 +2405,10 @@ impl App {
                     });
                     ui.horizontal(|ui| {
                         ui.add(egui::DragValue::new(&mut other.turn).speed(1.0).suffix("°").prefix("turned "));
+                        ui.add(egui::DragValue::new(&mut other.tip[0]).speed(1.0).suffix("°").prefix("tipped front "))
+                            .on_hover_text("Tipped over towards the front");
+                        ui.add(egui::DragValue::new(&mut other.tip[1]).speed(1.0).suffix("°").prefix("right "))
+                            .on_hover_text("Tipped over to the right");
                         ui.checkbox(&mut other.over, "upside down").on_hover_text("Turned over, like a lid");
                     });
                     if let Some(room) = rooms[i] {
@@ -2445,7 +2455,7 @@ impl App {
                         ui.horizontal_wrapped(|ui| {
                             if ui
                                 .add(egui::Button::new("touch faces…").small().selected(picking))
-                                .on_hover_text("Click a face of this orange part in the 3D view, then the face of your part it should lie against. The part slides until the two faces touch.")
+                                .on_hover_text("Click a face of this orange part in the 3D view, then the face of your part it should lie against. The part slides until the two faces touch. On a slanted face it is also tipped to stand square on it.")
                                 .clicked()
                             {
                                 touch = if picking { None } else { Some((i, None)) };
@@ -2597,8 +2607,8 @@ impl App {
                 None => {
                     let origin = part_offset(session, &bed);
                     let solid = session.others.iter().find(|o| o.0 == other.file).and_then(|o| o.1.as_ref().ok());
-                    let mut nearest: Option<f32> = None;
-                    for t in solid.map(|s| gc_blueprint::fit::placed(s, &other)).unwrap_or_default() {
+                    let mut nearest: Option<(f32, usize, f32, f32)> = None;
+                    for (index, t) in solid.map(|s| gc_blueprint::fit::placed(s, &other)).unwrap_or_default().into_iter().enumerate() {
                         let [a, b, c] = t.map(|p| glam::Vec3::from(p) + origin);
                         let (ab, ac) = (b - a, c - a);
                         let p = toward.cross(ac);
@@ -2611,32 +2621,63 @@ impl App {
                         let q = s.cross(ab);
                         let v = toward.dot(q) / det;
                         let far = ac.dot(q) / det;
-                        if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && far > 0.0 && nearest.is_none_or(|d| far < d) {
-                            nearest = Some(far);
+                        if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && far > 0.0 && nearest.is_none_or(|d| far < d.0) {
+                            nearest = Some((far, index, u, v));
                         }
                     }
                     match nearest {
-                        Some(far) => {
-                            let hit = eye + toward * far - origin - glam::Vec3::from(other.at);
-                            session.touch = Some((which, Some(hit)));
+                        Some((_, index, u, v)) => {
+                            session.touch = Some((which, Some((index, u, v))));
                             self.say("Now click the face of this part (blue) it should lie against.");
                         }
                         None => self.say("Click a face of the orange part first."),
                     }
                 }
-                Some(on_other) => match hit_part(session, &bed, eye, toward) {
-                    Some((hit, view, ..)) => {
-                        let k = match view {
-                            View::Top => 2,
-                            View::Front => 1,
-                            View::Side => 0,
+                Some((index, u, v)) => match ray_hit(session, &bed, eye, toward) {
+                    Some((hit, normal)) => {
+                        let Some(solid) = session.others.iter().find(|o| o.0 == other.file).and_then(|o| o.1.as_ref().ok()).cloned() else {
+                            session.touch = None;
+                            return true;
+                        };
+                        // Where the place clicked on the other part is now.
+                        let clicked = |other: &gc_blueprint::Other| {
+                            let home = gc_blueprint::Other { pose: 0.0, ..other.clone() };
+                            gc_blueprint::fit::placed(&solid, &home).get(index).map(|t| {
+                                let [a, b, c] = t.map(glam::Vec3::from);
+                                a + (b - a) * u + (c - a) * v
+                            })
                         };
                         session.checkpoint();
-                        let moved = &mut session.bp.with[which];
-                        moved.at[k] = hit[k] - on_other[k];
-                        moved.stay[k] = 0;
+                        let n = normal.abs();
+                        let square = n.max_element() > 0.996;
+                        let mut moved = other.clone();
+                        if square {
+                            // A face that looks straight along one
+                            // direction: slide in that direction only.
+                            let k = if n.z >= n.x && n.z >= n.y { 2 } else if n.y >= n.x { 1 } else { 0 };
+                            if let Some(on_other) = clicked(&moved) {
+                                moved.at[k] += hit[k] - on_other[k];
+                                moved.stay[k] = 0;
+                            }
+                        } else {
+                            // A slanted face: it stands square on it, the
+                            // clicked places together.
+                            let up = if normal.z < 0.0 { -normal } else { normal };
+                            moved.tip = [(-up.y).clamp(-1.0, 1.0).asin().to_degrees(), up.x.atan2(up.z).to_degrees()];
+                            if let Some(on_other) = clicked(&moved) {
+                                for k in 0..3 {
+                                    moved.at[k] += hit[k] - on_other[k];
+                                }
+                                moved.stay = [0; 3];
+                            }
+                        }
+                        session.bp.with[which] = moved;
                         session.touch = None;
-                        self.say("The two faces touch. Do it again with other faces for the other directions.");
+                        self.say(if square {
+                            "The two faces touch. Do it again with other faces for the other directions."
+                        } else {
+                            "It stands square on the slanted face, the two clicked places together."
+                        });
                     }
                     None => self.say("Click a face of this part (blue)."),
                 },

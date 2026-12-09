@@ -164,7 +164,9 @@ hole, and the other part follows. Press it again, or type a position,
 to let go. **touch faces…** places it by pointing: click a face of the
 orange part in the 3D view, then the face of your part it should lie
 against, and the part slides until the two touch; do it again with other
-faces for the other directions. For
+faces for the other directions. When the face of your part is slanted,
+the other part is also tipped to stand square on it, with the two
+clicked places together ("tipped front" and "right" can be typed too). For
 each part the window says whether it runs into this one, and by how
 many cm³. A part can also **move**: give it a slide (mm to
 the right, back and up: a drawer, a sliding lid) or a hinge (which way

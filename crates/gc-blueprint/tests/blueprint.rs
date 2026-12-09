@@ -721,6 +721,11 @@ fn another_part_is_placed_and_what_runs_into_this_one_is_measured() {
     let top = open.iter().flatten().map(|p| p[2]).fold(f32::MIN, f32::max);
     let back = open.iter().flatten().map(|p| p[1]).fold(f32::MIN, f32::max);
     assert!((top - 20.0).abs() < 0.6 && (back - 26.0).abs() < 0.6, "{top} {back}");
+    // Tipped a quarter turn to the right, what was its height is its width.
+    let tipped = fit::placed(&lid, &Other { tip: [0.0, 90.0], ..Other::new(String::new(), [0.0; 3]) });
+    let wide = tipped.iter().flatten().map(|p| p[0]).fold(f32::MIN, f32::max);
+    let high = tipped.iter().flatten().map(|p| p[2]).fold(f32::MIN, f32::max);
+    assert!((wide - 6.0).abs() < 0.6 && (high - 20.0).abs() < 0.6, "{wide} {high}");
     // A quarter turn: it takes 10 x 20, and hangs 5 mm over the back.
     let shared = fit::overlap(&own, &put([10.0, 15.0, 8.0], 90.0, false));
     assert!((shared - 10.0 * 15.0 * 2.0).abs() < 25.0, "{shared}");

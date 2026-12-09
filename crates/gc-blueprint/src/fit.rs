@@ -22,9 +22,14 @@ pub fn load(path: &std::path::Path) -> Result<Mesh, String> {
 /// at `at` (measured from this part's own such corner of its block).
 pub fn placed(mesh: &Mesh, other: &Other) -> Vec<Triangle> {
     let (sin, cos) = other.turn.to_radians().sin_cos();
+    let (sa, ca) = other.tip[0].to_radians().sin_cos();
+    let (sb, cb) = other.tip[1].to_radians().sin_cos();
     let turn = |p: [f32; 3]| {
         let p = if other.over { [p[0], -p[1], -p[2]] } else { p };
-        [p[0] * cos - p[1] * sin, p[0] * sin + p[1] * cos, p[2]]
+        let p = [p[0] * cos - p[1] * sin, p[0] * sin + p[1] * cos, p[2]];
+        // Tipped to the front (its top goes forward), then to the right.
+        let p = [p[0], p[1] * ca - p[2] * sa, p[1] * sa + p[2] * ca];
+        [p[0] * cb + p[2] * sb, p[1], -p[0] * sb + p[2] * cb]
     };
     let mut triangles: Vec<Triangle> = (0..mesh.triangles.len()).map(|t| mesh.corners(t).map(turn)).collect();
     let mut low = [f32::MAX; 3];

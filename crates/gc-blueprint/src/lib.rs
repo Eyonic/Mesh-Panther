@@ -275,6 +275,10 @@ pub struct Other {
     /// Which round hole or boss of the top drawing, counted from 0.
     #[serde(default)]
     pub hole: u32,
+    /// Tipped over, in degrees: towards the front, and to the right. So
+    /// it can stand square on a slope.
+    #[serde(default)]
+    pub tip: [f32; 2],
     /// It can slide: how far, in mm to the right, to the back and up.
     #[serde(default)]
     pub slide: [f32; 3],
@@ -296,7 +300,7 @@ pub struct Other {
 impl Other {
     /// A part at `at` that is not turned, kept or moving.
     pub fn new(file: String, at: [f32; 3]) -> Self {
-        Other { file, at, turn: 0.0, over: false, stay: [0; 3], hole: 0, slide: [0.0; 3], hinge: 0, pivot: [0.0; 3], swing: 0.0, pose: 0.0 }
+        Other { file, at, turn: 0.0, over: false, stay: [0; 3], hole: 0, tip: [0.0; 2], slide: [0.0; 3], hinge: 0, pivot: [0.0; 3], swing: 0.0, pose: 0.0 }
     }
 
     pub fn moves(&self) -> bool {
