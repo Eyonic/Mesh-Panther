@@ -388,6 +388,9 @@ pub struct Session {
     others: Vec<(String, Result<gc_blueprint::Mesh, String>)>,
     /// For each of them: how much runs into this part, in mm3.
     clash: Vec<Option<f32>>,
+    /// Making two faces touch: which other part, and the place clicked on
+    /// it (from its corner) once that is done.
+    touch: Option<(usize, Option<glam::Vec3>)>,
     /// How far everything stands above the bed because one of them hangs
     /// below this part.
     raised: f32,
@@ -465,6 +468,7 @@ impl Session {
             pen_face: None,
             others: Vec::new(),
             clash: Vec::new(),
+            touch: None,
             raised: 0.0,
             fit_open: false,
             curve_drag: None,
@@ -2350,6 +2354,7 @@ impl App {
         let mut add = false;
         let mut remove = None;
         let mut with = session.bp.with.clone();
+        let mut touch = session.touch;
         // The room this part takes, and each of the others; the round
         // holes and bosses of the top drawing, to put a part in or on.
         let rooms: Vec<Option<[f32; 3]>> = with
@@ -2430,6 +2435,22 @@ impl App {
                             }
                         });
                         let _ = room;
+                        let picking = touch.is_some_and(|t| t.0 == i);
+                        ui.horizontal_wrapped(|ui| {
+                            if ui
+                                .add(egui::Button::new("touch faces…").small().selected(picking))
+                                .on_hover_text("Click a face of this orange part in the 3D view, then the face of your part it should lie against. The part slides until the two faces touch.")
+                                .clicked()
+                            {
+                                touch = if picking { None } else { Some((i, None)) };
+                            }
+                            if picking {
+                                ui.label(match touch {
+                                    Some((_, None)) => "Click a face of the orange part…",
+                                    _ => "…now the face of your part it should touch.",
+                                });
+                            }
+                        });
                     }
                     match session.clash.get(i) {
                         Some(Some(shared)) if *shared > 1.0 => {
@@ -2459,6 +2480,7 @@ impl App {
             session.bp.with = with;
         }
         session.fit_open = open;
+        session.touch = touch.filter(|t| open && t.0 < session.bp.with.len());
         if add {
             self.dialog_purpose = DialogPurpose::FitWith;
             self.file_dialog.pick_file();
@@ -2473,6 +2495,63 @@ impl App {
         let Some(session) = self.blueprint.as_mut() else {
             return false;
         };
+        // Making two faces touch: first a face of the other part, then
+        // the face of this part it should lie against.
+        if let Some((which, first)) = session.touch {
+            let Some(other) = session.bp.with.get(which).cloned() else {
+                session.touch = None;
+                return false;
+            };
+            match first {
+                None => {
+                    let origin = part_offset(session, &bed);
+                    let solid = session.others.iter().find(|o| o.0 == other.file).and_then(|o| o.1.as_ref().ok());
+                    let mut nearest: Option<f32> = None;
+                    for t in solid.map(|s| gc_blueprint::fit::placed(s, &other)).unwrap_or_default() {
+                        let [a, b, c] = t.map(|p| glam::Vec3::from(p) + origin);
+                        let (ab, ac) = (b - a, c - a);
+                        let p = toward.cross(ac);
+                        let det = ab.dot(p);
+                        if det.abs() < 1e-9 {
+                            continue;
+                        }
+                        let s = eye - a;
+                        let u = s.dot(p) / det;
+                        let q = s.cross(ab);
+                        let v = toward.dot(q) / det;
+                        let far = ac.dot(q) / det;
+                        if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && far > 0.0 && nearest.is_none_or(|d| far < d) {
+                            nearest = Some(far);
+                        }
+                    }
+                    match nearest {
+                        Some(far) => {
+                            let hit = eye + toward * far - origin - glam::Vec3::from(other.at);
+                            session.touch = Some((which, Some(hit)));
+                            self.say("Now click the face of this part (blue) it should lie against.");
+                        }
+                        None => self.say("Click a face of the orange part first."),
+                    }
+                }
+                Some(on_other) => match hit_part(session, &bed, eye, toward) {
+                    Some((hit, view, ..)) => {
+                        let k = match view {
+                            View::Top => 2,
+                            View::Front => 1,
+                            View::Side => 0,
+                        };
+                        session.checkpoint();
+                        let moved = &mut session.bp.with[which];
+                        moved.at[k] = hit[k] - on_other[k];
+                        moved.stay[k] = 0;
+                        session.touch = None;
+                        self.say("The two faces touch. Do it again with other faces for the other directions.");
+                    }
+                    None => self.say("Click a face of this part (blue)."),
+                },
+            }
+            return true;
+        }
         let Some(i) = session.outline.and_then(|(view, l)| detail_at(&session.bp, view, l)) else {
             return false;
         };

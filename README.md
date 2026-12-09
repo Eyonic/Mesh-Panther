@@ -161,7 +161,10 @@ the left, right, front or back, in the middle, or with its middle on a
 round hole or boss of the top drawing (a bolt in its hole). A button
 that is lit keeps the part there: make this part bigger or move the
 hole, and the other part follows. Press it again, or type a position,
-to let go. For
+to let go. **touch faces…** places it by pointing: click a face of the
+orange part in the 3D view, then the face of your part it should lie
+against, and the part slides until the two touch; do it again with other
+faces for the other directions. For
 each part the window says whether it runs into this one, and by how
 many cm³. The other parts are only shown: they are not saved as STL and
 not printed with it. Where they sit is kept in the file.
