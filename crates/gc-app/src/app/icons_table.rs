@@ -63,6 +63,7 @@
     ("next", include_bytes!("../../../../assets/icons/next.svg") as &[u8]),
     ("normal-part", include_bytes!("../../../../assets/icons/normal-part.svg") as &[u8]),
     ("open", include_bytes!("../../../../assets/icons/open.svg") as &[u8]),
+    ("other-side", include_bytes!("../../../../assets/icons/other-side.svg") as &[u8]),
     ("oval", include_bytes!("../../../../assets/icons/oval.svg") as &[u8]),
     ("paste", include_bytes!("../../../../assets/icons/paste.svg") as &[u8]),
     ("pattern-ring", include_bytes!("../../../../assets/icons/pattern-ring.svg") as &[u8]),

@@ -271,7 +271,8 @@ impl Blueprint {
 
     /// Which of `details` are drawn in `view`, in order.
     pub fn details_in(&self, view: View) -> Vec<usize> {
-        if self.build != Build::Views {
+        // A turned part has them in the top drawing only.
+        if self.build != Build::Views && view != View::Top {
             return Vec::new();
         }
         (0..self.details.len())

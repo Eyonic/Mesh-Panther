@@ -244,7 +244,7 @@ impl Session {
     /// Add an outline to a drawing as a hole (or a bump, when the strip
     /// says so) and select it. Gives its index in `all_loops`.
     fn add_outline(&mut self, view: View, points: Vec<[f32; 2]>) -> usize {
-        let index = if self.add_bumps && self.bp.build == Build::Views {
+        let index = if self.add_bumps && (self.bp.build == Build::Views || view == View::Top) {
             self.bp.details.push(Detail {
                 outline: points,
                 raise: DETAIL_RAISE,
@@ -289,8 +289,8 @@ impl Session {
         let Some((view, l)) = self.outline.filter(|o| o.1 > 0) else {
             return Err("Click a hole or shape in the drawing first".into());
         };
-        if self.bp.build != Build::Views {
-            return Err("A turned part has no faces to extrude from".into());
+        if self.bp.build != Build::Views && view != View::Top {
+            return Err("On a round part, bumps and pockets are drawn in the top drawing".into());
         }
         if let Some(d) = self.selected_detail_mut() {
             d.raise = height;
@@ -718,7 +718,7 @@ impl Session {
             .iter()
             .map(|p| [(p[0] / size[0]).clamp(0.0, 1.0), (p[1] / size[1]).clamp(0.0, 1.0)])
             .collect();
-        let as_detail = self.bp.build == Build::Views;
+        let as_detail = self.bp.build == Build::Views || view == View::Top;
         let index = match raise {
             Some(raise) if as_detail => {
                 self.bp.details.push(gc_blueprint::Detail {
@@ -1337,17 +1337,20 @@ impl App {
         ];
         let mesh = &session.mesh;
         let block = [session.bp.width, session.bp.depth, session.bp.height];
+        let smooth = mesh.smooth_normals();
         let mut triangles = Vec::with_capacity(mesh.triangles.len());
         let mut colors = Vec::with_capacity(mesh.triangles.len());
         for t in 0..mesh.triangles.len() {
-            let n = mesh.normal(t);
+            let n = smooth[t];
+            let flat = mesh.normal(t);
             let mut shade = (0.62 + 0.30 * n[2] + 0.10 * n[0] + 0.05 * n[1]).clamp(0.2, 1.0);
             // A flat face that is not one of the block's own six faces is
             // the top of a bump (drawn lighter) or the floor of a pocket
             // (darker), so thin raised and sunk shapes can be told apart.
             let [a, b, c] = mesh.corners(t);
             for k in 0..3 {
-                if n[k].abs() < 0.95 {
+                // Only truly flat faces: the facets of a round corner are not.
+                if flat[k].abs() < 0.9995 || n[k].abs() < 0.995 {
                     continue;
                 }
                 let at = (a[k] + b[k] + c[k]) / 3.0;
@@ -1613,6 +1616,7 @@ impl App {
         // What was asked for in the toolbar: G-code to a file, to the
         // printer, or an STL.
         let mut wanted: Option<&str> = None;
+        let mut other_side = false;
         let ctx = ui.ctx().clone();
         ui.horizontal(|ui| {
             let back = if has_doc {
@@ -1649,6 +1653,11 @@ impl App {
                 session.redo();
             }
             ui.separator();
+            if icons::named(ui, "other-side", "Look at the part from the other side: the back and the underside")
+                .clicked()
+            {
+                other_side = true;
+            }
             if icons::button(ui, "Fit").clicked() {
                 self.pending_fit = true;
             }
@@ -1690,6 +1699,11 @@ impl App {
                 }
             });
         });
+        if other_side {
+            // Half a turn round, and from below when it was from above.
+            self.camera.yaw += std::f32::consts::PI;
+            self.camera.pitch = -self.camera.pitch;
+        }
         let name = self
             .blueprint
             .as_ref()
@@ -2177,6 +2191,11 @@ impl App {
                         session.lay_flat();
                     }
                     session.bp.front = session.bp.front.mirrored();
+                    // Seen from above a round part is a circle.
+                    session.bp.depth = session.bp.width;
+                    let size = session.bp.view_size(View::Top);
+                    session.bp.top.loops[0] =
+                        tidy::basic(tidy::Basic::Circle, [0.0, 0.0], size, size);
                     session.shown = View::Front;
                     refit = true;
                 }
@@ -2557,9 +2576,6 @@ impl App {
                     icons::selectable_named(ui, session.add_bumps, "bump", "The shapes below make bumps (details); a bump can be turned into a pocket")
                         .clicked()
                         .then(|| session.add_bumps = true);
-                    if turned {
-                        session.tool = Tool::Pointer;
-                    }
                     if icons::selectable_named(
                         ui,
                         session.tool == Tool::Pointer,
@@ -2574,7 +2590,7 @@ impl App {
                     // used, and pressing it lists them all beside it.
                     let last = session.last_shape;
                     let shapes = ui
-                        .add_enabled_ui(!turned, |ui| {
+                        .add_enabled_ui(true, |ui| {
                             icons::selectable_named(
                                 ui,
                                 matches!(session.tool, Tool::Shape(_)),
@@ -2733,12 +2749,12 @@ impl App {
                         let now = session.extrusion();
                         let on = now.is_some_and(|h| (h < 0.0) == sunk && h != 0.0);
                         let (icon, tip) = if sunk {
-                            ("pocket", "Hole depth: the selected hole goes only part-way into the part. Type how deep, and choose one face or both.")
+                            ("pocket", "Hole depth: the selected hole goes only part-way into the part. Type how deep, and choose the face. A shallower one drawn inside a deeper one leaves a pin standing in it.")
                         } else {
                             ("extrude", "Extrude: the selected hole sticks out of the part instead. Type how far, and choose one face or both.")
                         };
                         let button = ui
-                            .add_enabled_ui(movable && !turned, |ui| {
+                            .add_enabled_ui(movable && (!turned || session.shown == View::Top), |ui| {
                                 icons::selectable_named(ui, on, icon, tip)
                             })
                             .inner;
@@ -2811,7 +2827,7 @@ impl App {
         // Which drawing is shown.
         if let Some(session) = &mut self.blueprint {
             let turned = session.bp.build == Build::Turned;
-            if turned {
+            if turned && session.shown == View::Side {
                 session.shown = View::Front;
             }
             ui.painter()
@@ -2821,7 +2837,7 @@ impl App {
                 |ui| {
                     ui.horizontal(|ui| {
                         for view in View::ALL {
-                            if turned && view != View::Front {
+                            if turned && view == View::Side {
                                 continue;
                             }
                             let main = session
@@ -2918,7 +2934,7 @@ impl App {
         let visuals = ui.visuals().clone();
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, visuals.extreme_bg_color);
-        let unused = session.bp.build == Build::Turned && view != View::Front;
+        let unused = session.bp.build == Build::Turned && view == View::Side;
         let title = match view {
             View::Front => "Seen from the front: width × height",
             View::Side => "Seen from the side: depth × height",

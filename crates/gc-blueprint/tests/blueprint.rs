@@ -537,3 +537,89 @@ fn bumps_and_pockets_on_any_face() {
     let (_, hi) = with(View::Top, 80.0, false, false).bounds().unwrap();
     assert!((hi[2] - 100.0).abs() < 0.5);
 }
+
+#[test]
+fn a_turned_part_takes_holes_and_bumps_from_the_top_drawing() {
+    // A cylinder 40 across and 20 high, a 10 mm square hole down the
+    // middle and a 10 mm square bump 5 high beside it.
+    let square = |cx: f32| vec![[cx - 0.125, 0.375], [cx + 0.125, 0.375], [cx + 0.125, 0.625], [cx - 0.125, 0.625]];
+    let mut bp = Blueprint {
+        width: 40.0,
+        depth: 40.0,
+        height: 20.0,
+        build: Build::Turned,
+        ..Default::default()
+    };
+    let plain = build(&bp, 0.5).volume();
+    bp.top.loops.push(square(0.5));
+    bp.details.push(Detail {
+        outline: square(0.75),
+        raise: 5.0,
+        both: false,
+        far: false,
+        view: Some(View::Top),
+    });
+    let mesh = build(&bp, 0.5);
+    assert!(is_closed(&mesh));
+    let expected = plain - 10.0 * 10.0 * 20.0 + 10.0 * 10.0 * 5.0;
+    assert!((mesh.volume() - expected).abs() < expected * 0.02, "{} vs {expected}", mesh.volume());
+    assert!((mesh.bounds().unwrap().1[2] - 25.0).abs() < 0.3);
+}
+
+#[test]
+fn a_pin_stands_in_a_pocket_and_a_pocket_sinks_into_a_bump() {
+    let square = |half: f32| vec![[0.5 - half, 0.5 - half], [0.5 + half, 0.5 - half], [0.5 + half, 0.5 + half], [0.5 - half, 0.5 + half]];
+    let block = Blueprint {
+        width: 40.0,
+        depth: 40.0,
+        height: 20.0,
+        ..Default::default()
+    };
+    let detail = |half: f32, raise: f32| Detail {
+        outline: square(half),
+        raise,
+        both: false,
+        far: false,
+        view: Some(View::Top),
+    };
+    let plain = 40.0 * 40.0 * 20.0;
+    // A 20 mm pocket 10 deep with a 10 mm pin standing 6 high in it.
+    let mut bp = block.clone();
+    bp.details = vec![detail(0.25, -10.0), detail(0.125, -4.0)];
+    let mesh = build(&bp, 0.5);
+    assert!(is_closed(&mesh));
+    let expected = plain - 20.0 * 20.0 * 10.0 + 10.0 * 10.0 * 6.0;
+    assert!((mesh.volume() - expected).abs() < expected * 0.01, "{} vs {expected}", mesh.volume());
+    // A 20 mm bump 5 high with a 10 mm pocket sunk 3 below the face.
+    bp.details = vec![detail(0.25, 5.0), detail(0.125, -3.0)];
+    let mesh = build(&bp, 0.5);
+    assert!(is_closed(&mesh));
+    let expected = plain + 20.0 * 20.0 * 5.0 - 10.0 * 10.0 * 8.0;
+    assert!((mesh.volume() - expected).abs() < expected * 0.01, "{} vs {expected}", mesh.volume());
+}
+
+#[test]
+fn a_bump_on_a_cut_away_face_reaches_down_to_the_part() {
+    // A wedge: full height at the left, 4 mm at the right. A bump on top
+    // at the right must stand on the slope, not float at the full height.
+    let mut bp = Blueprint {
+        width: 40.0,
+        depth: 20.0,
+        height: 20.0,
+        ..Default::default()
+    };
+    bp.front.loops[0] = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 0.2], [0.0, 1.0]];
+    let wedge = build(&bp, 0.5).volume();
+    bp.details.push(Detail {
+        outline: vec![[0.7, 0.3], [0.9, 0.3], [0.9, 0.7], [0.7, 0.7]],
+        raise: 2.0,
+        both: false,
+        far: false,
+        view: Some(View::Top),
+    });
+    let mesh = build(&bp, 0.5);
+    assert!(is_closed(&mesh));
+    // The column is 8 x 8 mm, from the slope (about 7.2 high there) up to 22.
+    let added = mesh.volume() - wedge;
+    assert!((added - 8.0 * 8.0 * (22.0 - 7.2)).abs() < 60.0, "{added}");
+}

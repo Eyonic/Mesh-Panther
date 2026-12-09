@@ -97,6 +97,56 @@ impl Mesh {
             .collect()
     }
 
+    /// One direction per triangle for shading a curved surface smoothly:
+    /// the average over the points around it, except across a sharp edge.
+    pub fn smooth_normals(&self) -> Vec<[f32; 3]> {
+        let mut around = vec![[0.0f32; 3]; self.vertices.len()];
+        let mut faces = Vec::with_capacity(self.triangles.len());
+        for (t, tri) in self.triangles.iter().enumerate() {
+            let [a, b, c] = self.corners(t);
+            let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+            let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+            // Twice the area long, so large triangles count for more.
+            let n = [
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0],
+            ];
+            for i in tri {
+                for k in 0..3 {
+                    around[*i as usize][k] += n[k];
+                }
+            }
+            faces.push(n);
+        }
+        let unit = |n: [f32; 3]| {
+            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            if len < 1e-12 {
+                [0.0, 0.0, 1.0]
+            } else {
+                [n[0] / len, n[1] / len, n[2] / len]
+            }
+        };
+        self.triangles
+            .iter()
+            .zip(&faces)
+            .map(|(tri, face)| {
+                let face = unit(*face);
+                let mut sum = [0.0f32; 3];
+                for i in tri {
+                    let n = unit(around[*i as usize]);
+                    let same = n[0] * face[0] + n[1] * face[1] + n[2] * face[2];
+                    // Across a sharp edge the face keeps its own direction.
+                    let n = if same > 0.82 { n } else { face };
+                    for k in 0..3 {
+                        sum[k] += n[k];
+                    }
+                }
+                unit(sum)
+            })
+            .collect()
+    }
+
     /// Area in mm² that hangs in the air when printed as it stands:
     /// surface facing down more steeply than 45 degrees, above the bottom.
     pub fn overhang_area(&self) -> f32 {
@@ -295,11 +345,14 @@ pub fn auto_cell(bp: &Blueprint) -> f32 {
 pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
     let mut bp = bp.clone();
     bp.sanitize();
-    let details: &[crate::Detail] = if bp.build == Build::Views {
-        &bp.details
-    } else {
-        &[]
-    };
+    // A turned part takes holes, bumps and pockets from the top drawing only.
+    let kept: Vec<crate::Detail> = bp
+        .details
+        .iter()
+        .filter(|d| bp.build == Build::Views || bp.face_of(d) == View::Top)
+        .cloned()
+        .collect();
+    let details: &[crate::Detail] = &kept;
     // Room for what sticks out of each face.
     let mut lo = [0.0f32; 3];
     let mut hi = [bp.width, bp.depth, bp.height];
@@ -371,74 +424,11 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                 nx,
                 ny,
             );
-            // A drawing's grid: where it starts and how many nodes each way.
-            let grid = |view: View| match view {
-                View::Front => ([ox, oz], nx, nz),
-                View::Top => ([ox, oy], nx, ny),
-                View::Side => ([oy, oz], ny, nz),
-            };
-            let detail_fields: Vec<(Field2, View, f32, (bool, bool))> = details
-                .iter()
-                .filter(|d| d.raise != 0.0)
-                .map(|d| {
-                    let view = bp.face_of(d);
-                    let (origin, na, nb) = grid(view);
-                    let field =
-                        Field2::new(&[d.outline.clone()], bp.view_size(view), cell, origin, na, nb);
-                    (field, view, d.raise, d.faces())
-                })
-                .collect();
-            // The holes of a drawing go through the bumps drawn in it too.
-            let drilled: Vec<(View, Field2)> = View::ALL
-                .into_iter()
-                .filter(|&v| {
-                    bp.shape(v).loops.len() > 1
-                        && details.iter().any(|d| d.raise > 0.0 && bp.face_of(d) == v)
-                })
-                .map(|v| {
-                    let (origin, na, nb) = grid(v);
-                    let holes = &bp.shape(v).loops[1..];
-                    (v, Field2::of(holes, false, bp.view_size(v), cell, origin, na, nb))
-                })
-                .collect();
             let mut field = Vec::with_capacity(nx * ny * nz);
             for k in 0..nz {
-                let z = oz + k as f32 * cell;
                 for j in 0..ny {
-                    let y = oy + j as f32 * cell;
                     for i in 0..nx {
-                        let x = ox + i as f32 * cell;
-                        let mut f = front.at(i, k).max(side.at(j, k)).max(top.at(i, j));
-                        let at = |field: &Field2, view: View| match view {
-                            View::Front => field.at(i, k),
-                            View::Top => field.at(i, j),
-                            View::Side => field.at(j, k),
-                        };
-                        for (detail, view, raise, (near, far)) in &detail_fields {
-                            let s = at(detail, *view);
-                            // How far the node is outside each of the two faces.
-                            let (out_near, out_far) = match view {
-                                View::Front => (-y, y - bp.depth),
-                                View::Top => (z - bp.height, -z),
-                                View::Side => (x - bp.width, -x),
-                            };
-                            for beyond in [near.then_some(out_near), far.then_some(out_far)]
-                                .into_iter()
-                                .flatten()
-                            {
-                                if *raise > 0.0 {
-                                    // A block from just under the face up to `raise`.
-                                    f = f.min(s.max(beyond - raise).max(-beyond - 2.0 * cell));
-                                } else {
-                                    // A pocket `-raise` deep.
-                                    f = f.max(-(s.max(raise - beyond)));
-                                }
-                            }
-                        }
-                        for (view, holes) in &drilled {
-                            f = f.max(-at(holes, *view));
-                        }
-                        field.push(f);
+                        field.push(front.at(i, k).max(side.at(j, k)).max(top.at(i, j)));
                     }
                 }
             }
@@ -460,6 +450,164 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
             field
         }
     };
+    let mut field = field;
+    {
+        // A flat detail (neither raised nor sunk) only matters when it
+        // lies over an earlier pocket or bump: it brings the face back.
+        let overlapped = |d: &crate::Detail| {
+            details
+                .iter()
+                .take_while(|e| !std::ptr::eq(*e, d))
+                .any(|e| bp.face_of(e) == bp.face_of(d))
+        };
+        // A drawing's grid: where it starts and how many nodes each way.
+        let grid = |view: View| match view {
+            View::Front => ([ox, oz], nx, nz),
+            View::Top => ([ox, oy], nx, ny),
+            View::Side => ([oy, oz], ny, nz),
+        };
+        let detail_fields: Vec<(Field2, View, f32, (bool, bool))> = details
+            .iter()
+            .filter(|d| d.raise != 0.0 || overlapped(d))
+            .map(|d| {
+                let view = bp.face_of(d);
+                let (origin, na, nb) = grid(view);
+                let field =
+                    Field2::new(&[d.outline.clone()], bp.view_size(view), cell, origin, na, nb);
+                (field, view, d.raise, d.faces())
+            })
+            .collect();
+        // The holes of a drawing go through the bumps drawn in it too.
+        let drilled: Vec<(View, Field2)> = View::ALL
+            .into_iter()
+            .filter(|&v| {
+                bp.shape(v).loops.len() > 1 && details.iter().any(|d| bp.face_of(d) == v)
+            })
+            .map(|v| {
+                let (origin, na, nb) = grid(v);
+                let holes = &bp.shape(v).loops[1..];
+                (v, Field2::of(holes, false, bp.view_size(v), cell, origin, na, nb))
+            })
+            .collect();
+        // In a turned part every hole of the top drawing counts.
+        let drilled: Vec<(View, Field2)> = if bp.build == Build::Turned && bp.top.loops.len() > 1 {
+            let (origin, na, nb) = grid(View::Top);
+            let holes = &bp.top.loops[1..];
+            vec![(View::Top, Field2::of(holes, false, bp.view_size(View::Top), cell, origin, na, nb))]
+        } else {
+            drilled
+        };
+        // How far below each face the part itself begins, per column: a
+        // bump on a face that the other drawings cut away (a chimney on a
+        // sloping roof) reaches down to the part instead of floating.
+        // Slots: front, back, top, underside, right, left.
+        let bumps = detail_fields.iter().any(|d| d.2 > 0.0);
+        let mut below: [Vec<f32>; 6] = Default::default();
+        if bumps {
+            let node = |i: usize, j: usize, k: usize| field[(k * ny + j) * nx + i];
+            let none = f32::MAX;
+            for (slot, (na, nb, nc)) in
+                [(nx, nz, ny), (nx, nz, ny), (nx, ny, nz), (nx, ny, nz), (ny, nz, nx), (ny, nz, nx)]
+                    .into_iter()
+                    .enumerate()
+            {
+                let mut map = vec![none; na * nb];
+                for b in 0..nb {
+                    for a in 0..na {
+                        for step in 0..nc {
+                            // Walk from the face into the part.
+                            let c = if slot % 2 == 0 && slot != 0 || slot == 1 { nc - 1 - step } else { step };
+                            let (i, j, k) = match slot / 2 {
+                                0 => (a, c, b),
+                                1 => (a, b, c),
+                                _ => (c, a, b),
+                            };
+                            let inside = match slot {
+                                0 => oy + j as f32 * cell,
+                                1 => bp.depth - (oy + j as f32 * cell),
+                                2 => bp.height - (oz + k as f32 * cell),
+                                3 => oz + k as f32 * cell,
+                                4 => bp.width - (ox + i as f32 * cell),
+                                _ => ox + i as f32 * cell,
+                            };
+                            if inside >= 0.0 && node(i, j, k) < 0.0 {
+                                map[b * na + a] = inside;
+                                break;
+                            }
+                        }
+                    }
+                }
+                below[slot] = map;
+            }
+        }
+        if !detail_fields.is_empty() || !drilled.is_empty() {
+            for k in 0..nz {
+                let z = oz + k as f32 * cell;
+                for j in 0..ny {
+                    let y = oy + j as f32 * cell;
+                    for i in 0..nx {
+                        let x = ox + i as f32 * cell;
+                        let mut f = field[(k * ny + j) * nx + i];
+                        let at = |field: &Field2, view: View| match view {
+                            View::Front => field.at(i, k),
+                            View::Top => field.at(i, j),
+                            View::Side => field.at(j, k),
+                        };
+                        // Each shape says how high the face is inside its
+                        // outline: above the face (a bump), below it (a
+                        // pocket) or level with it. A later shape wins from
+                        // an earlier one, so a pin can stand in a pocket and
+                        // a pocket can be sunk into a bump.
+                        let mut lowest = [0.0f32; 6];
+                        for (detail, view, raise, (near, far)) in &detail_fields {
+                            let s = at(detail, *view);
+                            // How far the node is outside each of the two faces.
+                            let (out_near, out_far, slot) = match view {
+                                View::Front => (-y, y - bp.depth, 0),
+                                View::Top => (z - bp.height, -z, 2),
+                                View::Side => (x - bp.width, -x, 4),
+                            };
+                            for (beyond, slot) in
+                                [near.then_some((out_near, slot)), far.then_some((out_far, slot + 1))]
+                                    .into_iter()
+                                    .flatten()
+                            {
+                                // Nothing above its level...
+                                f = f.max(-(s.max(raise - beyond)));
+                                // ...and material up to it, from the deepest
+                                // level an earlier shape left there.
+                                let low = lowest[slot];
+                                if *raise > low {
+                                    // A bump starts where the part is, when
+                                    // that is below the face.
+                                    let mut from = low;
+                                    if *raise > 0.0 && bumps {
+                                        let column = match slot / 2 {
+                                            0 => k * nx + i,
+                                            1 => j * nx + i,
+                                            _ => k * ny + j,
+                                        };
+                                        let part = below[slot][column];
+                                        if part < f32::MAX {
+                                            from = from.min(-part);
+                                        }
+                                    }
+                                    f = f.min(s.max(beyond - raise).max(from - 2.0 * cell - beyond));
+                                }
+                                if *raise > -500.0 {
+                                    lowest[slot] = low.min(*raise);
+                                }
+                            }
+                        }
+                        for (view, holes) in &drilled {
+                            f = f.max(-at(holes, *view));
+                        }
+                        field[(k * ny + j) * nx + i] = f;
+                    }
+                }
+            }
+        }
+    }
     surface(&field, [nx, ny, nz], cell, origin)
 }
 
