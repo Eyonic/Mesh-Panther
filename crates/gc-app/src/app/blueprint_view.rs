@@ -708,8 +708,12 @@ impl Session {
             .map(|p| [c[0] + (p[0] - c[0]) * k[0], c[1] + (p[1] - c[1]) * k[1]])
             .collect();
         self.checkpoint();
+        // Inside the frame the face is put back: cut down for a bump,
+        // left standing (a pocket only takes away unless told to) for a
+        // pocket.
         let level = Detail {
             raise: 0.0,
+            pin: detail.raise < 0.0,
             ..detail
         };
         self.add_copy(view, &inner, Some(&level))

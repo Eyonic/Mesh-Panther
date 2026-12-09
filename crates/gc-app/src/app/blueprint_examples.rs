@@ -228,7 +228,7 @@ impl Maker {
 }
 
 /// The names of the examples, easiest first.
-pub const NAMES: [&str; 109] = [
+pub const NAMES: [&str; 111] = [
     "key tag",
     "washer",
     "coaster",
@@ -338,6 +338,8 @@ pub const NAMES: [&str; 109] = [
     "crown",
     "goblet",
     "drawer front",
+    "pi case base",
+    "pi case top",
 ];
 
 /// The example with that name.
@@ -2310,6 +2312,92 @@ pub fn make(name: &str) -> Option<Session> {
             .draw(Basic::Slot, [35.0, 26.0], [85.0, 38.0])
             .depth(-6.0, false)
             .edge(4.0)
+            .done(),
+        // A case for a Raspberry Pi 3 B+ in two halves, after the official
+        // drawing: board 85 x 56 mm, holes 58 x 49 mm apart and 3.5 mm in,
+        // power 10.6, HDMI 32 and audio 53.5 mm along the front, network
+        // 10.25 and USB 29 and 47 mm along the right, card slot at 28 mm.
+        // The board lies 3.5 mm in from the outside, its top 6.5 mm up.
+        // This is the lower half: posts with screw holes, a lip the upper
+        // half fits over, and the lower part of every opening.
+        "pi case base" => Maker::new(name, 92.0, 63.0, 14.0)
+            .outside(Basic::Rounded)
+            // The outer half of the rim, taken down to leave the lip.
+            .draw(Basic::Rounded, [0.0, 0.0], [92.0, 63.0])
+            .depth(-2.0, false)
+            .frame(1.5)
+            .draw(Basic::Rounded, [3.0, 3.0], [89.0, 60.0])
+            .depth(-12.0, false)
+            .circle([7.0, 7.0], 6.0)
+            .depth(-9.0, false)
+            .pin()
+            .grid(2, 2, [58.0, 49.0])
+            .circle([7.0, 7.0], 2.2)
+            .depth(-12.5, false)
+            .grid(2, 2, [58.0, 49.0])
+            .draw(Basic::Slot, [23.0, 21.0], [26.0, 42.0])
+            .grid(6, 1, [7.0, 0.0])
+            // A small slope around the foot.
+            .view(View::Front)
+            .outline(&[[1.0, 0.0], [91.0, 0.0], [92.0, 1.0], [92.0, 14.0], [0.0, 14.0], [0.0, 1.0]])
+            .draw(Basic::Box, [8.1, 5.5], [20.1, 14.0])
+            .depth(-4.0, false)
+            .draw(Basic::Box, [26.5, 5.5], [44.5, 14.0])
+            .depth(-4.0, false)
+            .draw(Basic::Box, [53.0, 6.0], [61.0, 14.0])
+            .depth(-4.0, false)
+            .view(View::Side)
+            .outline(&[[1.0, 0.0], [62.0, 0.0], [63.0, 1.0], [63.0, 14.0], [0.0, 14.0], [0.0, 1.0]])
+            .draw(Basic::Box, [5.5, 6.0], [22.0, 14.0])
+            .depth(-4.0, false)
+            .draw(Basic::Box, [25.0, 6.5], [40.0, 14.0])
+            .depth(-4.0, false)
+            .draw(Basic::Box, [43.0, 6.5], [58.0, 14.0])
+            .depth(-4.0, false)
+            .draw(Basic::Box, [24.5, 2.0], [38.5, 6.5])
+            .depth(-4.0, false)
+            .face(1)
+            .view(View::Top)
+            .done(),
+        // The upper half, drawn and printed roof down. The roof edges are
+        // sloped (in the front and side drawings); a 30 mm fan with its
+        // four screws, long vents, slanted vents in the front, and the
+        // upper part of the HDMI, audio, network and USB openings.
+        // (Turned over onto the base, its back becomes the front.)
+        "pi case top" => Maker::new(name, 92.0, 63.0, 14.0)
+            .outside(Basic::Rounded)
+            .draw(Basic::Rounded, [1.3, 1.3], [90.7, 61.7])
+            .depth(-2.2, false)
+            .draw(Basic::Rounded, [3.0, 3.0], [89.0, 60.0])
+            .depth(-12.0, false)
+            .edge(3.0)
+            .circle([31.0, 27.5], 28.0)
+            .circle([19.0, 15.5], 3.2)
+            .grid(2, 2, [24.0, 24.0])
+            .draw(Basic::Slot, [53.0, 13.0], [56.0, 50.0])
+            .grid(5, 1, [6.5, 0.0])
+            .view(View::Front)
+            .outline(&[[3.0, 0.0], [89.0, 0.0], [92.0, 3.0], [92.0, 14.0], [0.0, 14.0], [0.0, 3.0]])
+            .draw(Basic::Box, [26.5, 11.5], [44.5, 14.0])
+            .depth(-4.0, false)
+            .face(1)
+            .draw(Basic::Box, [53.0, 11.5], [61.0, 14.0])
+            .depth(-4.0, false)
+            .face(1)
+            .draw(Basic::Slot, [66.0, 3.5], [68.5, 10.0])
+            .depth(-4.0, false)
+            .face(1)
+            .turn(-25.0)
+            .grid(4, 1, [5.0, 0.0])
+            .view(View::Side)
+            .outline(&[[3.0, 0.0], [60.0, 0.0], [63.0, 3.0], [63.0, 14.0], [0.0, 14.0], [0.0, 3.0]])
+            .draw(Basic::Box, [41.0, 5.5], [57.5, 14.0])
+            .depth(-4.0, false)
+            .draw(Basic::Box, [23.0, 3.0], [38.0, 14.0])
+            .depth(-4.0, false)
+            .draw(Basic::Box, [5.0, 3.0], [20.0, 14.0])
+            .depth(-4.0, false)
+            .view(View::Top)
             .done(),
         _ => return None,
     };
