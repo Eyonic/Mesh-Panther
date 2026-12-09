@@ -381,6 +381,34 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
             }
         }
     }
+    // Room sideways for bumps that lean or widen past the part's edge.
+    for d in details.iter().filter(|d| d.raise > 0.0) {
+        let more = &d.more;
+        if more.lean == [0.0; 2] && more.top.is_empty() {
+            continue;
+        }
+        let view = bp.face_of(d);
+        let size = bp.view_size(view);
+        let shift = more.lean.map(|a| d.raise * a.clamp(-75.0, 75.0).to_radians().tan());
+        let top = if more.top.is_empty() {
+            d.outline.clone()
+        } else {
+            crate::tidy::placed(&more.top, &d.outline, size)
+        };
+        let axes = match view {
+            View::Front => [0, 2],
+            View::Top => [0, 1],
+            View::Side => [1, 2],
+        };
+        for p in &top {
+            for (n, &axis) in axes.iter().enumerate() {
+                let at = p[n] * size[n] + shift[n];
+                let half = more.sweep.max(0.0) / 2.0;
+                lo[axis] = lo[axis].min(at - half);
+                hi[axis] = hi[axis].max(at + half);
+            }
+        }
+    }
     if bp.inner > 0.0 {
         // Rounding inside corners looks at the space around the part:
         // there has to be enough of it on every side.

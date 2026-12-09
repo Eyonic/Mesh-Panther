@@ -405,9 +405,11 @@ pub fn placed(points: &[Point], outline: &[Point], size: [f32; 2]) -> Vec<Point>
     points
         .iter()
         .map(|p| {
+            // (Not kept inside the drawing: a top wider than its shape
+            // may reach past the edge of the part.)
             [
-                ((lo[0] + p[0] * (hi[0] - lo[0])) / size[0]).clamp(0.0, 1.0),
-                ((lo[1] + p[1] * (hi[1] - lo[1])) / size[1]).clamp(0.0, 1.0),
+                (lo[0] + p[0] * (hi[0] - lo[0])) / size[0],
+                (lo[1] + p[1] * (hi[1] - lo[1])) / size[1],
             ]
         })
         .collect()

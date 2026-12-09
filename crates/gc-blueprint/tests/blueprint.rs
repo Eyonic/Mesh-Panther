@@ -777,6 +777,25 @@ fn the_less_common_options_of_a_detail() {
     assert!(is_closed(&cup));
     let inside = std::f64::consts::PI * 36.0 * 5.0;
     assert!((plain + post - cup.volume() - inside).abs() < inside * 0.06, "{}", plain + post - cup.volume());
+    // A post near the edge that leans out past it is not cut off: it
+    // reaches 4 + 8 + 8 tan 40 = 18.7 mm... past x = 40 by its lean.
+    let mut out = block.clone();
+    out.details.push(Detail {
+        outline: tidy::circle_at([34.0, 20.0], 4.0, size),
+        raise: 8.0,
+        both: false,
+        far: false,
+        pin: false,
+        start: 0.0,
+        slant: 0.0,
+        more: More { lean: [40.0, 0.0], ..Default::default() },
+        view: Some(View::Top),
+    });
+    let out = build(&out, 0.4);
+    assert!(is_closed(&out));
+    let reach = out.bounds().unwrap().1[0];
+    assert!((reach - (38.0 + 8.0 * 40f32.to_radians().tan())).abs() < 0.5, "{reach}");
+    assert!((out.volume() - plain - std::f64::consts::PI * 16.0 * 8.0).abs() < 25.0);
     // A hole drilled at that angle comes out 2.9 mm (half of 10 tan 30) off.
     let hole = with(-10.0, More { lean: [30.0, 0.0], ..Default::default() });
     assert!((plain - hole.volume() - std::f64::consts::PI * 64.0 * 10.0).abs() < 100.0);
