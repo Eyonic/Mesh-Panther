@@ -155,7 +155,10 @@ the webcam and the files stored on the printer.
 orange: a lid on its box, a bolt in its hole. Add a part's file (G-code
 made from a drawing here, STL or STEP), then set where it sits (mm to
 the right, to the back and up, measured between the lowest, leftmost,
-nearest corners), turn it round, or turn it upside down like a lid. For
+nearest corners), turn it round, or turn it upside down like a lid. The
+"Put it" buttons place it for you: on top, underneath, level, even with
+the left, right, front or back, in the middle, or with its middle on a
+round hole or boss of the top drawing (a bolt in its hole). For
 each part the window says whether it runs into this one, and by how
 many cm³. The other parts are only shown: they are not saved as STL and
 not printed with it. Where they sit is kept in the file.

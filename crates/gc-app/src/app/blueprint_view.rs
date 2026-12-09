@@ -388,6 +388,9 @@ pub struct Session {
     others: Vec<(String, Result<gc_blueprint::Mesh, String>)>,
     /// For each of them: how much runs into this part, in mm3.
     clash: Vec<Option<f32>>,
+    /// How far everything stands above the bed because one of them hangs
+    /// below this part.
+    raised: f32,
     /// The window that lists them is open.
     pub fit_open: bool,
     /// A corner (0) or handle end (1, -1) of a pen-drawn shape being pulled.
@@ -462,6 +465,7 @@ impl Session {
             pen_face: None,
             others: Vec::new(),
             clash: Vec::new(),
+            raised: 0.0,
             fit_open: false,
             curve_drag: None,
             move_on_part: None,
@@ -1732,7 +1736,7 @@ fn part_offset(session: &Session, bed: &super::Bed) -> glam::Vec3 {
     glam::Vec3::new(
         (bed.min[0] + bed.max[0]) / 2.0 - session.bp.width / 2.0,
         (bed.min[1] + bed.max[1]) / 2.0 - session.bp.depth / 2.0,
-        session.mesh.bounds().map_or(0.0, |(lo, _)| (-lo[2]).max(0.0)),
+        session.mesh.bounds().map_or(0.0, |(lo, _)| (-lo[2]).max(0.0)) + session.raised,
     )
 }
 
@@ -2239,6 +2243,15 @@ impl App {
                 }
             }
         }
+        // Another part that hangs below this one: all of it stands higher,
+        // so nothing is under the bed.
+        let lowest = triangles.iter().flatten().map(|p| p[2]).fold(0.0, f32::min);
+        session.raised = -lowest;
+        if lowest < 0.0 {
+            for p in triangles.iter_mut().flatten() {
+                p[2] -= lowest;
+            }
+        }
         self.renderer.set_mesh(&triangles, &colors);
         self.generation += 1;
     }
@@ -2275,6 +2288,38 @@ impl App {
         let mut add = false;
         let mut remove = None;
         let mut with = session.bp.with.clone();
+        // The room this part takes, and each of the others; the round
+        // holes and bosses of the top drawing, to put a part in or on.
+        let (low, high) = session.mesh.bounds().unwrap_or(([0.0; 3], [session.bp.width, session.bp.depth, session.bp.height]));
+        let rooms: Vec<Option<[f32; 3]>> = with
+            .iter()
+            .map(|other| {
+                let solid = session.others.iter().find(|o| o.0 == other.file)?.1.as_ref().ok()?;
+                let placed = gc_blueprint::fit::placed(solid, other);
+                let mut most = [f32::MIN; 3];
+                for p in placed.iter().flatten() {
+                    for k in 0..3 {
+                        most[k] = most[k].max(p[k] - other.at[k]);
+                    }
+                }
+                Some(most)
+            })
+            .collect();
+        let top_size = session.bp.view_size(View::Top);
+        let mut rounds: Vec<([f32; 2], f32)> = session
+            .bp
+            .top
+            .loops
+            .iter()
+            .skip(1)
+            .filter_map(|l| gc_blueprint::tidy::as_circle(l, top_size))
+            .collect();
+        for i in session.bp.details_in(View::Top) {
+            let d = &session.bp.details[i];
+            if !d.more.off && d.more.sweep == 0.0 {
+                rounds.extend(gc_blueprint::tidy::as_circle(&d.outline, top_size));
+            }
+        }
         egui::Window::new("Fits with")
             .open(&mut open)
             .resizable(false)
@@ -2300,6 +2345,41 @@ impl App {
                         ui.add(egui::DragValue::new(&mut other.turn).speed(1.0).suffix("°").prefix("turned "));
                         ui.checkbox(&mut other.over, "upside down").on_hover_text("Turned over, like a lid");
                     });
+                    if let Some(room) = rooms[i] {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label("Put it");
+                            let mut put = |ui: &mut egui::Ui, label: &str, hint: &str, k: usize, to: f32| {
+                                if ui.small_button(label).on_hover_text(hint).clicked() {
+                                    other.at[k] = to;
+                                }
+                            };
+                            put(ui, "on top", "Standing on this part's highest point", 2, high[2]);
+                            put(ui, "underneath", "Hanging under this part's lowest point", 2, low[2] - room[2]);
+                            put(ui, "level", "Its underside level with this part's", 2, low[2]);
+                            put(ui, "left", "Its left side even with this part's", 0, low[0]);
+                            put(ui, "right", "Its right side even with this part's", 0, high[0] - room[0]);
+                            put(ui, "front", "Its front even with this part's", 1, low[1]);
+                            put(ui, "back", "Its back even with this part's", 1, high[1] - room[1]);
+                            if ui.small_button("middle").on_hover_text("In the middle of this part, seen from above").clicked() {
+                                for k in 0..2 {
+                                    other.at[k] = (low[k] + high[k] - room[k]) / 2.0;
+                                }
+                            }
+                            if !rounds.is_empty() {
+                                ui.menu_button("on a round hole…", |ui| {
+                                    for (n, (at, r)) in rounds.iter().enumerate() {
+                                        if ui.button(format!("{}: ⌀{:.1} at {:.1}, {:.1}", n + 1, r * 2.0, at[0], at[1])).clicked() {
+                                            for k in 0..2 {
+                                                other.at[k] = at[k] - room[k] / 2.0;
+                                            }
+                                        }
+                                    }
+                                })
+                                .response
+                                .on_hover_text("Its middle on the middle of a round hole or boss of the top drawing: a bolt in its hole, a cap on a post");
+                            }
+                        });
+                    }
                     match session.clash.get(i) {
                         Some(Some(shared)) if *shared > 1.0 => {
                             ui.colored_label(
