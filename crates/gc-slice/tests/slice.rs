@@ -241,3 +241,43 @@ fn a_support_ends_in_a_close_roof() {
     // The last layer of the supports (layer 48) has far more lines.
     assert!(count(48) > count(40) * 2, "{} lines in the roof, {} below it", count(48), count(40));
 }
+
+#[test]
+fn a_thin_fin_gets_one_line_down_its_middle() {
+    // A block with a fin 0.5 mm thick and 20 long sticking out of it.
+    let mut part = block([0.0, 0.0, 0.0], [20.0, 20.0, 2.0]);
+    part.extend(block([20.0, 9.75, 0.0], [40.0, 10.25, 2.0]));
+    let sliced = slice(&part, &Settings { skirt: false, ..Settings::default() }).unwrap();
+    // The part lies from 90 to 130 across; the fin from 110 on, at 110 up.
+    let fin = printed(layer_of(&sliced.gcode, 4), "Gap fill");
+    assert!(!fin.is_empty(), "no line in the fin");
+    let (lo, hi) = fin.iter().flat_map(|(a, b)| [a[0], b[0]]).fold((f64::MAX, f64::MIN), |(lo, hi), x| (lo.min(x), hi.max(x)));
+    assert!(lo < 111.5 && hi > 129.0, "the line runs from {lo} to {hi}");
+    assert!(fin.iter().all(|(a, b)| (a[1] - 110.0).abs() < 0.05 && (b[1] - 110.0).abs() < 0.05), "{fin:?}");
+    // A plain block has none.
+    let plain = slice(&block([0.0; 3], [20.0, 20.0, 2.0]), &Settings::default()).unwrap();
+    assert!(!plain.gcode.contains(";TYPE:Gap fill"));
+}
+
+#[test]
+fn only_the_top_is_ironed_and_with_a_trickle() {
+    let part = block([0.0; 3], [20.0, 20.0, 2.0]);
+    let plain = slice(&part, &Settings::default()).unwrap();
+    assert!(!plain.gcode.contains(";TYPE:Ironing"));
+    let sliced = slice(&part, &Settings { iron: true, ..Settings::default() }).unwrap();
+    assert!(!layer_of(&sliced.gcode, 8).contains(";TYPE:Ironing"));
+    assert!(printed(layer_of(&sliced.gcode, 9), "Ironing").len() > 100);
+    let more = sliced.filament_mm / plain.filament_mm;
+    assert!(more > 1.0 && more < 1.03, "ironing took {more} times the plastic");
+}
+
+#[test]
+fn a_small_layer_is_given_time_to_cool() {
+    // A 5 mm post: a layer of it takes a few seconds at full speed.
+    let post = block([0.0; 3], [5.0, 5.0, 4.0]);
+    let seconds = |layer_seconds: f64| slice(&post, &Settings { layer_seconds, skirt: false, ..Settings::default() }).unwrap().seconds;
+    let (fast, cooled) = (seconds(0.0), seconds(6.0));
+    assert!(cooled > fast * 1.5, "{cooled} s with cooling, {fast} s without");
+    // No slower than 10 mm/s, so not quite 6 s for each of its 19 layers.
+    assert!(cooled > 19.0 * 4.0 && cooled < 19.0 * 8.0, "{cooled} s");
+}

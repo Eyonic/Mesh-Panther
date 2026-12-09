@@ -584,7 +584,11 @@ What it does:
 
 - walls, each layer's begin at the same corner at the back, slower where
   a wall hangs out over the layer below;
-- closed layers on top and below;
+- one line down the middle where the part, or the room between two
+  walls, is too thin for a wall on each side;
+- closed layers on top and below, and the top smoothed once more on
+  request (ironing);
+- small layers printed slower, so they have time to cool;
 - infill as lines, squares, triangles or gyroid waves;
 - bridges: slow round lines from side to side over open air;
 - supports under what hangs in the air: lines 2.5 mm apart with a close
@@ -595,8 +599,9 @@ What it does:
   is no profile, or when it cannot be read: the file then says so in its
   first line).
 
-What it does not do yet: walls thinner than one line, tree supports, a
-raft, ironing, variable layer height, more than one material. It has not
+What it does not do yet: thin walls of changing width (a thin wall gets
+one line of one width), tree supports, a raft, variable layer height,
+more than one material, short ways round instead of across the part. It has not
 been proven on a real print yet, so PrusaSlicer stays the standard.
 
 Try it from a terminal: `cargo run --release -p gc-slice --example slice

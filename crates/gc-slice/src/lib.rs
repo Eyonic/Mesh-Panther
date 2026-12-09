@@ -21,10 +21,10 @@ pub type Shapes = Vec<Vec<Vec<P>>>;
 
 /// What this slicer leaves out for now, in plain words.
 pub const NOT_YET: &[&str] = &[
-    "walls thinner than one line",
+    "walls of changing thickness (a thin wall gets one line of one width)",
     "tree supports",
     "a raft",
-    "ironing, variable layer height, more than one material",
+    "variable layer height, more than one material",
 ];
 
 /// How to print.
@@ -52,6 +52,12 @@ pub struct Settings {
     pub nozzle_hole: f64,
     /// Speed over open air in mm/s.
     pub bridge_speed: f64,
+    /// The top is gone over once more with a hot nozzle and a trickle of
+    /// plastic, to make it smooth.
+    pub iron: bool,
+    /// A layer takes at least this many seconds, so it can cool before
+    /// the next one comes: small layers are printed slower.
+    pub layer_seconds: f64,
     /// Speeds in mm/s.
     pub wall_speed: f64,
     pub outer_wall_speed: f64,
@@ -90,6 +96,8 @@ impl Default for Settings {
             supports: false,
             nozzle_hole: 0.4,
             bridge_speed: 25.0,
+            iron: false,
+            layer_seconds: 6.0,
             wall_speed: 60.0,
             outer_wall_speed: 30.0,
             infill_speed: 60.0,
@@ -131,6 +139,10 @@ pub enum Kind {
     /// Over open air, from one side to the other.
     Bridge,
     Support,
+    /// A wall too thin for a line on each side: one line down its middle.
+    Thin,
+    /// Smoothing the top.
+    Iron,
 }
 
 /// A run of printed lines: the nozzle goes from point to point.
@@ -144,6 +156,8 @@ pub struct Path {
     /// first, when closed), whether it hangs in the air and is printed
     /// slowly. Empty: none does.
     pub slow: Vec<bool>,
+    /// As wide as this in mm (0: as wide as every line).
+    pub width: f64,
 }
 
 /// What came of slicing.

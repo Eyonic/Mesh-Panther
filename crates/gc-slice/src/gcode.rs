@@ -46,6 +46,27 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
         // (Over open air the line is a round thread, as thick as the hole.)
         let bridge_per_mm = std::f64::consts::PI * (s.nozzle_hole / 2.0).powi(2) / thread * s.flow;
         let mut left: Vec<&crate::Path> = layer.paths.iter().collect();
+        // How long this layer takes as it is, and how much slower it must
+        // go to take long enough.
+        let cool = if n == 0 || s.layer_seconds <= 0.0 {
+            1.0
+        } else {
+            let takes: f64 = layer
+                .paths
+                .iter()
+                .map(|p| {
+                    let long: f64 = p.points.windows(2).map(|w| away(w[0], w[1])).sum::<f64>()
+                        + if p.closed && p.points.len() > 1 { away(p.points[0], p.points[p.points.len() - 1]) } else { 0.0 };
+                    long / match p.kind {
+                        Kind::OuterWall | Kind::Thin | Kind::Iron => s.outer_wall_speed,
+                        Kind::Wall | Kind::Skirt => s.wall_speed,
+                        Kind::Bridge => s.bridge_speed,
+                        _ => s.infill_speed,
+                    }
+                })
+                .sum();
+            (takes / s.layer_seconds).clamp(0.05, 1.0)
+        };
         let mut kind_now = None;
         // Walls and skirt in their own order; of each next kind the piece
         // that begins nearest.
@@ -120,6 +141,8 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                     Kind::Solid => "Solid infill",
                     Kind::Infill => "Internal infill",
                     Kind::Bridge => "Bridge infill",
+                    Kind::Thin => "Gap fill",
+                    Kind::Iron => "Ironing",
                     Kind::Support => "Support material",
                 };
                 let _ = writeln!(g, ";TYPE:{name}\n;WIDTH:{:.3}", s.width);
@@ -133,10 +156,18 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                     Kind::Wall | Kind::Skirt => s.wall_speed,
                     Kind::Solid | Kind::Infill | Kind::Support => s.infill_speed,
                     Kind::Bridge => s.bridge_speed,
+                    Kind::Thin | Kind::Iron => s.outer_wall_speed,
                 }
             };
-            let speed = if kind == Kind::Bridge { s.bridge_speed } else { speed };
-            let per_mm = if kind == Kind::Bridge { bridge_per_mm } else { per_mm };
+            // (A small layer is printed slower, to give it time to cool.)
+            let speed = if kind == Kind::Bridge { s.bridge_speed } else { (speed * cool).max(speed.min(10.0)) };
+            let per_mm = match kind {
+                Kind::Bridge => bridge_per_mm,
+                // A trickle: a tenth of a line.
+                Kind::Iron => per_mm * 0.1 * (0.1 / s.width) * 10.0 * 0.15,
+                _ if path.width > 0.0 => ((path.width - h).max(0.0) * h + std::f64::consts::PI * (h / 2.0).powi(2)) / thread * s.flow,
+                _ => per_mm,
+            };
             let mut speed_now = 0.0;
             for (k, pair) in points.windows(2).enumerate() {
                 let long = away(pair[0], pair[1]);

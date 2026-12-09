@@ -130,6 +130,16 @@ pub fn grown(shapes: &Shapes, by: f64) -> Shapes {
     shapes.outline(&style).into_iter().map(|shape| shape.into_iter().map(|c| fewer(&c, 0.005)).filter(|c| c.len() >= 3).collect()).collect()
 }
 
+/// The same, with corners that stay sharp: for putting back on what was
+/// shaved off.
+fn grown_sharp(shapes: &Shapes, by: f64) -> Shapes {
+    if shapes.is_empty() {
+        return Shapes::new();
+    }
+    let style = OutlineStyle::new(by).line_join(LineJoin::Miter(0.5));
+    shapes.outline(&style).into_iter().map(|shape| shape.into_iter().map(|c| fewer(&c, 0.005)).filter(|c| c.len() >= 3).collect()).collect()
+}
+
 fn both(a: &Shapes, b: &Shapes) -> Shapes {
     if a.is_empty() || b.is_empty() {
         return Shapes::new();
@@ -231,7 +241,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         if i == 0 && s.skirt {
             for shape in grown(&either(&outlines[0], &supports[0]), 6.0 + s.brim) {
                 if let Some(outside) = shape.first() {
-                    paths.push(Path { kind: Kind::Skirt, points: outside.clone(), closed: true, slow: Vec::new() });
+                    paths.push(Path { kind: Kind::Skirt, points: outside.clone(), closed: true, slow: Vec::new(), width: 0.0 });
                 }
             }
         }
@@ -240,7 +250,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             for k in (1..=(s.brim / sp).round() as usize).rev() {
                 for shape in grown(&outlines[0], w / 2.0 + k as f64 * sp) {
                     if let Some(outside) = shape.first() {
-                        paths.push(Path { kind: Kind::Skirt, points: outside.clone(), closed: true, slow: Vec::new() });
+                        paths.push(Path { kind: Kind::Skirt, points: outside.clone(), closed: true, slow: Vec::new(), width: 0.0 });
                     }
                 }
             }
@@ -252,15 +262,17 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             _ => Shapes::new(),
         };
         for points in fill::lines(&without(&supports[i], &roof), 2.5, 0.0) {
-            paths.push(Path { kind: Kind::Support, points, closed: false, slow: Vec::new() });
+            paths.push(Path { kind: Kind::Support, points, closed: false, slow: Vec::new(), width: 0.0 });
         }
         for points in fill::lines(&roof, sp * 2.0, std::f64::consts::FRAC_PI_2) {
-            paths.push(Path { kind: Kind::Support, points, closed: false, slow: Vec::new() });
+            paths.push(Path { kind: Kind::Support, points, closed: false, slow: Vec::new(), width: 0.0 });
         }
         // Walls, the inner ones first and the one that shows last.
         for k in (0..s.walls).rev() {
             let kind = if k == 0 { Kind::OuterWall } else { Kind::Wall };
-            for contour in grown(&outlines[i], -(w / 2.0 + k as f64 * sp)).into_iter().flatten() {
+            // (Only where there is room for the line on both sides of a strip:
+            // two lines on top of each other are worse than none.)
+            for contour in grown_sharp(&grown(&outlines[i], -(w * 0.95 + k as f64 * sp)), w * 0.45).into_iter().flatten() {
                 if contour.len() >= 3 {
                     // Where more than half the line has nothing under it,
                     // it is printed slowly.
@@ -276,7 +288,20 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                             slow.clear();
                         }
                     }
-                    paths.push(Path { kind, points: contour, closed: true, slow });
+                    paths.push(Path { kind, points: contour, closed: true, slow, width: 0.0 });
+                }
+            }
+        }
+        // Where the part is too thin for a wall on each side: one line
+        // down the middle, as wide as the part is there.
+        // The same between walls: where the next wall inward does not fit,
+        // the strip that is left gets its one line.
+        for k in 0..s.walls {
+            let room = if k == 0 { outlines[i].clone() } else { grown(&outlines[i], -(w / 2.0 + (k as f64 - 0.5) * sp)) };
+            let walled = grown(&grown(&outlines[i], -(w * 0.95 + k as f64 * sp)), w * 0.95 + 0.02);
+            for thin in opened(&without(&room, &walled), 0.08) {
+                if let Some((points, width)) = middle_of(&vec![thin]) {
+                    paths.push(Path { kind: Kind::Thin, points, closed: false, slow: Vec::new(), width: width.clamp(0.2, w * 1.7) });
                 }
             }
         }
@@ -326,13 +351,13 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                 };
                 let across = (0..12).map(|k| (k as f64 * 15.0).to_radians()).max_by(|a, b| resting(*a).total_cmp(&resting(*b))).unwrap_or(0.0);
                 for points in fill::lines(&bridge, s.nozzle_hole + 0.05, across) {
-                    paths.push(Path { kind: Kind::Bridge, points, closed: false, slow: Vec::new() });
+                    paths.push(Path { kind: Kind::Bridge, points, closed: false, slow: Vec::new(), width: 0.0 });
                 }
             }
         }
         let angle = if i % 2 == 0 { 45.0f64 } else { 135.0 }.to_radians();
         for points in fill::lines(&solid, sp, angle) {
-            paths.push(Path { kind: Kind::Solid, points, closed: false, slow: Vec::new() });
+            paths.push(Path { kind: Kind::Solid, points, closed: false, slow: Vec::new(), width: 0.0 });
         }
         if s.infill > 0.5 {
             let room = sp / (s.infill / 100.0).min(1.0);
@@ -343,10 +368,102 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                 Pattern::Gyroid => fill::gyroid(&open, room, heights[i].0),
             };
             for points in runs {
-                paths.push(Path { kind: Kind::Infill, points, closed: false, slow: Vec::new() });
+                paths.push(Path { kind: Kind::Infill, points, closed: false, slow: Vec::new(), width: 0.0 });
+            }
+        }
+        // The top of the part, gone over once more.
+        if s.iron {
+            let top = match outlines.get(i + 1) {
+                Some(above) => opened(&without(&inner[i], above), w),
+                None => inner[i].clone(),
+            };
+            for points in fill::lines(&top, 0.1, angle + std::f64::consts::FRAC_PI_2) {
+                paths.push(Path { kind: Kind::Iron, points, closed: false, slow: Vec::new(), width: 0.0 });
             }
         }
         layers.push(Layer { z: heights[i].0, height: heights[i].1, paths });
     }
     layers
+}
+
+/// The line down the middle of a thin strip, and how wide the strip is:
+/// it is shaved thinner until nothing is left, and the last sliver lies
+/// around its middle.
+fn middle_of(strip: &Shapes) -> Option<(Vec<P>, f64)> {
+    if area(strip) < 0.05 {
+        return None;
+    }
+    let (mut sliver, mut shaved) = (strip.clone(), 0.0);
+    loop {
+        let next = grown(&sliver, -0.04);
+        if next.is_empty() || area(&next) < 1e-4 {
+            break;
+        }
+        (sliver, shaved) = (next, shaved + 0.04);
+    }
+    // The biggest piece of what is left, from its one end to its other:
+    // the two points furthest apart, and midway between its two sides.
+    let ring = sliver.iter().filter_map(|shape| shape.first()).max_by(|a, b| a.len().cmp(&b.len()))?;
+    let n = ring.len();
+    let far = |from: usize| (0..n).max_by(|&a, &b| dist(ring[from], ring[a]).total_cmp(&dist(ring[from], ring[b]))).unwrap_or(0);
+    let a = far(far(0));
+    let b = far(a);
+    if dist(ring[a], ring[b]) < 1.0 {
+        return None;
+    }
+    let side = |from: usize, to: usize| -> Vec<P> {
+        let mut out = vec![ring[from]];
+        let mut k = from;
+        while k != to {
+            k = (k + 1) % n;
+            out.push(ring[k]);
+        }
+        out
+    };
+    let (one, mut other) = (side(a, b), side(b, a));
+    other.reverse();
+    // Along both sides in step, by distance travelled.
+    let along = |side: &[P], part: f64| -> P {
+        let total: f64 = side.windows(2).map(|s| dist(s[0], s[1])).sum();
+        let mut left = total * part;
+        for s in side.windows(2) {
+            let d = dist(s[0], s[1]);
+            if left <= d && d > 0.0 {
+                return [s[0][0] + (s[1][0] - s[0][0]) * left / d, s[0][1] + (s[1][1] - s[0][1]) * left / d];
+            }
+            left -= d;
+        }
+        *side.last().unwrap()
+    };
+    let steps = ((dist(ring[a], ring[b]) / 0.5).ceil() as usize).max(2);
+    let line: Vec<P> = (0..=steps)
+        .map(|k| {
+            let part = k as f64 / steps as f64;
+            let (p, q) = (along(&one, part), along(&other, part));
+            [(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0]
+        })
+        .collect();
+    Some((fewer_open(&line, 0.01), shaved * 2.0 + 0.08))
+}
+
+fn dist(a: P, b: P) -> f64 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+/// An open line with the points left out that lie on the line between
+/// their neighbours.
+fn fewer_open(points: &[P], slack: f64) -> Vec<P> {
+    let mut out: Vec<P> = Vec::new();
+    for (i, p) in points.iter().enumerate() {
+        if i == 0 || i + 1 == points.len() {
+            out.push(*p);
+            continue;
+        }
+        let (a, b) = (*out.last().unwrap(), points[i + 1]);
+        let off = ((p[0] - a[0]) * (b[1] - a[1]) - (p[1] - a[1]) * (b[0] - a[0])).abs() / dist(a, b).max(1e-9);
+        if off > slack {
+            out.push(*p);
+        }
+    }
+    out
 }
