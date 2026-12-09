@@ -830,6 +830,8 @@ impl Session {
                     // What it leans to and changes into turns along.
                     let [a, b] = like.more.lean.map(|d| d.to_radians().tan());
                     copy.more.lean = [a * cos - b * sin, a * sin + b * cos].map(|t| t.atan().to_degrees());
+                    let [a, b] = like.more.tilt.map(|d| d.to_radians().tan());
+                    copy.more.tilt = [a * cos - b * sin, a * sin + b * cos].map(|t| t.atan().to_degrees());
                     if !like.more.top.is_empty() {
                         let top = gc_blueprint::tidy::placed(&like.more.top, &like.outline, size);
                         let degrees = i as f32 * 360.0 / count as f32;
@@ -2721,6 +2723,20 @@ impl App {
                                             for lean in &mut more.lean {
                                                 ui.add(
                                                     egui::DragValue::new(lean)
+                                                        .speed(0.5)
+                                                        .range(-75.0..=75.0)
+                                                        .suffix("°")
+                                                        .max_decimals(0),
+                                                );
+                                            }
+                                        });
+                                        ui.end_row();
+                                        ui.label("Tilted")
+                                            .on_hover_text("Degrees its whole drawing plane is tilted to the right and upwards, about the middle of the shape. It keeps its true shape: a tilted hole stays round and its floor square to it, as if drawn on a slanted plane");
+                                        ui.horizontal(|ui| {
+                                            for tilt in &mut more.tilt {
+                                                ui.add(
+                                                    egui::DragValue::new(tilt)
                                                         .speed(0.5)
                                                         .range(-75.0..=75.0)
                                                         .suffix("°")

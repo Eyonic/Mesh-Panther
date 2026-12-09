@@ -359,7 +359,17 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
     let mut hi = [bp.width, bp.depth, bp.height];
     for d in details.iter().filter(|d| d.raise + d.more.sweep / 2.0 > 0.0) {
         // (A swept bar reaches half its thickness further.)
-        let reach = d.raise + d.more.sweep.max(0.0) / 2.0;
+        let mut reach = d.raise + d.more.sweep.max(0.0) / 2.0;
+        if d.more.tilt != [0.0; 2] {
+            // (Tilted, one side of its top stands higher.)
+            let size = bp.view_size(bp.face_of(d));
+            let span = |a: usize| {
+                let c = d.outline.iter().map(|p| p[a] * size[a]);
+                c.clone().fold(f32::MIN, f32::max) - c.fold(f32::MAX, f32::min)
+            };
+            reach += (span(0).powi(2) + span(1).powi(2)).sqrt() / 2.0
+                * d.more.tilt.map(|t| t.clamp(-75.0, 75.0).to_radians().sin().abs()).into_iter().fold(0.0, f32::max);
+        }
         let (near, far) = d.faces();
         match bp.face_of(d) {
             View::Front => {
@@ -395,12 +405,14 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
     // Room sideways for bumps that lean or widen past the part's edge.
     for d in details.iter().filter(|d| d.raise > 0.0) {
         let more = &d.more;
-        if more.lean == [0.0; 2] && more.top.is_empty() {
+        if more.lean == [0.0; 2] && more.top.is_empty() && more.tilt == [0.0; 2] {
             continue;
         }
         let view = bp.face_of(d);
         let size = bp.view_size(view);
         let shift = more.lean.map(|a| d.raise * a.clamp(-75.0, 75.0).to_radians().tan());
+        // (A tilted bump swings as far as it is high, at most.)
+        let swing = if more.tilt == [0.0; 2] { 0.0 } else { d.raise };
         let top = if more.top.is_empty() {
             d.outline.clone()
         } else {
@@ -414,7 +426,7 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
         for p in &top {
             for (n, &axis) in axes.iter().enumerate() {
                 let at = p[n] * size[n] + shift[n];
-                let half = more.sweep.max(0.0) / 2.0;
+                let half = more.sweep.max(0.0) / 2.0 + swing;
                 lo[axis] = lo[axis].min(at - half);
                 hi[axis] = hi[axis].max(at + half);
             }
@@ -629,6 +641,21 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                     lift: if d.raise < 0.0 { d.more.lift.max(0.0) } else { 0.0 },
                     up: if view == View::Top { 0.0 } else { d.more.up.max(0.0) / cell },
                     lean: d.more.lean.map(|a| a.clamp(-75.0, 75.0).to_radians().tan() / cell),
+                    tilt: (d.more.tilt != [0.0; 2] && !d.outline.is_empty()).then(|| {
+                        let size = bp.view_size(view);
+                        let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+                        for p in &d.outline {
+                            for a in 0..2 {
+                                lo[a] = lo[a].min(p[a] * size[a]);
+                                hi[a] = hi[a].max(p[a] * size[a]);
+                            }
+                        }
+                        let pivot = [0, 1].map(|a| ((lo[a] + hi[a]) / 2.0 - origin[a]) / cell);
+                        let [a, b] = d.more.tilt.map(|t| t.clamp(-75.0, 75.0).to_radians());
+                        let half = ((hi[0] - lo[0]).powi(2) + (hi[1] - lo[1]).powi(2)).sqrt() / 2.0;
+                        let sink = half * a.tan().abs().max(b.tan().abs()).min(4.0);
+                        (pivot, [a.sin(), a.cos(), b.sin(), b.cos()], sink)
+                    }),
                 };
                 (field, view, d.raise, d.faces(), d.pin, if d.raise < 0.0 { d.start.max(0.0) } else { 0.0 }, d.slant.clamp(0.0, 80.0).to_radians().tan(), extra)
             });
@@ -752,9 +779,21 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                                 // further out (a bump) or in (a pocket).
                                 // (A pocket in the top of a bump is measured
                                 // from up there.)
+                                // Tilted: the node is looked at from the
+                                // shape's own slanted plane.
+                                let (place, beyond) = match &extra.tilt {
+                                    Some((pivot, [sa, ca, sb, cb], _)) => {
+                                        let (u, v, w) = (place.0 - pivot[0], place.1 - pivot[1], beyond / cell);
+                                        let (u, w) = (u * ca - w * sa, u * sa + w * ca);
+                                        let (v, w) = (v * cb - w * sb, v * sb + w * cb);
+                                        ((pivot[0] + u, pivot[1] + v), w * cell)
+                                    }
+                                    None => (place, beyond),
+                                };
                                 let beyond = beyond - extra.lift;
                                 // Leaning: looked up where it has shifted to.
-                                let leaning = extra.lean != [0.0; 2];
+                                let tilted = extra.tilt.is_some();
+                                let leaning = extra.lean != [0.0; 2] || tilted;
                                 let shifted = (
                                     place.0 - beyond * extra.lean[0],
                                     place.1 - beyond * extra.lean[1],
@@ -846,6 +885,11 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                                             from = from.min(-part);
                                         }
                                     }
+                                    // A tilted bump's base lies partly above
+                                    // the face: it is carried down into it.
+                                    if let Some((.., sink)) = &extra.tilt {
+                                        from -= sink;
+                                    }
                                     let body = if *raise > 0.0 { meet(s, beyond - raise) } else { s.max(beyond - raise) };
                                     f = f.min(body.max(from - 2.0 * cell - beyond));
                                 }
@@ -908,6 +952,10 @@ struct Extra {
     up: f32,
     /// Grid steps it shifts per mm out of the face.
     lean: [f32; 2],
+    /// Tilted about this place (in grid steps): sine and cosine of the
+    /// tilt to the right and of the tilt upwards, and how far its base
+    /// reaches below the face because of it.
+    tilt: Option<([f32; 2], [f32; 4], f32)>,
 }
 
 /// Hollow the solid, leaving walls `wall` mm thick. `open`: the hollow

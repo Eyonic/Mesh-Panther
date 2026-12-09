@@ -755,6 +755,20 @@ fn the_less_common_options_of_a_detail() {
     // ...and as a groove.
     let groove = plain - with(0.0, More { sweep: 4.0, ..Default::default() }).volume();
     assert!((groove - 316.0).abs() < 40.0, "{groove}");
+    // Tilted 30 degrees: the post keeps its shape. Its top is square to
+    // its axis, so it stands up to 8 cos 30 + 8 sin 30 = 10.9 mm high and
+    // its middle is 8 sin 30 = 4 mm to the right.
+    let tilt = with(8.0, More { tilt: [30.0, 0.0], ..Default::default() });
+    assert!((tilt.volume() - plain - post).abs() < post * 0.12, "{} {post}", tilt.volume() - plain);
+    let (lo, hi) = tilt.bounds().unwrap();
+    assert!((hi[2] - lo[2] - 10.0 - 10.9).abs() < 0.6, "{}", hi[2] - lo[2]);
+    let highest = tilt.vertices.iter().fold([0.0f32; 3], |a, v| if v[2] > a[2] { *v } else { a });
+    assert!(highest[0] < 20.0 - 2.0, "{highest:?}");
+    // A tilted hole takes out as much as a straight one of its length:
+    // through the 10 mm block at 30 degrees it is 10 / cos 30 long.
+    let straight = plain - with(-100.0, More::default()).volume();
+    let drilled = plain - with(-100.0, More { tilt: [30.0, 0.0], ..Default::default() }).volume();
+    assert!((drilled - straight / 30f64.to_radians().cos()).abs() < straight * 0.06, "{drilled} {straight}");
     // Leaning 30 degrees: the same post, its top shifted 8 tan 30 = 4.6 mm.
     let lean = with(8.0, More { lean: [30.0, 0.0], ..Default::default() });
     assert!((lean.volume() - plain - post).abs() < post * 0.05);

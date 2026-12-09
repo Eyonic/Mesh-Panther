@@ -182,6 +182,12 @@ impl Maker {
     }
 
     /// "Leaning" under More: degrees to the right and upwards.
+    /// Tilt the last shape's drawing plane, in degrees.
+    fn tilt(&mut self, right: f32, up: f32) -> &mut Self {
+        self.0.selected_detail_mut().expect("a bump or pocket is selected").more.tilt = [right, up];
+        self
+    }
+
     fn lean(&mut self, right: f32, up: f32) -> &mut Self {
         self.0.selected_detail_mut().expect("a bump or pocket is selected").more.lean = [right, up];
         self
@@ -253,7 +259,7 @@ impl Maker {
 }
 
 /// The names of the examples, easiest first.
-pub const NAMES: [&str; 112] = [
+pub const NAMES: [&str; 113] = [
     "key tag",
     "washer",
     "coaster",
@@ -366,6 +372,7 @@ pub const NAMES: [&str; 112] = [
     "pi case base",
     "pi case top",
     "vase",
+    "pen rest",
 ];
 
 /// The example with that name.
@@ -2451,6 +2458,18 @@ pub fn make(name: &str) -> Option<Session> {
             .depth(-86.0, false)
             .above(90.0)
             .done(),
+        // A desk block with five pen holes drilled at a slant, each a
+        // true round hole with a flat floor square to the pen, and a
+        // tilted round peg at the end.
+        "pen rest" => {
+            let mut m = Maker::new(name, 120.0, 40.0, 30.0);
+            m.outside(Basic::Rounded).finish(2.0, 0.0, false);
+            for n in 0..5 {
+                m.circle([18.0 + n as f32 * 18.0, 20.0], 12.0).depth(-22.0, false).tilt(0.0, 25.0);
+            }
+            m.circle([106.0, 20.0], 14.0).depth(18.0, false).tilt(20.0, 0.0).edge(3.0);
+            m.done()
+        }
         _ => return None,
     };
     Some(s)

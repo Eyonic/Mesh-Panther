@@ -278,6 +278,11 @@ shapes overlap the later one wins), and a "More" section:
 - **A bar along the line**: instead of a filled shape, a round bar that
   follows the outline (a rim, a ring around a tower). In a pocket it is a
   groove. The bar can be square instead of round.
+- **Tilted**: the shape's whole drawing plane is tilted about its middle,
+  as if it were drawn on a slanted plane. It keeps its true shape: a
+  tilted hole stays round and its floor is square to it (a pen hole
+  drilled at a slant, a peg standing at an angle). "Leaning" instead
+  shifts the shape sideways as it goes, keeping its floor level.
 - **Changes into**: a second shape it changes into along its height or
   depth: square to round, wide to narrow, or narrow to wide. A third
   shape can be passed halfway (a belly, a waist).

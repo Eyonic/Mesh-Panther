@@ -271,6 +271,13 @@ pub struct More {
     /// angle, a leaning post.
     #[serde(default)]
     pub lean: [f32; 2],
+    /// Tilted: its whole drawing plane is turned by these degrees about
+    /// the middle of its outline (to the right, and upwards). Unlike
+    /// `lean` it stays true to shape: a tilted hole is round across its
+    /// own axis and its floor is square to it, as if drawn on a slanted
+    /// plane.
+    #[serde(default)]
+    pub tilt: [f32; 2],
     /// The bar of a sweep is square instead of round.
     #[serde(default)]
     pub sweep_square: bool,
@@ -299,6 +306,7 @@ impl More {
         for (a, flip) in [x, y].into_iter().enumerate() {
             if flip {
                 self.lean[a] = -self.lean[a];
+                self.tilt[a] = -self.tilt[a];
                 for p in &mut self.top {
                     p[a] = 1.0 - p[a];
                 }
