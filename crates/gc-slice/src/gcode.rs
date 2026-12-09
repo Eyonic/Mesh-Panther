@@ -39,6 +39,8 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
         // A line is a flat strip with round sides.
         let h = layer.height;
         let per_mm = ((s.width - h) * h + std::f64::consts::PI * (h / 2.0).powi(2)) / thread * s.flow;
+        // (Over open air the line is a round thread, as thick as the hole.)
+        let bridge_per_mm = std::f64::consts::PI * (s.nozzle_hole / 2.0).powi(2) / thread * s.flow;
         let mut left: Vec<&crate::Path> = layer.paths.iter().collect();
         let mut kind_now = None;
         // Walls and skirt in their own order; of each next kind the piece
@@ -46,7 +48,21 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
         while !left.is_empty() {
             let kind = left[0].kind;
             let same = left.iter().take_while(|p| p.kind == kind).count();
+            let walls = matches!(kind, Kind::Wall | Kind::OuterWall);
             let (pick, begin) = match at {
+                // A wall begins at its seam: the corner furthest to the
+                // back, so the seams of all layers lie in one line there.
+                Some(here) if walls => left[..same]
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| {
+                        let seam = (0..p.points.len())
+                            .max_by(|&a, &b| (p.points[a][1], p.points[a][0]).partial_cmp(&(p.points[b][1], p.points[b][0])).unwrap())
+                            .unwrap_or(0);
+                        (i, seam, away(here, p.points[seam]))
+                    })
+                    .min_by(|a, b| a.2.total_cmp(&b.2))
+                    .map_or((0, 0), |b| (b.0, b.1)),
                 Some(here) => left[..same]
                     .iter()
                     .enumerate()
@@ -94,6 +110,8 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                     Kind::OuterWall => "External perimeter",
                     Kind::Solid => "Solid infill",
                     Kind::Infill => "Internal infill",
+                    Kind::Bridge => "Bridge infill",
+                    Kind::Support => "Support material",
                 };
                 let _ = writeln!(g, ";TYPE:{name}\n;WIDTH:{:.3}", s.width);
                 kind_now = Some(kind);
@@ -104,9 +122,12 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                 match kind {
                     Kind::OuterWall => s.outer_wall_speed,
                     Kind::Wall | Kind::Skirt => s.wall_speed,
-                    Kind::Solid | Kind::Infill => s.infill_speed,
+                    Kind::Solid | Kind::Infill | Kind::Support => s.infill_speed,
+                    Kind::Bridge => s.bridge_speed,
                 }
             };
+            let speed = if kind == Kind::Bridge { s.bridge_speed } else { speed };
+            let per_mm = if kind == Kind::Bridge { bridge_per_mm } else { per_mm };
             let _ = writeln!(g, "G1 F{:.0}", speed * 60.0);
             for pair in points.windows(2) {
                 let long = away(pair[0], pair[1]);

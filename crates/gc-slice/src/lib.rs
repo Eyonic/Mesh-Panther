@@ -20,11 +20,11 @@ pub type Shapes = Vec<Vec<Vec<P>>>;
 
 /// What this slicer leaves out for now, in plain words.
 pub const NOT_YET: &[&str] = &[
-    "supports under overhangs",
-    "slower, cooler lines over open air (bridges)",
     "walls thinner than one line",
-    "a brim or a raft",
-    "seam placement, ironing, variable layer height",
+    "walls that lean far out are printed like any other",
+    "tree supports, and a closed roof on the supports",
+    "a raft",
+    "other infill patterns, ironing, variable layer height",
 ];
 
 /// How to print.
@@ -43,6 +43,14 @@ pub struct Settings {
     /// Infill in percent.
     pub infill: f64,
     pub skirt: bool,
+    /// A brim this many mm wide around the first layer (0: none).
+    pub brim: f64,
+    /// Supports under what hangs in the air.
+    pub supports: bool,
+    /// The hole of the nozzle in mm.
+    pub nozzle_hole: f64,
+    /// Speed over open air in mm/s.
+    pub bridge_speed: f64,
     /// Speeds in mm/s.
     pub wall_speed: f64,
     pub outer_wall_speed: f64,
@@ -76,6 +84,10 @@ impl Default for Settings {
             bottom: 4,
             infill: 15.0,
             skirt: true,
+            brim: 0.0,
+            supports: false,
+            nozzle_hole: 0.4,
+            bridge_speed: 25.0,
             wall_speed: 60.0,
             outer_wall_speed: 30.0,
             infill_speed: 60.0,
@@ -101,6 +113,9 @@ pub enum Kind {
     OuterWall,
     Solid,
     Infill,
+    /// Over open air, from one side to the other.
+    Bridge,
+    Support,
 }
 
 /// A run of printed lines: the nozzle goes from point to point.

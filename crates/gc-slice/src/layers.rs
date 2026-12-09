@@ -137,6 +137,22 @@ fn both(a: &Shapes, b: &Shapes) -> Shapes {
     a.overlay(b, OverlayRule::Intersect, FillRule::EvenOdd)
 }
 
+fn either(a: &Shapes, b: &Shapes) -> Shapes {
+    if a.is_empty() {
+        return b.clone();
+    }
+    if b.is_empty() {
+        return a.clone();
+    }
+    a.overlay(b, OverlayRule::Union, FillRule::EvenOdd)
+}
+
+/// A shape without its slivers: what is left after shaving `by` mm off
+/// all round and putting it back on.
+fn opened(shapes: &Shapes, by: f64) -> Shapes {
+    grown(&grown(shapes, -by), by)
+}
+
 fn without(a: &Shapes, b: &Shapes) -> Shapes {
     if a.is_empty() || b.is_empty() {
         return a.clone();
@@ -193,16 +209,44 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         .map(|(o, (_, h))| grown(o, -(w / 2.0 + (s.walls as f64 - 0.25) * room_of(*h))))
         .collect();
     let n = outlines.len();
+    // Supports, from the top down: under what hangs out further than the
+    // layer below can carry, all the way to the bed or to the part, with a
+    // layer of air above them and some room beside the part.
+    let mut supports: Vec<Shapes> = vec![Shapes::new(); n];
+    if s.supports {
+        let mut carried = Shapes::new();
+        for i in (0..n.saturating_sub(2)).rev() {
+            let h = heights[i + 2].1;
+            let hangs = opened(&without(&outlines[i + 2], &grown(&outlines[i + 1], h)), w);
+            let hangs = if area(&hangs) > 4.0 { grown(&hangs, w) } else { Shapes::new() };
+            carried = without(&either(&carried, &hangs), &grown(&outlines[i], 0.8));
+            carried = opened(&carried, w * 0.6);
+            supports[i] = carried.clone();
+        }
+    }
     let mut layers = Vec::with_capacity(n);
     for i in 0..n {
         let mut paths = Vec::new();
         let sp = room_of(heights[i].1);
         if i == 0 && s.skirt {
-            for shape in grown(&outlines[0], 6.0) {
+            for shape in grown(&either(&outlines[0], &supports[0]), 6.0 + s.brim) {
                 if let Some(outside) = shape.first() {
                     paths.push(Path { kind: Kind::Skirt, points: outside.clone(), closed: true });
                 }
             }
+        }
+        if i == 0 && s.brim > 0.0 {
+            // Rings against the outside of the part, the outermost first.
+            for k in (1..=(s.brim / sp).round() as usize).rev() {
+                for shape in grown(&outlines[0], w / 2.0 + k as f64 * sp) {
+                    if let Some(outside) = shape.first() {
+                        paths.push(Path { kind: Kind::Skirt, points: outside.clone(), closed: true });
+                    }
+                }
+            }
+        }
+        for points in fill::lines(&supports[i], 2.5, 0.0) {
+            paths.push(Path { kind: Kind::Support, points, closed: false });
         }
         // Walls, the inner ones first and the one that shows last.
         for k in (0..s.walls).rev() {
@@ -232,6 +276,47 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         } else if !open.is_empty() {
             solid = both(&grown(&solid, w * 1.5), &inner[i]);
             open = without(&inner[i], &solid);
+        }
+        // A closed patch with nothing under it is a bridge: lines the
+        // short way across, resting on both sides.
+        if i > 0 && !solid.is_empty() {
+            let in_air = opened(&without(&solid, &outlines[i - 1]), w * 0.5);
+            if area(&in_air) > 3.0 {
+                let bridge = both(&grown(&in_air, w * 3.0), &inner[i]);
+                solid = without(&solid, &bridge);
+                // The way across is the one where most lines rest on the
+                // layer below at both ends.
+                let below = &outlines[i - 1];
+                let rests = |p: P| {
+                    let mut inside = false;
+                    for c in below.iter().flatten() {
+                        for k in 0..c.len() {
+                            let (a, b) = (c[k], c[(k + 1) % c.len()]);
+                            if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) {
+                                inside = !inside;
+                            }
+                        }
+                    }
+                    inside
+                };
+                let resting = |a: f64| {
+                    let (mut held, mut all) = (0.0, 0.0);
+                    for run in fill::lines(&bridge, 1.5, a) {
+                        for l in run.chunks_exact(2) {
+                            let long = (l[0][0] - l[1][0]).hypot(l[0][1] - l[1][1]);
+                            all += long;
+                            if rests(l[0]) && rests(l[1]) {
+                                held += long;
+                            }
+                        }
+                    }
+                    if all > 0.0 { held / all } else { 0.0 }
+                };
+                let across = (0..12).map(|k| (k as f64 * 15.0).to_radians()).max_by(|a, b| resting(*a).total_cmp(&resting(*b))).unwrap_or(0.0);
+                for points in fill::lines(&bridge, s.nozzle_hole + 0.05, across) {
+                    paths.push(Path { kind: Kind::Bridge, points, closed: false });
+                }
+            }
         }
         let angle = if i % 2 == 0 { 45.0f64 } else { 135.0 }.to_radians();
         for points in fill::lines(&solid, sp, angle) {

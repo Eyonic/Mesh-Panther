@@ -580,14 +580,18 @@ gcode-cad, without PrusaSlicer. It is written in Rust for gcode-cad
 (`crates/gc-slice`), with OrcaSlicer as the measure of what a slicer
 should be able to do; none of OrcaSlicer's code is in it.
 
-What it does: walls, closed layers on top and below, straight-line infill,
-a skirt, retraction on longer hops, speeds and line width from your
-printer profile, a plain start and end G-code of its own.
+What it does: walls (each layer's begin at the same corner at the back),
+closed layers on top and below, straight-line infill, bridges (slow round
+lines from side to side over open air), supports under what hangs in the
+air (lines 2.5 mm apart, a layer of air above them), a skirt or a brim,
+retraction on longer hops, speeds and line width from your printer
+profile, a plain start and end G-code of its own.
 
-What it does not do yet: supports, bridges (slower, cooler lines over
-open air), walls thinner than one line, brim or raft, seam placement,
-other infill patterns, ironing, the start G-code of your profile. It has
-not been proven on a real print yet, so PrusaSlicer stays the standard.
+What it does not do yet: walls thinner than one line, slower walls where
+they lean far out, tree supports and a closed roof on the supports, a
+raft, other infill patterns, ironing, the start G-code of your profile.
+It has not been proven on a real print yet, so PrusaSlicer stays the
+standard.
 
 Try it from a terminal: `cargo run --release -p gc-slice --example slice
-part.stl part.gcode`.
+part.stl part.gcode [infill%] [supports]`.

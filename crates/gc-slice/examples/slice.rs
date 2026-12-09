@@ -1,4 +1,4 @@
-//! slice IN.stl OUT.gcode [infill%]
+//! slice IN.stl OUT.gcode [infill%] [supports]
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let bytes = std::fs::read(&args[1]).expect("read the STL");
@@ -7,6 +7,7 @@ fn main() {
     if let Some(infill) = args.get(3).and_then(|a| a.parse().ok()) {
         settings.infill = infill;
     }
+    settings.supports = args.get(4).is_some_and(|a| a == "supports");
     let began = std::time::Instant::now();
     let sliced = gc_slice::slice(&triangles, &settings).expect("sliced");
     std::fs::write(&args[2], &sliced.gcode).expect("write the G-code");

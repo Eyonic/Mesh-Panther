@@ -258,9 +258,6 @@ pub fn slice(
 /// G-code are plain ones of its own (the profile's are written in
 /// PrusaSlicer's own language).
 pub fn slice_own(stl: &[u8], out: &Path, s: SliceSettings, bed: Bed, tail: &str) -> Result<PathBuf, String> {
-    if s.supports {
-        return Err("gcode-cad's own slicer cannot make supports yet. Switch supports off, or switch its own slicer off.".to_string());
-    }
     let triangles = gc_slice::read_stl(stl)?;
     let ini = profile().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
     let number = |key: &str, or: f64| profile_value(&ini, key).and_then(first_number).map_or(or, |v| v as f64);
@@ -269,6 +266,10 @@ pub fn slice_own(stl: &[u8], out: &Path, s: SliceSettings, bed: Bed, tail: &str)
     let settings = gc_slice::Settings {
         layer: s.layer as f64,
         first_layer: s.layer as f64,
+        supports: s.supports,
+        nozzle_hole: number("nozzle_diameter", base.nozzle_hole).clamp(0.1, 1.5),
+        bridge_speed: number("bridge_speed", base.bridge_speed).clamp(5.0, 200.0),
+        brim: number("brim_width", 0.0).clamp(0.0, 30.0),
         infill: s.infill as f64,
         nozzle: s.nozzle as f64,
         bed: s.bed as f64,
@@ -385,7 +386,7 @@ pub fn settings_ui(
         });
     ui.checkbox(&mut s.supports, "Supports (for overhanging parts)");
     ui.checkbox(&mut s.own, "Use gcode-cad's own slicer (new)").on_hover_text(
-        "Slices inside gcode-cad, without PrusaSlicer. New and not yet proven on a real print: walls, closed top and bottom, infill and a skirt. No supports or bridges yet; it uses a plain start and end G-code of its own.",
+        "Slices inside gcode-cad, without PrusaSlicer. New and not yet proven on a real print: walls, closed top and bottom, infill, bridges, supports, a skirt or brim. It uses a plain start and end G-code of its own.",
     );
     if overhang > 15.0 && !s.supports {
         ui.colored_label(
@@ -438,8 +439,5 @@ mod tests {
         let _ = std::fs::remove_file(&out);
         assert_eq!(text.matches(";LAYER_CHANGE").count(), 50);
         assert!(text.contains(";TYPE:External perimeter") && text.ends_with("; the design\n"));
-        // Supports are refused, not left out in silence.
-        let s = SliceSettings { own: true, supports: true, ..SliceSettings::default() };
-        assert!(slice_own(stl.as_bytes(), &out, s, Bed::default(), "").is_err());
     }
 }

@@ -73,3 +73,87 @@ fn an_stl_is_read_in_both_its_forms() {
     assert_eq!(read_stl(&binary).unwrap().len(), 1);
     assert!(read_stl(b"hello").is_err());
 }
+
+/// Two legs with a plate across them: 40 wide, the legs 10 high.
+fn table() -> Vec<Triangle> {
+    let mut all = block([0.0, 0.0, 0.0], [8.0, 20.0, 10.0]);
+    all.extend(block([32.0, 0.0, 0.0], [40.0, 20.0, 10.0]));
+    all.extend(block([0.0, 0.0, 10.0], [40.0, 20.0, 12.0]));
+    all
+}
+
+fn layer_of(gcode: &str, layer: usize) -> &str {
+    gcode.split(";LAYER_CHANGE").nth(layer + 1).unwrap()
+}
+
+/// The printed lines of one kind in a piece of G-code, as (from, to).
+fn printed(text: &str, kind: &str) -> Vec<([f64; 2], [f64; 2])> {
+    let (mut at, mut on, mut out) = ([0.0; 2], false, Vec::new());
+    for line in text.lines() {
+        if let Some(name) = line.strip_prefix(";TYPE:") {
+            on = name == kind;
+        }
+        if !line.starts_with("G1 X") {
+            continue;
+        }
+        let num = |tag: char| line.split_whitespace().find_map(|w| w.strip_prefix(tag)).and_then(|n| n.parse::<f64>().ok());
+        let to = [num('X').unwrap(), num('Y').unwrap()];
+        if on && num('E').is_some() {
+            out.push((at, to));
+        }
+        at = to;
+    }
+    out
+}
+
+#[test]
+fn the_plate_between_two_legs_is_bridged_across() {
+    let sliced = slice(&table(), &Settings::default()).unwrap();
+    // The first layer of the plate (layer 50) lies over open air.
+    assert!(!layer_of(&sliced.gcode, 49).contains(";TYPE:Bridge infill"));
+    let lines = printed(layer_of(&sliced.gcode, 50), "Bridge infill");
+    let long: Vec<_> = lines.iter().filter(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]) > 5.0).collect();
+    assert!(long.len() > 20, "{} long bridge lines", long.len());
+    // From leg to leg: along the width, not the depth.
+    assert!(long.iter().all(|(a, b)| (a[1] - b[1]).abs() < 0.01 && (a[0] - b[0]).abs() > 20.0));
+    assert!(!layer_of(&sliced.gcode, 51).contains(";TYPE:Bridge infill"));
+}
+
+#[test]
+fn supports_stand_under_the_plate_and_clear_of_the_legs() {
+    let plain = slice(&table(), &Settings::default()).unwrap();
+    assert!(!plain.gcode.contains(";TYPE:Support material"));
+    let sliced = slice(&table(), &Settings { supports: true, ..Settings::default() }).unwrap();
+    // The table stands with its middle at 110,110: the gap between the
+    // legs runs from 98 to 122.
+    for layer in [0, 20, 47] {
+        let lines = printed(layer_of(&sliced.gcode, layer), "Support material");
+        assert!(!lines.is_empty(), "no supports in layer {layer}");
+        for (a, b) in lines {
+            for p in [a, b] {
+                assert!(p[0] > 98.7 && p[0] < 121.3 && p[1] > 99.9 && p[1] < 120.1, "layer {layer}: {p:?}");
+            }
+        }
+    }
+    // A layer of air between the supports and the plate.
+    assert!(printed(layer_of(&sliced.gcode, 49), "Support material").is_empty());
+}
+
+#[test]
+fn a_brim_lies_around_the_first_layer_only() {
+    let sliced = slice(&block([0.0; 3], [20.0, 20.0, 2.0]), &Settings { brim: 4.0, skirt: false, ..Settings::default() }).unwrap();
+    let rings = printed(layer_of(&sliced.gcode, 0), "Skirt/Brim");
+    let reach = rings.iter().map(|(_, b)| b[0]).fold(f64::MIN, f64::max);
+    assert!((reach - 124.0).abs() < 0.4, "the brim reaches {reach}");
+    assert!(printed(layer_of(&sliced.gcode, 1), "Skirt/Brim").is_empty());
+}
+
+#[test]
+fn the_walls_of_every_layer_begin_at_the_same_corner() {
+    let sliced = slice(&block([0.0; 3], [20.0, 20.0, 4.0]), &Settings::default()).unwrap();
+    for layer in [1, 7, 15] {
+        let wall = printed(layer_of(&sliced.gcode, layer), "External perimeter");
+        let begin = wall[0].0;
+        assert!((begin[0] - 119.78).abs() < 0.02 && (begin[1] - 119.78).abs() < 0.02, "layer {layer} begins at {begin:?}");
+    }
+}
