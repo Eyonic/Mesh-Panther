@@ -156,8 +156,8 @@ away on screen (or its left side, or its top: "front", "side", "above"),
 with a slider for how far: pockets, walls, holes and
 hollow parts are seen from the inside. Only the picture changes; the part,
 its STL and its G-code stay whole. Other parts shown with it ("Fits
-with") are cut along the same line and left open, and a click goes
-through what is cut away to what is seen behind it.
+with") are cut along the same line and left open, and a click lands
+on what is seen: the cut face, or the inside behind what is cut away.
 
 ### Making one shape of two, and growing a shape
 

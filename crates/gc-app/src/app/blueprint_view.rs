@@ -394,6 +394,8 @@ pub struct Session {
     /// What that leaves out of the part: the axis, at so many mm, and
     /// whether it is what lies above that.
     cut_away: Option<(usize, f32, bool)>,
+    /// The part as it is shown then, with its cut closed.
+    opened: Option<gc_blueprint::Mesh>,
     built_cut: Option<(f32, usize)>,
     /// The corners clicked so far with the pen, and in which drawing.
     pen: (View, Vec<([f32; 2], [f32; 2])>),
@@ -504,6 +506,7 @@ impl Session {
             cut: None,
             cut_from: 1,
             cut_away: None,
+            opened: None,
             built_cut: None,
             draw_on_part: None,
             pen: (View::Top, Vec::new()),
@@ -2171,22 +2174,23 @@ fn in_view(view: View, p: glam::Vec3) -> [f32; 2] {
 /// Where a ray (in bed coordinates) first meets the part, in the part's
 /// own coordinates, and which way the face there looks.
 fn ray_hit(session: &Session, bed: &super::Bed, eye: glam::Vec3, toward: glam::Vec3) -> Option<(glam::Vec3, glam::Vec3)> {
-    ray_hit_in(session, bed, eye, toward, session.cut_away)
+    ray_hit_in(session, bed, eye, toward, true)
 }
 
-/// The same, with what "Look inside" cuts away on screen (along an axis,
-/// below so many mm, or above it) left out: the ray goes through there.
+/// The same; `seen`: on the part as it is on screen, with what "Look
+/// inside" cuts away left out, instead of on the whole part.
 fn ray_hit_in(
     session: &Session,
     bed: &super::Bed,
     eye: glam::Vec3,
     toward: glam::Vec3,
-    away: Option<(usize, f32, bool)>,
+    seen: bool,
 ) -> Option<(glam::Vec3, glam::Vec3)> {
     let eye = eye - part_offset(session, bed);
+    let mesh = session.opened.as_ref().filter(|_| seen).unwrap_or(&session.mesh);
     let mut best: Option<(f32, glam::Vec3)> = None;
-    for t in 0..session.mesh.triangles.len() {
-        let [a, b, c] = session.mesh.corners(t).map(glam::Vec3::from);
+    for t in 0..mesh.triangles.len() {
+        let [a, b, c] = mesh.corners(t).map(glam::Vec3::from);
         let (ab, ac) = (b - a, c - a);
         let p = toward.cross(ac);
         let det = ab.dot(p);
@@ -2200,12 +2204,6 @@ fn ray_hit_in(
         let far = ac.dot(q) / det;
         if u < 0.0 || v < 0.0 || u + v > 1.0 || far <= 0.0 {
             continue;
-        }
-        if let Some((axis, at, above)) = away {
-            let along = (eye + toward * far)[axis];
-            if (along > at) == above {
-                continue;
-            }
         }
         if best.is_none_or(|(d, _)| far < d) {
             best = Some((far, ab.cross(ac).normalize_or_zero()));
@@ -2235,7 +2233,7 @@ fn hit_whole(
     eye: glam::Vec3,
     toward: glam::Vec3,
 ) -> Option<(glam::Vec3, View, bool, [f32; 2])> {
-    hit_of(ray_hit_in(session, bed, eye, toward, None)?)
+    hit_of(ray_hit_in(session, bed, eye, toward, false)?)
 }
 
 fn hit_of((hit, normal): (glam::Vec3, glam::Vec3)) -> Option<(glam::Vec3, View, bool, [f32; 2])> {
@@ -2693,7 +2691,8 @@ impl App {
         // What hangs below the part's underside stands on the bed, as it
         // will when it is printed.
         let lift = session.mesh.bounds().map_or(0.0, |(lo, _)| (-lo[2]).max(0.0));
-        let mesh = opened.as_ref().unwrap_or(&session.mesh);
+        session.opened = opened;
+        let mesh = session.opened.as_ref().unwrap_or(&session.mesh);
         let block = [session.bp.width, session.bp.depth, session.bp.height];
         let smooth = mesh.smooth_normals();
         let mut triangles = Vec::with_capacity(mesh.triangles.len());
@@ -7660,6 +7659,25 @@ mod tests {
 
     /// A copied hole is pasted as a hole of the same size, also in another
     /// drawing, and undo takes it away again.
+    #[test]
+    fn a_click_lands_on_what_look_inside_shows() {
+        let bp = Blueprint { width: 40.0, depth: 30.0, height: 20.0, ..Blueprint::default() };
+        let mut session = Session::new(bp.clone(), "block".to_string());
+        session.mesh = gc_blueprint::build(&bp, 0.5);
+        let bed = crate::app::Bed { min: [0.0, 0.0], max: [40.0, 30.0], height: 100.0 };
+        let (eye, toward) = (glam::Vec3::new(20.0, -50.0, 10.0), glam::Vec3::Y);
+        // The whole block: its front face.
+        let (hit, _) = ray_hit(&session, &bed, eye, toward).unwrap();
+        assert!(hit.y.abs() < 0.3, "{hit}");
+        // The front half cut away: the cut face, half way back.
+        session.opened = Some(gc_blueprint::build_cut(&bp, 0.5, Some((1, 15.0, false))));
+        let (hit, normal) = ray_hit(&session, &bed, eye, toward).unwrap();
+        assert!((hit.y - 15.0).abs() < 0.3 && normal.y < -0.9, "{hit} {normal}");
+        // Working out where things stand still uses the whole part.
+        let (hit, ..) = hit_whole(&session, &bed, eye, toward).unwrap();
+        assert!(hit.y.abs() < 0.3, "{hit}");
+    }
+
     #[test]
     fn a_shape_is_drawn_in_the_dragged_box() {
         let same = |got: ([f32; 2], [f32; 2]), want: [f32; 4]| {
