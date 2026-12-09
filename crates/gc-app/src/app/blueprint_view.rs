@@ -400,6 +400,8 @@ pub struct Session {
     raised: f32,
     /// The window that lists them is open.
     pub fit_open: bool,
+    /// How much "Grow it" makes the selected outline wider, in mm.
+    grow_by: f32,
     /// How far the flat drawing is zoomed in (1: it fits), and how far its
     /// paper is dragged from the middle, on the screen.
     zoom: f32,
@@ -482,6 +484,7 @@ impl Session {
             draw_on_part: None,
             pen: (View::Top, Vec::new()),
             pen_face: None,
+            grow_by: 0.0,
             zoom: 1.0,
             pan: egui::Vec2::ZERO,
             text_at: None,
@@ -1197,6 +1200,47 @@ impl Session {
     }
 
     /// Remove the selected hole or detail (never the outside).
+    /// Make one shape of the two that are selected: the first takes the
+    /// new outline, the second is gone. False when there is nothing to do.
+    fn combine(&mut self, how: gc_blueprint::combine::How) -> bool {
+        let (Some((view, a)), Some((other, b))) = (self.outline, self.second) else {
+            return false;
+        };
+        if view != other || a == 0 || b == 0 || a == b {
+            return false;
+        }
+        let size = self.bp.view_size(view);
+        let loops = all_loops(&self.bp, view).loops;
+        let (Some(first), Some(second)) = (loops.get(a), loops.get(b)) else {
+            return false;
+        };
+        let mm = |l: &[[f32; 2]]| -> Vec<[f32; 2]> { l.iter().map(|p| [p[0] * size[0], p[1] * size[1]]).collect() };
+        let Some(piece) = gc_blueprint::combine::combined(&mm(first), &mm(second), how).into_iter().next() else {
+            return false;
+        };
+        let mut new: Vec<[f32; 2]> =
+            piece.iter().map(|p| [(p[0] / size[0]).clamp(0.0, 1.0), (p[1] / size[1]).clamp(0.0, 1.0)]).collect();
+        if (signed_area(&new) > 0.0) != (signed_area(first) > 0.0) {
+            new.reverse();
+        }
+        self.checkpoint();
+        if let Some(points) = loop_mut(&mut self.bp, view, a) {
+            *points = new;
+        }
+        // (An ordinary outline from here on.)
+        if let Some(d) = detail_at(&self.bp, view, a) {
+            let more = &mut self.bp.details[d].more;
+            more.pen.clear();
+            more.words.clear();
+        }
+        self.outline = Some((view, b));
+        self.delete_outline();
+        self.outline = Some((view, if b < a { a - 1 } else { a }));
+        self.second = None;
+        self.selected = None;
+        true
+    }
+
     fn delete_outline(&mut self) {
         let Some((view, l)) = self.outline else {
             return;
@@ -1799,6 +1843,11 @@ fn lettering_font(chosen: &str) -> Vec<u8> {
     .iter()
     .find_map(|path| std::fs::read(path).ok())
     .unwrap_or_else(|| epaint_default_fonts::UBUNTU_LIGHT.to_vec())
+}
+
+/// Twice the area of an outline, with the sign of the way it is wound.
+fn signed_area(p: &[[f32; 2]]) -> f32 {
+    (0..p.len()).map(|i| p[i][0] * p[(i + 1) % p.len()][1] - p[(i + 1) % p.len()][0] * p[i][1]).sum()
 }
 
 /// The round holes and bosses of the top drawing: middle and radius, mm.
@@ -4684,6 +4733,30 @@ impl App {
                     if let Some(delta) = delta {
                         move_thing(&mut session.bp, things[1], delta);
                     }
+                    // Two shapes of one drawing can be made into one.
+                    let pair = session.outline.zip(session.second).filter(|(a, b)| a.0 == b.0 && a.1 > 0 && b.1 > 0 && a.1 != b.1);
+                    if pair.is_some() {
+                        ui.add_space(6.0);
+                        ui.strong("Make one shape of the two");
+                        let mut how = None;
+                        ui.horizontal_wrapped(|ui| {
+                            use gc_blueprint::combine::How;
+                            if ui.button("Join").on_hover_text("One outline around both").clicked() {
+                                how = Some(How::Join);
+                            }
+                            if ui.button("Cut out").on_hover_text("The first shape you picked, without what the second covers. The second is gone.").clicked() {
+                                how = Some(How::Cut);
+                            }
+                            if ui.button("Keep the overlap").on_hover_text("Only what is inside both").clicked() {
+                                how = Some(How::Common);
+                            }
+                        });
+                        if let Some(how) = how {
+                            if !session.combine(how) {
+                                ui.weak("Nothing would be left.");
+                            }
+                        }
+                    }
                 }
                 [a] => {
                     ui.add_space(10.0);
@@ -4847,6 +4920,27 @@ impl App {
                 }
             });
             }
+            ui.horizontal(|ui| {
+                ui.label("Grow it");
+                ui.add(egui::DragValue::new(&mut session.grow_by).speed(0.1).range(-200.0..=200.0).suffix(" mm").max_decimals(2))
+                    .on_hover_text("How much wider it gets all round; less than 0 makes it narrower. Its outer corners are rounded by as much. Good for a lid that must fit around something, or a hole with some play.");
+                if ui.add_enabled(session.grow_by != 0.0, egui::Button::new("apply")).clicked() {
+                    let mm: Vec<[f32; 2]> = current.iter().map(|p| [p[0] * size[0], p[1] * size[1]]).collect();
+                    if let Some((centre, radius)) = tidy::as_circle(&current, size) {
+                        // (A circle stays a true circle.)
+                        if radius + session.grow_by > 0.05 {
+                            replacement = Some(tidy::circle_at(centre, radius + session.grow_by, size));
+                        }
+                    } else if let Some(piece) = gc_blueprint::combine::grown(&mm, session.grow_by).into_iter().next() {
+                        let mut new: Vec<[f32; 2]> =
+                            piece.iter().map(|p| [(p[0] / size[0]).clamp(0.0, 1.0), (p[1] / size[1]).clamp(0.0, 1.0)]).collect();
+                        if (signed_area(&new) > 0.0) != (signed_area(&current) > 0.0) {
+                            new.reverse();
+                        }
+                        replacement = Some(new);
+                    }
+                }
+            });
             ui.weak("Make it a plain shape:");
             if let Some(kind) = palette(ui, "Make it a") {
                 replacement = Some(tidy::basic(kind, lo, hi, size));

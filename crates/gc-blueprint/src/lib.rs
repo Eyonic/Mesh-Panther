@@ -8,6 +8,7 @@
 
 mod embed;
 mod solid;
+pub mod combine;
 pub mod corners;
 pub mod fit;
 pub mod import;

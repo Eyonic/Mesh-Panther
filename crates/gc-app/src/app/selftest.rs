@@ -132,12 +132,25 @@ fn script(actions: &[String]) -> Result<Vec<Vec<egui::Event>>, String> {
                 Some(rest) => (rest, egui::PointerButton::Middle),
                 None => (action, egui::PointerButton::Primary),
             };
-            let button = |pos, pressed| button_of(which, pos, pressed);
+            // (Beginning with "+": with Shift held.)
+            let (action, shift) = match action.strip_prefix('+') {
+                Some(rest) => (rest, true),
+                None => (action, false),
+            };
+            let button = |pos, pressed| match button_of(which, pos, pressed) {
+                egui::Event::PointerButton { pos, button, pressed, .. } if shift => {
+                    egui::Event::PointerButton { pos, button, pressed, modifiers: egui::Modifiers::SHIFT }
+                }
+                other => other,
+            };
             let (from, to) = match action.split_once('>') {
                 Some((a, b)) => (point(a)?, point(b)?),
                 None => (point(action)?, point(action)?),
             };
             frames.push(vec![egui::Event::PointerMoved(from)]);
+            if shift {
+                frames.push(vec![egui::Event::ModifiersChanged(egui::Modifiers::SHIFT)]);
+            }
             frames.push(Vec::new());
             frames.push(vec![button(from, true)]);
             if from != to {
@@ -147,6 +160,10 @@ fn script(actions: &[String]) -> Result<Vec<Vec<egui::Event>>, String> {
             }
             if !held {
                 frames.push(vec![button(to, false)]);
+            }
+            if shift {
+                frames.push(Vec::new());
+                frames.push(vec![egui::Event::ModifiersChanged(egui::Modifiers::NONE)]);
             }
         }
         // A few quiet frames, for the window to settle.

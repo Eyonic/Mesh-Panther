@@ -69,7 +69,7 @@ fn inside(p: Point, outline: &[Point]) -> bool {
 
 /// Two outlines made one, by a cut of no width between their two nearest
 /// corners: out along `a` to the cut, all the way round `b`, and on.
-fn join(a: &[Point], b: &[Point]) -> Vec<Point> {
+pub(crate) fn join(a: &[Point], b: &[Point]) -> Vec<Point> {
     let (mut best, mut at) = (f32::MAX, (0, 0));
     for (i, p) in a.iter().enumerate() {
         for (j, q) in b.iter().enumerate() {

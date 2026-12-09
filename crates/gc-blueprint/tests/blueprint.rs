@@ -739,6 +739,47 @@ fn another_part_is_placed_and_what_runs_into_this_one_is_measured() {
 }
 
 #[test]
+fn outlines_are_joined_cut_and_grown() {
+    use gc_blueprint::combine::{combined, grown, How};
+    let area = |p: &[[f32; 2]]| -> f32 {
+        ((0..p.len()).map(|i| p[i][0] * p[(i + 1) % p.len()][1] - p[(i + 1) % p.len()][0] * p[i][1]).sum::<f32>() / 2.0).abs()
+    };
+    let square = |x: f32, y: f32, s: f32| vec![[x, y], [x + s, y], [x + s, y + s], [x, y + s]];
+    // Two 10 mm squares, half over each other: 150, 50 and 50 mm2.
+    let (a, b) = (square(0.0, 0.0, 10.0), square(5.0, 0.0, 10.0));
+    for (how, want) in [(How::Join, 150.0), (How::Cut, 50.0), (How::Common, 50.0)] {
+        let made = combined(&a, &b, how);
+        assert_eq!(made.len(), 1, "{how:?}");
+        assert!((area(&made[0]) - want).abs() < 0.6, "{how:?} {}", area(&made[0]));
+        // (Straight sides stay a few corners, not a staircase.)
+        assert_eq!(made[0].len(), 4, "{how:?} {:?}", made[0]);
+        // (And its corners are exactly where they should be.)
+        assert!(made[0].iter().all(|p| p[0].fract() == 0.0 && p[1].fract() == 0.0), "{how:?} {:?}", made[0]);
+    }
+    // A small square cut from the middle of a big one leaves a ring: one
+    // outline, with the hole open.
+    let ring = combined(&square(0.0, 0.0, 20.0), &square(5.0, 5.0, 10.0), How::Cut);
+    assert_eq!(ring.len(), 1);
+    let shape = Shape { loops: vec![ring[0].iter().map(|p| [p[0] / 20.0, p[1] / 20.0]).collect()] };
+    assert!(!shape.contains([0.5, 0.5]) && shape.contains([0.1, 0.5]));
+    // Grown 2 mm all round: 14 x 14 less the rounded corners. Shrunk 2 mm: 6 x 6.
+    let wider = grown(&a, 2.0);
+    let want = 196.0 - (4.0 - std::f32::consts::PI) * 4.0;
+    assert!((area(&wider[0]) - want).abs() < 1.0, "{}", area(&wider[0]));
+    assert!(wider[0].len() < 80, "{} points", wider[0].len());
+    let widest = wider[0].iter().fold(f32::MIN, |m, p| m.max(p[0]));
+    assert!((widest - 12.0).abs() < 1e-4, "{widest}");
+    let smaller = grown(&a, -2.0);
+    assert_eq!(smaller[0].len(), 4, "{:?}", smaller[0]);
+    assert!((area(&smaller[0]) - 36.0).abs() < 0.6, "{}", area(&smaller[0]));
+    // (A bigger shape keeps few points as well.)
+    let plate = grown(&[[29.0, 38.0], [51.0, 38.0], [51.0, 82.0], [29.0, 82.0]], 4.0);
+    assert!(plate[0].len() < 80, "{} points", plate[0].len());
+    // Shrunk away altogether: nothing left.
+    assert!(grown(&a, -6.0).is_empty());
+}
+
+#[test]
 fn lettering_is_one_outline_with_the_holes_of_its_letters_open() {
     let font = epaint_default_fonts::UBUNTU_LIGHT;
     let (letters, room) = gc_blueprint::text::outline("Oo", font).expect("the letters");

@@ -149,6 +149,24 @@ PrusaSlicer installed, and there is no STL import), the AI assistant,
 clicking faces and edges of the solid, section view, measuring, autosave,
 the webcam and the files stored on the printer.
 
+### Making one shape of two, and growing a shape
+
+Select a shape, then Shift-click a second one in the same drawing. The
+panel shows "Make one shape of the two":
+
+- **Join**: one outline around both.
+- **Cut out**: the first shape you picked, without what the second covers.
+- **Keep the overlap**: only what is inside both.
+
+The corners of the new shape sit exactly on the old corners and on the
+places where the sides crossed. (The outside outline of the part itself
+cannot be combined this way.)
+
+**Grow it** in the panel of a selected shape makes it wider all round by
+the millimetres you type (less than 0: narrower) and rounds its outer
+corners by as much: for a lid that fits around something, or a hole with
+some play. A circle stays a true circle.
+
 ### Zooming in on the drawing
 
 The mouse wheel zooms the flat drawing in on the place under the mouse
