@@ -634,6 +634,21 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                     top,
                     sweep: d.more.sweep.max(0.0),
                     square: d.more.sweep_square,
+                    profile: (d.more.profile.len() >= 3 && d.more.sweep > 0.0).then(|| {
+                        let tall = if d.more.sweep_tall > 0.0 { d.more.sweep_tall } else { d.more.sweep };
+                        let step = d.more.sweep.min(tall) / 24.0;
+                        let pad = 3.0 * step;
+                        let n = |mm: f32| ((mm + 2.0 * pad) / step).ceil() as usize + 2;
+                        let field = Field2::new(
+                            &[d.more.profile.clone()],
+                            [d.more.sweep, tall],
+                            step,
+                            [-pad, -pad],
+                            n(d.more.sweep),
+                            n(tall),
+                        );
+                        (field, step, pad)
+                    }),
                     tall: if d.more.sweep_tall > 0.0 { d.more.sweep_tall } else { d.more.sweep.max(0.0) },
                     mid: (d.more.mid.len() >= 3 && d.more.top.len() >= 3).then(|| {
                         let size = bp.view_size(view);
@@ -837,8 +852,20 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                                 // a groove when it lies in the face.
                                 if extra.sweep > 0.0 {
                                     let (wide, tall) = (extra.sweep / 2.0, extra.tall / 2.0);
-                                    let bar = if extra.square {
-                                        (straight.abs() - wide).max((beyond - raise).abs() - tall)
+                                    let boxed = (straight.abs() - wide).max((beyond - raise).abs() - tall);
+                                    let bar = if let Some((profile, step, pad)) = &extra.profile {
+                                        // Its own cross-section, looked up
+                                        // close by; further off its box.
+                                        if boxed > pad * 0.6 {
+                                            boxed
+                                        } else {
+                                            profile.sample(
+                                                (straight + wide + pad) / step,
+                                                (beyond - raise + tall + pad) / step,
+                                            )
+                                        }
+                                    } else if extra.square {
+                                        boxed
                                     } else {
                                         // (Round, or an oval when higher or
                                         // flatter than it is wide.)
@@ -1047,6 +1074,9 @@ struct Extra {
     round: f32,
     top: Option<Field2>,
     sweep: f32,
+    /// The cross-section of the swept bar on a small grid of its own:
+    /// with its step and the room around it.
+    profile: Option<(Field2, f32, f32)>,
     /// How high the swept bar is (`sweep` is its width).
     tall: f32,
     /// The swept bar is square.

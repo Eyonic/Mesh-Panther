@@ -279,7 +279,8 @@ shapes overlap the later one wins), and a "More" section:
   follows the outline (a rim, a ring around a tower). In a pocket it is a
   groove. The bar can be square instead of round. It can also be higher
   or flatter than it is thick: a flat band, or a thin wall standing along
-  the line (a cookie cutter).
+  the line (a cookie cutter). And it can have its own cross-section,
+  picked from the plain shapes: a triangle for a ridge or knife edge.
 - **Tilted**: the shape's whole drawing plane is tilted about its middle,
   as if it were drawn on a slanted plane. It keeps its true shape: a
   tilted hole stays round and its floor is square to it (a pen hole

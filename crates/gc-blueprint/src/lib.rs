@@ -288,6 +288,11 @@ pub struct More {
     /// Nothing: as high as it is wide.
     #[serde(default)]
     pub sweep_tall: f32,
+    /// The cross-section of the bar of a sweep, as an outline in 0..1 of
+    /// its thickness (from the inside of the line to the outside) and of
+    /// its height (from low to high). Empty: round or square.
+    #[serde(default)]
+    pub profile: Vec<Point>,
     /// The bar of a sweep is square instead of round.
     #[serde(default)]
     pub sweep_square: bool,

@@ -155,6 +155,12 @@ impl Maker {
         self
     }
 
+    /// The cross-section of a bar: thickness across, height up, in 0..1.
+    fn section(&mut self, points: &[[f32; 2]]) -> &mut Self {
+        self.0.selected_detail_mut().expect("a bar is selected").more.profile = points.to_vec();
+        self
+    }
+
     /// A bar that is higher (or flatter) than it is thick.
     fn tall(&mut self, high: f32) -> &mut Self {
         self.0.selected_detail_mut().expect("a bar is selected").more.sweep_tall = high;
@@ -2501,17 +2507,18 @@ pub fn make(name: &str) -> Option<Session> {
             m.draw(Basic::Box, [68.0, 40.0], [78.0, 50.0]).depth(6.0, false).stand();
             m.done()
         }
-        // Nothing but walls along lines: a star-shaped cutter 1.2 mm
-        // thick and 18 mm high with a wider flat band as its grip.
+        // Nothing but a wall along a line: a star-shaped cutter 18 mm
+        // high whose wall narrows from 2.4 mm at the grip plate to a
+        // thin cutting edge (its own cross-section).
         "cookie cutter" => Maker::new(name, 80.0, 80.0, 0.6)
             .outside(Basic::Circle)
             .draw(Basic::Star, [6.0, 6.0], [74.0, 74.0])
             .depth(-5.0, false)
             .draw(Basic::Star, [4.0, 4.0], [76.0, 76.0])
             .depth(9.0, false)
-            .bar(1.2)
+            .bar(2.4)
             .tall(18.0)
-            .square()
+            .section(&[[0.0, 0.0], [1.0, 0.0], [0.6, 1.0], [0.4, 1.0]])
             .done(),
         _ => return None,
     };

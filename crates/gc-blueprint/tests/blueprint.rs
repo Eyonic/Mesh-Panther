@@ -754,6 +754,20 @@ fn the_less_common_options_of_a_detail() {
     // face: 2 x 6 x 2 pi 8.
     let wall = with(3.0, More { sweep: 2.0, sweep_tall: 6.0, sweep_square: true, ..Default::default() }).volume() - plain;
     assert!((wall - 603.0).abs() < 60.0, "{wall}");
+    // The same wall with a triangle as its cross-section (a knife edge):
+    // half of it.
+    let edge = with(
+        3.0,
+        More {
+            sweep: 2.0,
+            sweep_tall: 6.0,
+            profile: vec![[0.0, 0.0], [1.0, 0.0], [0.5, 1.0]],
+            ..Default::default()
+        },
+    )
+    .volume()
+        - plain;
+    assert!((edge - 301.0).abs() < 45.0, "{edge}");
     // A sweep: a 4 mm bar along the circle, half sunk in the face: half a ring.
     let bar = with(0.5, More { sweep: 4.0, ..Default::default() }).volume() - plain;
     assert!(bar > 0.4 * 632.0 && bar < 0.75 * 632.0, "{bar}");

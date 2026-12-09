@@ -2790,6 +2790,19 @@ impl App {
                                                 .on_hover_text("How high the bar is, when that is not the same as its thickness: a flat band, or a thin wall standing along the line. Nothing: as high as it is thick.");
                                             });
                                             ui.end_row();
+                                            ui.label("Its cross-section")
+                                                .on_hover_text("The shape of the bar when cut through: from the inside of the line (left) to the outside, and from low to high. A triangle gives a ridge or a knife edge, a half-round shape a bead.");
+                                            ui.horizontal(|ui| {
+                                                ui.push_id("section", |ui| {
+                                                    if let Some(kind) = palette(ui, "Its cross-section is a") {
+                                                        more.profile = gc_blueprint::tidy::basic(kind, [0.0, 0.0], [1.0, 1.0], [1.0, 1.0]);
+                                                    }
+                                                });
+                                                if !more.profile.is_empty() && ui.button("plain").clicked() {
+                                                    more.profile.clear();
+                                                }
+                                            });
+                                            ui.end_row();
                                         }
                                         if dv != View::Top {
                                             ui.label("Placed higher")
