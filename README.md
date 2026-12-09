@@ -307,6 +307,9 @@ shapes overlap the later one wins), and a "More" section:
   bump standing square on it, and is selected so its
   height or depth can be set. A drag that starts beside the part turns
   the view as usual.
+- **Climbs** (for a bar along the line): the bar climbs so many mm every
+  time it goes round, for so many turns: a screw thread around a shank, a
+  spring, a spiral ramp.
 - **Changes into**: a second shape it changes into along its height or
   depth: square to round, wide to narrow, or narrow to wide. A third
   shape can be passed halfway (a belly, a waist). The three are joined

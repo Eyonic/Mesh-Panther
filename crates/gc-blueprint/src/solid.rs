@@ -360,6 +360,7 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
     for d in details.iter().filter(|d| d.raise + d.more.sweep.max(d.more.sweep_tall) / 2.0 > 0.0) {
         // (A swept bar reaches half its thickness further.)
         let mut reach = d.raise
+            + if d.more.sweep > 0.0 { (d.more.climb * d.more.turns.max(1.0)).max(0.0) } else { 0.0 }
             + if d.more.sweep > 0.0 { d.more.sweep.max(d.more.sweep_tall) / 2.0 } else { 0.0 };
         if d.more.tilt != [0.0; 2] {
             // (Tilted, one side of its top stands higher.)
@@ -634,6 +635,37 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                     top,
                     sweep: d.more.sweep.max(0.0),
                     square: d.more.sweep_square,
+                    coil: (d.more.climb != 0.0 && d.more.sweep > 0.0 && d.outline.len() >= 2).then(|| {
+                        let size = bp.view_size(view);
+                        let points: Vec<[f32; 2]> =
+                            d.outline.iter().map(|p| [p[0] * size[0], p[1] * size[1]]).collect();
+                        let n = points.len();
+                        let lengths: Vec<f32> = (0..n)
+                            .map(|s| {
+                                let (a, b) = (points[s], points[(s + 1) % n]);
+                                ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt()
+                            })
+                            .collect();
+                        let whole: f32 = lengths.iter().sum::<f32>().max(1e-6);
+                        let mut along = vec![0.0f32; na * nb];
+                        for (index, slot) in along.iter_mut().enumerate() {
+                            let at = [origin[0] + (index % na) as f32 * cell, origin[1] + (index / na) as f32 * cell];
+                            let (mut best, mut before) = (f32::MAX, 0.0);
+                            for s in 0..n {
+                                let (a, b) = (points[s], points[(s + 1) % n]);
+                                let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                                let t = (((at[0] - a[0]) * dx + (at[1] - a[1]) * dy) / lengths[s].powi(2).max(1e-9))
+                                    .clamp(0.0, 1.0);
+                                let d2 = (a[0] + dx * t - at[0]).powi(2) + (a[1] + dy * t - at[1]).powi(2);
+                                if d2 < best {
+                                    best = d2;
+                                    *slot = (before + lengths[s] * t) / whole;
+                                }
+                                before += lengths[s];
+                            }
+                        }
+                        (along, d.more.climb, (d.more.turns.round() as usize).clamp(1, 60))
+                    }),
                     profile: (d.more.profile.len() >= 3 && d.more.sweep > 0.0).then(|| {
                         let tall = if d.more.sweep_tall > 0.0 { d.more.sweep_tall } else { d.more.sweep };
                         let step = d.more.sweep.min(tall) / 24.0;
@@ -852,6 +884,22 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                                 // a groove when it lies in the face.
                                 if extra.sweep > 0.0 {
                                     let (wide, tall) = (extra.sweep / 2.0, extra.tall / 2.0);
+                                    // Climbing: the turn of the bar nearest
+                                    // in height to this node.
+                                    let raise = &match &extra.coil {
+                                        Some((along, climb, turns)) => {
+                                            let t = along[match view {
+                                                View::Front => k * nx + i,
+                                                View::Top => j * nx + i,
+                                                View::Side => k * ny + j,
+                                            }];
+                                            let turn = ((beyond - raise) / climb - t)
+                                                .round()
+                                                .clamp(0.0, (*turns - 1) as f32);
+                                            raise + climb * (t + turn)
+                                        }
+                                        None => *raise,
+                                    };
                                     let boxed = (straight.abs() - wide).max((beyond - raise).abs() - tall);
                                     let bar = if let Some((profile, step, pad)) = &extra.profile {
                                         // Its own cross-section, looked up
@@ -1077,6 +1125,9 @@ struct Extra {
     /// The cross-section of the swept bar on a small grid of its own:
     /// with its step and the room around it.
     profile: Option<(Field2, f32, f32)>,
+    /// A climbing bar: how far along the outline (0..1) each node of the
+    /// drawing's grid is, mm climbed per turn, and the number of turns.
+    coil: Option<(Vec<f32>, f32, usize)>,
     /// How high the swept bar is (`sweep` is its width).
     tall: f32,
     /// The swept bar is square.

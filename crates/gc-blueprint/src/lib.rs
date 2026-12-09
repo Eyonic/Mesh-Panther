@@ -293,6 +293,13 @@ pub struct More {
     /// its height (from low to high). Empty: round or square.
     #[serde(default)]
     pub profile: Vec<Point>,
+    /// The bar of a sweep climbs this many mm for every time round the
+    /// outline (a screw thread, a spring, a spiral ramp)...
+    #[serde(default)]
+    pub climb: f32,
+    /// ...and goes round this many times (nothing: once).
+    #[serde(default)]
+    pub turns: f32,
     /// The bar of a sweep is square instead of round.
     #[serde(default)]
     pub sweep_square: bool,

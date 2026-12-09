@@ -161,6 +161,13 @@ impl Maker {
         self
     }
 
+    /// A bar that climbs `rise` mm a turn, for `turns` turns.
+    fn climb(&mut self, rise: f32, turns: f32) -> &mut Self {
+        let more = &mut self.0.selected_detail_mut().expect("a bar is selected").more;
+        (more.climb, more.turns) = (rise, turns);
+        self
+    }
+
     /// A bar that is higher (or flatter) than it is thick.
     fn tall(&mut self, high: f32) -> &mut Self {
         self.0.selected_detail_mut().expect("a bar is selected").more.sweep_tall = high;
@@ -281,7 +288,7 @@ impl Maker {
 }
 
 /// The names of the examples, easiest first.
-pub const NAMES: [&str; 115] = [
+pub const NAMES: [&str; 117] = [
     "key tag",
     "washer",
     "coaster",
@@ -397,6 +404,8 @@ pub const NAMES: [&str; 115] = [
     "pen rest",
     "roof vent",
     "cookie cutter",
+    "bolt",
+    "spring",
 ];
 
 /// The example with that name.
@@ -2519,6 +2528,28 @@ pub fn make(name: &str) -> Option<Session> {
             .bar(2.4)
             .tall(18.0)
             .section(&[[0.0, 0.0], [1.0, 0.0], [0.6, 1.0], [0.4, 1.0]])
+            .done(),
+        // A hexagon head with a 16 mm shank and a thread around it: a
+        // pointed bar that climbs 4 mm a turn, seven times round.
+        "bolt" => Maker::new(name, 30.0, 30.0, 8.0)
+            .outside(Basic::Hexagon)
+            .circle([15.0, 15.0], 16.0)
+            .depth(34.0, false)
+            .circle([15.0, 15.0], 16.0)
+            .depth(3.0, false)
+            .bar(3.0)
+            .tall(3.0)
+            .section(&[[0.0, 0.0], [1.0, 0.5], [0.0, 1.0]])
+            .climb(4.0, 7.0)
+            .done(),
+        // Nothing but a round bar that climbs: six turns of 3 mm wire on
+        // a thin foot.
+        "spring" => Maker::new(name, 34.0, 34.0, 1.0)
+            .outside(Basic::Circle)
+            .circle([17.0, 17.0], 26.0)
+            .depth(1.5, false)
+            .bar(3.0)
+            .climb(7.0, 6.0)
             .done(),
         _ => return None,
     };

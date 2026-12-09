@@ -3031,6 +3031,28 @@ impl App {
                                                 .on_hover_text("How high the bar is, when that is not the same as its thickness: a flat band, or a thin wall standing along the line. Nothing: as high as it is thick.");
                                             });
                                             ui.end_row();
+                                            ui.label("Climbs")
+                                                .on_hover_text("The bar climbs this many mm every time it goes round the line, for this many turns: a screw thread, a spring, a spiral ramp");
+                                            ui.horizontal(|ui| {
+                                                ui.add(
+                                                    egui::DragValue::new(&mut more.climb)
+                                                        .speed(0.1)
+                                                        .range(0.0..=200.0)
+                                                        .suffix(" mm a turn")
+                                                        .max_decimals(1),
+                                                );
+                                                if more.climb > 0.0 {
+                                                    more.turns = more.turns.max(1.0);
+                                                    ui.add(
+                                                        egui::DragValue::new(&mut more.turns)
+                                                            .speed(0.05)
+                                                            .range(1.0..=60.0)
+                                                            .suffix(" turns")
+                                                            .max_decimals(0),
+                                                    );
+                                                }
+                                            });
+                                            ui.end_row();
                                             ui.label("Its cross-section")
                                                 .on_hover_text("The shape of the bar when cut through: from the inside of the line (left) to the outside, and from low to high. A triangle gives a ridge or a knife edge, a half-round shape a bead.");
                                             ui.vertical(|ui| {

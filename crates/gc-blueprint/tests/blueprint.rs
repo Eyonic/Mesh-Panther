@@ -768,6 +768,14 @@ fn the_less_common_options_of_a_detail() {
     .volume()
         - plain;
     assert!((edge - 301.0).abs() < 45.0, "{edge}");
+    // A spring: a 3 mm round bar along the circle that climbs 6 mm a turn
+    // for 3 turns stands 3 + 18 + 1.5 mm above the face and holds three
+    // rings' worth of bar (pi 1.5^2 x 2 pi 8 each).
+    let spring = with(3.0, More { sweep: 3.0, climb: 6.0, turns: 3.0, ..Default::default() });
+    let top = spring.bounds().unwrap().1[2];
+    assert!((top - 10.0 - 22.5).abs() < 0.8, "{top}");
+    let coil = spring.volume() - plain;
+    assert!((coil - 3.0 * 355.0).abs() < 3.0 * 355.0 * 0.15, "{coil}");
     // A sweep: a 4 mm bar along the circle, half sunk in the face: half a ring.
     let bar = with(0.5, More { sweep: 4.0, ..Default::default() }).volume() - plain;
     assert!(bar > 0.4 * 632.0 && bar < 0.75 * 632.0, "{bar}");
