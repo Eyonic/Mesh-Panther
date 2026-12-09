@@ -167,6 +167,13 @@ With two shapes selected the panel also has **Line the second up with
 the first**: left, middle, right, bottom, level, top. The second shape
 you picked moves so that side (or its middle) is in line with the first.
 
+**Several shapes at once.** With the pointer, pull a box around two or
+more whole shapes: they are selected together (thick lines). Drag one to
+move them all, or use the arrow keys; Delete removes them. The panel
+lines them up (left, middle, right, bottom, level, top) and, for three or
+more, gives them the same room between them across or up and down (the
+outermost two stay). Esc lets go of them.
+
 **Grow it** in the panel of a selected shape makes it wider all round by
 the millimetres you type (less than 0: narrower) and rounds its outer
 corners by as much: for a lid that fits around something, or a hole with

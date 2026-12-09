@@ -321,6 +321,11 @@ pub struct Session {
     selected: Option<PointRef>,
     /// Several points selected together (with a box or Shift-click).
     multi: Vec<PointRef>,
+    /// Several whole shapes selected together (by a box pulled around
+    /// them): the drawing they are in and which of its outlines.
+    group: (View, Vec<usize>),
+    /// The group being moved, with the last mouse position.
+    drag_group: Option<[f32; 2]>,
     /// A selection box being dragged, from where it started on screen.
     band: Option<(View, egui::Pos2)>,
     /// The selected points being moved together, with the last mouse position.
@@ -470,6 +475,8 @@ impl Session {
             drag_whole: None,
             multi: Vec::new(),
             second: None,
+            group: (View::Top, Vec::new()),
+            drag_group: None,
             band: None,
             drag_multi: None,
             brush: BrushMode::Off,
@@ -1156,7 +1163,99 @@ impl Session {
     }
 
     /// Move the selected outline by millimetres (it stays inside the drawing).
+    /// Move the shapes of the group together, by a part of the drawing;
+    /// they stop together at the edge of the paper.
+    fn shift_group(&mut self, by: [f32; 2]) {
+        let (view, group) = self.group.clone();
+        let loops = all_loops(&self.bp, view).loops;
+        let (mut dx, mut dy) = (by[0], by[1]);
+        for q in group.iter().filter_map(|&l| loops.get(l)).flatten() {
+            dx = dx.clamp(-q[0], 1.0 - q[0]);
+            dy = dy.clamp(-q[1], 1.0 - q[1]);
+        }
+        for &l in &group {
+            if let Some(points) = loop_mut(&mut self.bp, view, l) {
+                for q in points.iter_mut() {
+                    *q = [q[0] + dx, q[1] + dy];
+                }
+            }
+        }
+    }
+
+    /// The low side, middle and high side of each shape of the group,
+    /// across (`k` 0) or up and down (1), as parts of the drawing.
+    fn group_spans(&self, k: usize) -> Vec<(usize, [f32; 3])> {
+        let loops = all_loops(&self.bp, self.group.0).loops;
+        self.group
+            .1
+            .iter()
+            .filter_map(|&l| {
+                let (lo, hi) = loops.get(l)?.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min(p[k]), hi.max(p[k])));
+                Some((l, [lo, (lo + hi) / 2.0, hi]))
+            })
+            .collect()
+    }
+
+    /// Line the shapes of the group up: their low sides (`which` 0),
+    /// middles (1) or high sides (2) in one line, that of the group.
+    fn align_group(&mut self, k: usize, which: usize) {
+        let spans = self.group_spans(k);
+        let (lo, hi) = spans.iter().fold((f32::MAX, f32::MIN), |(lo, hi), s| (lo.min(s.1[0]), hi.max(s.1[2])));
+        let goal = [lo, (lo + hi) / 2.0, hi][which];
+        self.checkpoint();
+        let view = self.group.0;
+        for (l, span) in spans {
+            if let Some(points) = loop_mut(&mut self.bp, view, l) {
+                for q in points.iter_mut() {
+                    q[k] += goal - span[which];
+                }
+            }
+        }
+    }
+
+    /// The same room between each shape of the group and the next; the
+    /// two outermost stay where they are.
+    fn space_group(&mut self, k: usize) {
+        let mut spans = self.group_spans(k);
+        if spans.len() < 3 {
+            return;
+        }
+        spans.sort_by(|a, b| a.1[1].total_cmp(&b.1[1]));
+        let (from, to) = (spans[0].1[0], spans[spans.len() - 1].1[2]);
+        let taken: f32 = spans.iter().map(|s| s.1[2] - s.1[0]).sum();
+        let room = (to - from - taken) / (spans.len() - 1) as f32;
+        self.checkpoint();
+        let view = self.group.0;
+        let mut at = from;
+        for (l, span) in spans {
+            if let Some(points) = loop_mut(&mut self.bp, view, l) {
+                for q in points.iter_mut() {
+                    q[k] += at - span[0];
+                }
+            }
+            at += span[2] - span[0] + room;
+        }
+    }
+
+    /// Delete every shape of the group.
+    fn delete_group(&mut self) {
+        let view = self.group.0;
+        let mut group = std::mem::take(&mut self.group.1);
+        self.checkpoint();
+        group.sort_unstable_by(|a, b| b.cmp(a));
+        for l in group {
+            self.outline = Some((view, l));
+            self.delete_outline();
+        }
+    }
+
     fn nudge(&mut self, delta: [f32; 2]) -> bool {
+        if self.group.1.len() > 1 {
+            let size = self.bp.view_size(self.group.0);
+            self.checkpoint();
+            self.shift_group([delta[0] / size[0], delta[1] / size[1]]);
+            return true;
+        }
         let Some((view, l)) = self.outline else {
             return false;
         };
@@ -3536,9 +3635,12 @@ impl App {
             }
         } else if pressed(egui::Key::Escape) {
             session.multi.clear();
+            session.group.1.clear();
             session.selected = None;
         } else if pressed(egui::Key::Delete) || pressed(egui::Key::Backspace) {
-            if session.multi.len() > 1 {
+            if session.group.1.len() > 1 {
+                session.delete_group();
+            } else if session.multi.len() > 1 {
                 session.checkpoint();
                 session.remove_selected_points();
             } else if let Some(point) = session.selected {
@@ -4697,6 +4799,47 @@ impl App {
             });
         }
 
+        if session.group.1.len() > 1 && selected_only {
+            ui.add_space(10.0);
+            ui.separator();
+            ui.strong(format!("{} shapes selected", session.group.1.len()));
+            ui.weak("Drag one of them to move them all; the arrow keys move them 1 mm.");
+            ui.label("Line them up");
+            ui.horizontal_wrapped(|ui| {
+                for (label, k, which, tip) in [
+                    ("left", 0, 0, "Their left sides in one line"),
+                    ("middle", 0, 1, "One above the other"),
+                    ("right", 0, 2, "Their right sides in one line"),
+                    ("bottom", 1, 0, "Their bottoms in one line"),
+                    ("level", 1, 1, "Side by side at one height"),
+                    ("top", 1, 2, "Their tops in one line"),
+                ] {
+                    if ui.button(label).on_hover_text(tip).clicked() {
+                        session.align_group(k, which);
+                    }
+                }
+            });
+            if session.group.1.len() > 2 {
+                ui.label("The same room between them");
+                ui.horizontal(|ui| {
+                    if ui.button("across").on_hover_text("The outermost two stay; the others are spread evenly between them, left to right").clicked() {
+                        session.space_group(0);
+                    }
+                    if ui.button("up and down").on_hover_text("The outermost two stay; the others are spread evenly between them, bottom to top").clicked() {
+                        session.space_group(1);
+                    }
+                });
+            }
+            ui.horizontal(|ui| {
+                if icons::button(ui, "Delete these shapes").on_hover_text("Or press Delete").clicked() {
+                    session.delete_group();
+                }
+                if icons::button(ui, "Deselect").on_hover_text("Or press Esc").clicked() {
+                    session.group.1.clear();
+                }
+            });
+        }
+
         // Measurements, like dimensions in a CAD sketch.
         let things = session.picked();
         if selected_only {
@@ -5341,7 +5484,7 @@ impl App {
             (
                 s.panel_open,
                 s.step,
-                s.outline.is_some() || s.selected.is_some() || s.multi.len() > 1,
+                s.outline.is_some() || s.selected.is_some() || s.multi.len() > 1 || s.group.1.len() > 1,
             )
         });
         if let Some(session) = &mut self.blueprint {
@@ -6355,8 +6498,23 @@ impl App {
                     })
             });
         let adding = ui.input(|i| i.modifiers.shift || i.modifiers.command);
+        // (The group belongs to one drawing, and to shapes that are still there.)
+        if session.group.0 != view {
+            session.group = (view, Vec::new());
+        }
+        session.group.1.retain(|&l| l > 0 && l < shape_now.loops.len());
+        let in_group = session.group.1.len() > 1 && hover_inside.is_some_and(|l| session.group.1.contains(&l));
         if placing.is_none() && !measuring && !penning && !curving && !texting && !panning && (response.drag_started() || response.clicked()) {
-            if let Some((l, i)) = hover_handle.filter(|h| (CORNER..CENTRE).contains(&h.1)) {
+            let moving = in_group && response.drag_started();
+            if !moving {
+                session.group.1.clear();
+            }
+            if moving {
+                // One of several selected shapes: they all move.
+                session.checkpoint();
+                let start = ui.input(|i| i.pointer.press_origin()).or(pointer);
+                session.drag_group = start.map(from_screen);
+            } else if let Some((l, i)) = hover_handle.filter(|h| (CORNER..CENTRE).contains(&h.1)) {
                 // A corner, a roundness ring or a resize handle.
                 session.multi.clear();
                 session.selected = None;
@@ -6507,6 +6665,24 @@ impl App {
                             }
                         }
                     }
+                    // Whole shapes inside the box: selected as shapes.
+                    let whole: Vec<usize> = shape_now
+                        .loops
+                        .iter()
+                        .enumerate()
+                        .skip(1)
+                        .filter(|(_, outline)| outline.iter().all(|p| band.contains(to_screen(*p))))
+                        .map(|(l, _)| l)
+                        .collect();
+                    if whole.len() > 1 {
+                        session.multi.clear();
+                        session.selected = None;
+                        session.outline = None;
+                        session.second = None;
+                        session.group = (view, whole);
+                    } else if let ([only], true) = (&whole[..], session.multi.is_empty()) {
+                        session.outline = Some((view, *only));
+                    }
                     if let [only] = session.multi[..] {
                         session.selected = Some(only);
                         session.outline = Some((only.0, only.1));
@@ -6538,6 +6714,17 @@ impl App {
             session.band = None;
             session.drag_multi = None;
         }
+        if let (Some(last), Some(at)) = (session.drag_group, response.interact_pointer_pos()) {
+            if response.dragged() {
+                let now = from_screen(at);
+                session.shift_group([now[0] - last[0], now[1] - last[1]]);
+                session.drag_group = Some(now);
+            }
+        }
+        if response.drag_stopped() {
+            session.drag_group = None;
+        }
+
         if let (Some((v, l, i)), Some(at)) = (session.drag, response.interact_pointer_pos()) {
             if v == view && response.dragged() {
                 if i >= CENTRE {
@@ -6934,7 +7121,7 @@ impl App {
             }
             let points: Vec<egui::Pos2> = outline.iter().map(|p| to_screen(*p)).collect();
             let chosen = session.outline == Some((view, l));
-            let stroke = if chosen {
+            let stroke = if chosen || (session.group.0 == view && session.group.1.contains(&l)) {
                 egui::Stroke::new(3.5, stroke.color)
             } else {
                 stroke
