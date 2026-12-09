@@ -2100,7 +2100,7 @@ impl App {
                 // (Above the picture of the part, which is painted later.)
                 let painter = ui
                     .ctx()
-                    .layer_painter(egui::LayerId::new(egui::Order::Foreground, ui.id().with("draw on part")));
+                    .layer_painter(egui::LayerId::new(egui::Order::Foreground, ui.scope_id().with("draw on part")));
                 painter.add(egui::Shape::closed_line(points, stroke));
                 let text = format!("{:.1} × {:.1} mm", hi[0] - lo[0], hi[1] - lo[1]);
                 if let Some(now) = now {
