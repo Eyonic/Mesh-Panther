@@ -66,9 +66,9 @@ fn script(actions: &[String]) -> Result<Vec<Vec<egui::Event>>, String> {
         let number = |t: &str| t.parse::<f32>().map_err(|_| format!("--mouse: {text} is not X,Y"));
         Ok(egui::pos2(number(x)?, number(y)?))
     };
-    let button = |pos, pressed| egui::Event::PointerButton {
+    let button_of = |which, pos, pressed| egui::Event::PointerButton {
         pos,
-        button: egui::PointerButton::Primary,
+        button: which,
         pressed,
         modifiers: egui::Modifiers::NONE,
     };
@@ -127,6 +127,12 @@ fn script(actions: &[String]) -> Result<Vec<Vec<egui::Event>>, String> {
                 Some(rest) => (rest, true),
                 None => (action.as_str(), false),
             };
+            // (Beginning with "%": with the middle button.)
+            let (action, which) = match action.strip_prefix('%') {
+                Some(rest) => (rest, egui::PointerButton::Middle),
+                None => (action, egui::PointerButton::Primary),
+            };
+            let button = |pos, pressed| button_of(which, pos, pressed);
             let (from, to) = match action.split_once('>') {
                 Some((a, b)) => (point(a)?, point(b)?),
                 None => (point(action)?, point(action)?),

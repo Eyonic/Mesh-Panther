@@ -5380,6 +5380,8 @@ impl App {
         // The wheel zooms in on the place under the mouse; the middle
         // button (or the space bar held) drags the paper; Ctrl+0 fits it.
         let home = rect.center() + egui::vec2(38.0, 0.0);
+        // (While the paper is being dragged, nothing on it is touched.)
+        let mut panning = false;
         if ui.rect_contains_pointer(rect) {
             let (wheel, pinch, at, moved, middle, space, fit) = ui.input(|i| {
                 (
@@ -5404,6 +5406,7 @@ impl App {
             }
             if middle || space {
                 session.pan += moved;
+                panning = true;
             }
             if fit || session.zoom <= 1.0 {
                 (session.zoom, session.pan) = (1.0, egui::Vec2::ZERO);
@@ -5922,7 +5925,7 @@ impl App {
             session.measure.clear();
         }
         let raw_pointer = pointer;
-        let pointer = if brushing || placing.is_some() || measuring || penning || curving || texting {
+        let pointer = if brushing || placing.is_some() || measuring || penning || curving || texting || panning {
             None
         } else if response.drag_started() {
             // A drag takes hold of what was under the mouse when it was
@@ -6197,7 +6200,7 @@ impl App {
                     })
             });
         let adding = ui.input(|i| i.modifiers.shift || i.modifiers.command);
-        if placing.is_none() && !measuring && !penning && !curving && !texting && (response.drag_started() || response.clicked()) {
+        if placing.is_none() && !measuring && !penning && !curving && !texting && !panning && (response.drag_started() || response.clicked()) {
             if let Some((l, i)) = hover_handle.filter(|h| (CORNER..CENTRE).contains(&h.1)) {
                 // A corner, a roundness ring or a resize handle.
                 session.multi.clear();
