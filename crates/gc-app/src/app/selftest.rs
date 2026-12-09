@@ -135,6 +135,18 @@ fn script(actions: &[String]) -> Result<Vec<Vec<egui::Event>>, String> {
                 Some(rest) => (rest, egui::PointerButton::Middle),
                 None => (action, egui::PointerButton::Primary),
             };
+            // (Beginning with "_": with the space bar held.)
+            let (action, space) = match action.strip_prefix('_') {
+                Some(rest) => (rest, true),
+                None => (action, false),
+            };
+            let space_key = |pressed| egui::Event::Key {
+                key: egui::Key::Space,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            };
             // (Beginning with "+": with Shift held.)
             let (action, shift) = match action.strip_prefix('+') {
                 Some(rest) => (rest, true),
@@ -154,6 +166,9 @@ fn script(actions: &[String]) -> Result<Vec<Vec<egui::Event>>, String> {
             if shift {
                 frames.push(vec![egui::Event::ModifiersChanged(egui::Modifiers::SHIFT)]);
             }
+            if space {
+                frames.push(vec![space_key(true)]);
+            }
             frames.push(Vec::new());
             frames.push(vec![button(from, true)]);
             if from != to {
@@ -167,6 +182,9 @@ fn script(actions: &[String]) -> Result<Vec<Vec<egui::Event>>, String> {
             if shift {
                 frames.push(Vec::new());
                 frames.push(vec![egui::Event::ModifiersChanged(egui::Modifiers::NONE)]);
+            }
+            if space {
+                frames.push(vec![space_key(false)]);
             }
         }
         // A few quiet frames, for the window to settle.
