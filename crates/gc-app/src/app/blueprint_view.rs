@@ -7806,6 +7806,21 @@ mod tests {
         assert!(sharp_near(&mesh, glam::Vec3::new(20.0, 15.0, 20.0), 3.0).is_empty());
     }
 
+    /// (How long the ruler's mark takes on a big, finely built part.)
+    #[test]
+    fn the_ruler_mark_is_quick_on_a_big_part() {
+        let bp = Blueprint { width: 200.0, depth: 200.0, height: 200.0, ..Blueprint::default() };
+        let mut session = Session::new(bp.clone(), "block".to_string());
+        session.mesh = gc_blueprint::build(&bp, gc_blueprint::auto_cell(&bp));
+        let bed = crate::app::Bed { min: [0.0, 0.0], max: [200.0, 200.0], height: 250.0 };
+        let began = std::time::Instant::now();
+        let (hit, _) = ray_hit(&session, &bed, glam::Vec3::new(199.0, -50.0, 199.0), glam::Vec3::Y).unwrap();
+        let found = sharp_near(&session.mesh, hit, 12.0);
+        let took = began.elapsed();
+        eprintln!("{} triangles, {} sharp points, {:?}", session.mesh.triangles.len(), found.len(), took);
+        assert!(took.as_millis() < 250, "{took:?}");
+    }
+
     #[test]
     fn a_click_lands_on_what_look_inside_shows() {
         let bp = Blueprint { width: 40.0, depth: 30.0, height: 20.0, ..Blueprint::default() };
