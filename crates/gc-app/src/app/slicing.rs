@@ -277,6 +277,7 @@ pub fn slice_own(stl: &[u8], out: &Path, s: SliceSettings, bed: Bed, tail: &str)
         first_layer: s.layer as f64,
         supports: s.supports,
         iron: s.iron,
+        solid_below: number("solid_infill_below_area", base.solid_below).clamp(0.0, 1000.0),
         layer_seconds: number("slowdown_below_layer_time", base.layer_seconds).clamp(0.0, 60.0),
         pattern: [gc_slice::Pattern::Lines, gc_slice::Pattern::Grid, gc_slice::Pattern::Triangles, gc_slice::Pattern::Gyroid]
             [(s.pattern as usize).min(3)],

@@ -356,10 +356,8 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             for k in 0..s.walls {
                 let room = if k == 0 { island.clone() } else { grown(&island, -(w / 2.0 + (k as f64 - 0.5) * sp)) };
                 let walled = grown(&grown(&island, -(w * 0.95 + k as f64 * sp)), w * 0.95 + 0.02);
-                for thin in opened(&without(&room, &walled), 0.08) {
-                    if let Some((points, width)) = middle_of(&vec![thin]) {
-                        mine.push(Path { kind: Kind::Thin, points, closed: false, slow: Vec::new(), width: width.clamp(0.2, w * 1.7) });
-                    }
+                for (points, closed, width) in middles(&opened(&without(&room, &walled), 0.08)) {
+                    mine.push(Path { kind: Kind::Thin, points, closed, slow: Vec::new(), width: width.clamp(0.2, w * 1.7) });
                 }
             }
             by_island.push((island, mine));
@@ -394,8 +392,10 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         if i > 0 && !solid.is_empty() {
             // (Thin infill below carries no closed layer either: the first
             // one over it is laid as a bridge from wall to wall.)
-            let carried = if s.infill < 50.0 && heights[i].1 >= 0.15 { without(&outlines[i - 1], &open_below) } else { outlines[i - 1].clone() };
-            let in_air = opened(&without(&solid, &carried), w * 0.5);
+            let in_air = opened(&without(&solid, &outlines[i - 1]), w * 0.5);
+            // (Only where it is a real stretch of it, not a rim.)
+            let over_infill = if s.infill < 50.0 && heights[i].1 >= 0.15 { opened(&both(&solid, &open_below), w * 2.0) } else { Shapes::new() };
+            let in_air = either(&in_air, &over_infill);
             if area(&in_air) > 3.0 {
                 let bridge = both(&grown(&in_air, w * 3.0), &inner[i]);
                 solid = without(&solid, &bridge);
@@ -420,6 +420,14 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                 for points in fill::lines(&bridge, s.nozzle_hole + 0.05, across) {
                     fills.push(Path { kind: Kind::Bridge, points, closed: false, slow: Vec::new(), width: 0.0 });
                 }
+            }
+        }
+        // A small room of infill is not worth its few lines: closed too.
+        if !open.is_empty() {
+            let (small, big): (Shapes, Shapes) = open.iter().cloned().partition(|room| area(&vec![room.clone()]) < s.solid_below);
+            if !small.is_empty() {
+                solid = either(&solid, &small);
+                open = big;
             }
         }
         open_below = open.clone();
@@ -463,29 +471,57 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
     layers
 }
 
-/// The line down the middle of a thin strip, and how wide the strip is:
-/// it is shaved thinner until nothing is left, and the last sliver lies
-/// around its middle.
-fn middle_of(strip: &Shapes) -> Option<(Vec<P>, f64)> {
-    if area(strip) < 0.05 {
-        return None;
+/// The lines down the middle of thin strips, each with whether it runs
+/// round and how wide the strip is there.
+///
+/// The strips are shaved thinner step by step; what is gone after a step
+/// was that thin, and what was left of it just before lies around its
+/// middle.
+fn middles(strips: &Shapes) -> Vec<(Vec<P>, bool, f64)> {
+    let mut out = Vec::new();
+    if area(strips) < 0.05 {
+        return out;
     }
-    let (mut sliver, mut shaved) = (strip.clone(), 0.0);
-    loop {
-        let next = grown(&sliver, -0.04);
-        if next.is_empty() || area(&next) < 1e-4 {
+    const STEP: f64 = 0.04;
+    let (mut sliver, mut shaved) = (strips.clone(), 0.0);
+    for _ in 0..40 {
+        let next = grown(&sliver, -STEP);
+        // What does not come back when the rest is put back on.
+        let gone = if next.is_empty() { sliver.clone() } else { without(&sliver, &grown(&next, STEP * 1.5)) };
+        let width = shaved * 2.0 + STEP * 2.0;
+        for piece in gone {
+            let Some(ring) = piece.first() else {
+                continue;
+            };
+            if piece.len() > 1 {
+                // A ring: round along its outside (its inside is a hair away).
+                let long: f64 = (0..ring.len()).map(|k| dist(ring[k], ring[(k + 1) % ring.len()])).sum();
+                if long > 2.0 {
+                    out.push((fewer(ring, 0.01), true, width));
+                }
+            } else if let Some(line) = middle_of(ring) {
+                out.push((line, false, width));
+            }
+        }
+        if next.is_empty() {
             break;
         }
-        (sliver, shaved) = (next, shaved + 0.04);
+        (sliver, shaved) = (next, shaved + STEP);
     }
-    // The biggest piece of what is left, from its one end to its other:
-    // the two points furthest apart, and midway between its two sides.
-    let ring = sliver.iter().filter_map(|shape| shape.first()).max_by(|a, b| a.len().cmp(&b.len()))?;
+    out
+}
+
+/// The line down the middle of one sliver: from the one end to the other
+/// (the two points furthest apart), midway between its two sides.
+fn middle_of(ring: &[P]) -> Option<Vec<P>> {
     let n = ring.len();
+    if n < 3 {
+        return None;
+    }
     let far = |from: usize| (0..n).max_by(|&a, &b| dist(ring[from], ring[a]).total_cmp(&dist(ring[from], ring[b]))).unwrap_or(0);
     let a = far(far(0));
     let b = far(a);
-    if dist(ring[a], ring[b]) < 1.0 {
+    if dist(ring[a], ring[b]) < 0.8 {
         return None;
     }
     let side = |from: usize, to: usize| -> Vec<P> {
@@ -520,7 +556,7 @@ fn middle_of(strip: &Shapes) -> Option<(Vec<P>, f64)> {
             [(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0]
         })
         .collect();
-    Some((fewer_open(&line, 0.01), shaved * 2.0 + 0.08))
+    Some(fewer_open(&line, 0.01))
 }
 
 fn dist(a: P, b: P) -> f64 {

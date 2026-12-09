@@ -42,6 +42,8 @@ pub struct Settings {
     pub bottom: usize,
     /// Infill in percent.
     pub infill: f64,
+    /// A room of infill smaller than this many mm² is closed instead.
+    pub solid_below: f64,
     pub pattern: Pattern,
     pub skirt: bool,
     /// How far the skirt lies from the part, in mm.
@@ -95,6 +97,7 @@ impl Default for Settings {
             top: 5,
             bottom: 4,
             infill: 15.0,
+            solid_below: 70.0,
             pattern: Pattern::Lines,
             skirt: true,
             skirt_distance: 6.0,
