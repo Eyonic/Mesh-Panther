@@ -384,6 +384,12 @@ pub struct Session {
     /// A corner of a bump or pocket being dragged on the part in the 3D
     /// view: which shape, which corner, and where on the part it was.
     corner_on_part: Option<(usize, usize, glam::Vec3)>,
+    /// The solids of the other parts shown with this one, by file.
+    others: Vec<(String, Result<gc_blueprint::Mesh, String>)>,
+    /// For each of them: how much runs into this part, in mm3.
+    clash: Vec<Option<f32>>,
+    /// The window that lists them is open.
+    pub fit_open: bool,
     /// A corner (0) or handle end (1, -1) of a pen-drawn shape being pulled.
     curve_drag: Option<(usize, i8)>,
     /// The pen began on a face of the part in the 3D view: its near face?
@@ -454,6 +460,9 @@ impl Session {
             draw_on_part: None,
             pen: (View::Top, Vec::new()),
             pen_face: None,
+            others: Vec::new(),
+            clash: Vec::new(),
+            fit_open: false,
             curve_drag: None,
             move_on_part: None,
             corner_on_part: None,
@@ -2206,8 +2215,123 @@ impl App {
                     .map(|p| [p[0] + offset[0], p[1] + offset[1], p[2] + lift]),
             );
         }
+        // The other parts shown with it, in another colour.
+        session.clash.clear();
+        if !session.bp.with.is_empty() {
+            let own: Vec<[[f32; 3]; 3]> = (0..mesh.triangles.len()).map(|t| mesh.corners(t)).collect();
+            for other in &session.bp.with {
+                if !session.others.iter().any(|o| o.0 == other.file) {
+                    let solid = gc_blueprint::fit::load(Path::new(&other.file));
+                    session.others.push((other.file.clone(), solid));
+                }
+                let Some((_, Ok(solid))) = session.others.iter().find(|o| o.0 == other.file) else {
+                    session.clash.push(None);
+                    continue;
+                };
+                let placed = gc_blueprint::fit::placed(solid, other);
+                session.clash.push(Some(gc_blueprint::fit::overlap(&own, &placed)));
+                for t in placed {
+                    let [a, b, c] = t.map(glam::Vec3::from);
+                    let n = (b - a).cross(c - a).normalize_or_zero();
+                    let shade = (0.62 + 0.30 * n.z + 0.10 * n.x + 0.05 * n.y).clamp(0.2, 1.0);
+                    colors.push([(235.0 * shade) as u8, (150.0 * shade) as u8, (60.0 * shade) as u8, 255]);
+                    triangles.push(t.map(|p| [p[0] + offset[0], p[1] + offset[1], p[2] + lift]));
+                }
+            }
+        }
         self.renderer.set_mesh(&triangles, &colors);
         self.generation += 1;
+    }
+
+    /// Show another part's file with this one.
+    pub(super) fn fit_with(&mut self, path: &Path) {
+        let Some(session) = &mut self.blueprint else {
+            return;
+        };
+        let file = path.to_string_lossy().into_owned();
+        session.others.retain(|o| o.0 != file);
+        match gc_blueprint::fit::load(path) {
+            Ok(solid) => {
+                session.checkpoint();
+                session.others.push((file.clone(), Ok(solid)));
+                // Beside this part to begin with, a little apart.
+                let at = [session.bp.width + 5.0, 0.0, 0.0];
+                session.bp.with.push(gc_blueprint::Other { file, at, turn: 0.0, over: false });
+                session.fit_open = true;
+            }
+            Err(e) => self.error = Some(format!("Could not show {}: {e}", path.display())),
+        }
+    }
+
+    /// The window that lists the other parts shown with this one.
+    fn fit_window(&mut self, ctx: &egui::Context) {
+        let Some(session) = &mut self.blueprint else {
+            return;
+        };
+        if !session.fit_open {
+            return;
+        }
+        let mut open = true;
+        let mut add = false;
+        let mut remove = None;
+        let mut with = session.bp.with.clone();
+        egui::Window::new("Fits with")
+            .open(&mut open)
+            .resizable(false)
+            .default_pos([860.0, 90.0])
+            .show(ctx, |ui| {
+                ui.label("Other parts shown with this one (orange), to see how they go together. They are not printed with it.");
+                for (i, other) in with.iter_mut().enumerate() {
+                    ui.separator();
+                    let name = Path::new(&other.file).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    ui.horizontal(|ui| {
+                        ui.strong(name);
+                        if ui.small_button("remove").clicked() {
+                            remove = Some(i);
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        for (k, label) in ["right", "back", "up"].into_iter().enumerate() {
+                            ui.add(egui::DragValue::new(&mut other.at[k]).speed(0.1).suffix(" mm").prefix(format!("{label} ")))
+                                .on_hover_text("Where its lowest, leftmost, nearest corner is, measured from that corner of this part's block");
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.add(egui::DragValue::new(&mut other.turn).speed(1.0).suffix("°").prefix("turned "));
+                        ui.checkbox(&mut other.over, "upside down").on_hover_text("Turned over, like a lid");
+                    });
+                    match session.clash.get(i) {
+                        Some(Some(shared)) if *shared > 1.0 => {
+                            ui.colored_label(
+                                egui::Color32::from_rgb(230, 90, 70),
+                                format!("Runs into this part: {:.2} cm³ is in the same place", shared / 1000.0),
+                            );
+                        }
+                        Some(Some(_)) => {
+                            ui.label("Does not run into this part.");
+                        }
+                        _ => {
+                            ui.colored_label(egui::Color32::from_rgb(230, 90, 70), "Its file could not be read.");
+                        }
+                    }
+                }
+                ui.separator();
+                if ui.button("Add a part…").on_hover_text("A G-code file made here, or an STL or STEP file").clicked() {
+                    add = true;
+                }
+            });
+        if let Some(i) = remove {
+            with.remove(i);
+        }
+        if with != session.bp.with {
+            session.checkpoint();
+            session.bp.with = with;
+        }
+        session.fit_open = open;
+        if add {
+            self.dialog_purpose = DialogPurpose::FitWith;
+            self.file_dialog.pick_file();
+        }
     }
 
     /// A click on the part in the 3D view, as a ray in bed coordinates:
@@ -2928,6 +3052,12 @@ impl App {
             {
                 wanted = Some("stl");
             }
+            if icons::named(ui, "copy", "Fits with…")
+                .on_hover_text("Show another part with this one, to see how they go together and whether they run into each other")
+                .clicked()
+            {
+                wanted = Some("fit");
+            }
             if icons::named(ui, "drawing", "Drawing sheet…")
                 .on_hover_text("An A4 page with the front, side and top drawings, the main sizes and a table of the round holes (SVG: opens in a browser or Inkscape, to print or to hand to someone)")
                 .clicked()
@@ -2948,6 +3078,7 @@ impl App {
             self.camera.yaw += std::f32::consts::PI;
             self.camera.pitch = -self.camera.pitch;
         }
+        self.fit_window(&ctx);
         let name = self
             .blueprint
             .as_ref()
@@ -2966,6 +3097,11 @@ impl App {
                 self.dialog_purpose = DialogPurpose::BlueprintGcode;
                 self.file_dialog.config_mut().default_file_name = format!("{name}.gcode");
                 self.file_dialog.save_file();
+            }
+            Some("fit") => {
+                if let Some(session) = &mut self.blueprint {
+                    session.fit_open = !session.fit_open;
+                }
             }
             Some("sheet") => {
                 self.dialog_purpose = DialogPurpose::SaveStl;

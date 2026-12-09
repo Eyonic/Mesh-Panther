@@ -105,6 +105,7 @@ fn main() -> ExitCode {
                     },
                     stl: r.stl,
                     mouse: r.mouse,
+                    with: r.with,
                     turned: r.turned,
                     flat: r.flat,
                     width: r.width,

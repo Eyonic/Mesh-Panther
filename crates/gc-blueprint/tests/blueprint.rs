@@ -694,6 +694,26 @@ fn an_stl_is_brought_in_and_drilled() {
 }
 
 #[test]
+fn another_part_is_placed_and_what_runs_into_this_one_is_measured() {
+    use gc_blueprint::{fit, Other};
+    let block = |w: f32, d: f32, h: f32| build(&Blueprint { width: w, depth: d, height: h, ..Default::default() }, 0.5);
+    let own = block(40.0, 30.0, 10.0);
+    let own: Vec<[[f32; 3]; 3]> = (0..own.triangles.len()).map(|t| own.corners(t)).collect();
+    let lid = block(20.0, 10.0, 6.0);
+    let put = |at: [f32; 3], turn: f32, over: bool| fit::placed(&lid, &Other { file: String::new(), at, turn, over });
+    // Standing on top: nothing shared.
+    assert!(fit::overlap(&own, &put([10.0, 10.0, 10.0], 0.0, false)) < 1.0);
+    // Sunk 2 mm into the top: 20 x 10 x 2 = 400 mm3, also upside down.
+    for over in [false, true] {
+        let shared = fit::overlap(&own, &put([10.0, 10.0, 8.0], 0.0, over));
+        assert!((shared - 400.0).abs() < 25.0, "{shared}");
+    }
+    // A quarter turn: it takes 10 x 20, and hangs 5 mm over the back.
+    let shared = fit::overlap(&own, &put([10.0, 15.0, 8.0], 90.0, false));
+    assert!((shared - 10.0 * 15.0 * 2.0).abs() < 25.0, "{shared}");
+}
+
+#[test]
 fn a_drawing_sheet_shows_the_sizes_and_the_round_holes() {
     let mut bp = Blueprint { width: 80.0, depth: 50.0, height: 4.0, ..Default::default() };
     bp.top.loops.push(gc_blueprint::tidy::circle_at([20.0, 12.5], 2.5, [80.0, 50.0]));

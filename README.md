@@ -149,6 +149,17 @@ PrusaSlicer installed, and there is no STL import), the AI assistant,
 clicking faces and edges of the solid, section view, measuring, autosave,
 the webcam and the files stored on the printer.
 
+### Parts that go together
+
+**Fits with…** shows other parts with the one you are drawing, in
+orange: a lid on its box, a bolt in its hole. Add a part's file (G-code
+made from a drawing here, STL or STEP), then set where it sits (mm to
+the right, to the back and up, measured between the lowest, leftmost,
+nearest corners), turn it round, or turn it upside down like a lid. For
+each part the window says whether it runs into this one, and by how
+many cm³. The other parts are only shown: they are not saved as STL and
+not printed with it. Where they sit is kept in the file.
+
 ### A drawing sheet
 
 **Drawing sheet…** (next to Save as STL) saves an A4 page as an SVG

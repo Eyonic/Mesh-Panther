@@ -101,6 +101,8 @@ enum DialogPurpose {
     Photo(Option<gc_blueprint::View>),
     SaveStl,
     BlueprintGcode,
+    /// Another part's file, to show with the one being drawn.
+    FitWith,
     /// From the design screen: sliced G-code, an STL, or the design alone.
     DesignGcode,
     DesignStl,
@@ -1641,6 +1643,7 @@ impl App {
                     self.save_to(&path, ctx);
                 }
                 DialogPurpose::SaveStl => self.export_stl(&path),
+                DialogPurpose::FitWith => self.fit_with(&path),
                 DialogPurpose::BlueprintGcode => self.make_gcode(&path, ctx),
                 DialogPurpose::DesignGcode => self.design_make_gcode(&path, ctx),
                 DialogPurpose::DesignStl => self.design_export_stl(&path),

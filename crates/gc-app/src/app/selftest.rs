@@ -30,6 +30,8 @@ pub struct SelfTestOptions {
     pub printer: Option<u8>,
     /// In blueprint mode: save the solid here.
     pub stl: Option<PathBuf>,
+    /// In blueprint mode: other parts shown with it, as FILE@x,y,z[,turn[,over]].
+    pub with: Vec<String>,
     /// Mouse actions played in the window before the picture is taken.
     pub mouse: Vec<String>,
     pub turned: bool,
@@ -174,6 +176,13 @@ impl App {
         if self.design.is_some() {
             self.run_design_selftest(ctx);
             return;
+        }
+        // (Asked to show other parts with it: that is done in its drawing.)
+        if self.blueprint.is_none() && !self.selftest.as_ref().unwrap().opts.with.is_empty() {
+            if let Some(bp) = self.doc_blueprint.clone() {
+                self.enter_blueprint(super::blueprint_view::Session::new(bp, "part".into()));
+                return;
+            }
         }
         if self.blueprint.is_some() {
             self.run_blueprint_selftest(ctx);
@@ -387,6 +396,21 @@ impl App {
             let session = self.blueprint.as_mut().unwrap();
             session.resize(width, thickness);
             self.pending_fit = true;
+        }
+        if frames == 5 {
+            for word in self.selftest.as_ref().unwrap().opts.with.clone() {
+                let (file, place) = word.rsplit_once('@').unwrap_or((&word, ""));
+                self.fit_with(std::path::Path::new(file));
+                let numbers: Vec<f32> = place.split(',').filter_map(|n| n.parse().ok()).collect();
+                if let Some(other) = self.blueprint.as_mut().and_then(|s| s.bp.with.last_mut()) {
+                    for k in 0..3 {
+                        other.at[k] = numbers.get(k).copied().unwrap_or(other.at[k]);
+                    }
+                    other.turn = numbers.get(3).copied().unwrap_or(0.0);
+                    other.over = place.ends_with(",over");
+                }
+                self.pending_fit = true;
+            }
         }
         if frames == 5 && turned {
             let session = self.blueprint.as_mut().unwrap();

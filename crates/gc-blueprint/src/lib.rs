@@ -9,6 +9,7 @@
 mod embed;
 mod solid;
 pub mod corners;
+pub mod fit;
 pub mod import;
 pub mod sheet;
 pub mod tidy;
@@ -245,6 +246,26 @@ pub struct Blueprint {
     /// the handles of such a hole can be pulled later.
     #[serde(default)]
     pub curves: Vec<(View, Vec<[f32; 4]>)>,
+    /// Other parts shown with this one, to see how they go together.
+    /// They are not part of it: not saved as STL, not printed.
+    #[serde(default)]
+    pub with: Vec<Other>,
+}
+
+/// Another part shown with this one.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Other {
+    /// Its file: G-code with a drawing inside, STL or STEP.
+    pub file: String,
+    /// Where the lowest, leftmost, nearest corner of the room it takes
+    /// is, in mm from that corner of this part's block.
+    pub at: [f32; 3],
+    /// Turned round, in degrees, seen from above.
+    #[serde(default)]
+    pub turn: f32,
+    /// Turned upside down, like a lid.
+    #[serde(default)]
+    pub over: bool,
 }
 
 fn default_detail_view() -> View {
@@ -429,6 +450,7 @@ impl Default for Blueprint {
             shell: 0.0,
             shell_open: false,
             curves: Vec::new(),
+            with: Vec::new(),
         }
     }
 }
