@@ -7238,7 +7238,8 @@ impl App {
                 bp.resize_view(view, new, [side[0] == -1, side[1] == -1]);
                 session.bp = bp;
             } else if shaping.view == view && response.dragged() {
-                let u = from_screen(at);
+                // (Corners and sides land on round numbers too.)
+                let u = rounded(from_screen(at));
                 let new = shaping.pulled(
                     [u[0] * size[0], u[1] * size[1]],
                     even,
