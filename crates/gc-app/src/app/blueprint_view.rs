@@ -389,7 +389,9 @@ pub struct Session {
     /// Look inside: the front is cut away on screen up to this part of
     /// the depth. The part itself is not changed.
     cut: Option<f32>,
-    built_cut: Option<f32>,
+    /// From where: 0 the left side, 1 the front, 2 above.
+    cut_from: usize,
+    built_cut: Option<(f32, usize)>,
     /// The corners clicked so far with the pen, and in which drawing.
     pen: (View, Vec<([f32; 2], [f32; 2])>),
     /// A bump or pocket being dragged over the part in the 3D view: which,
@@ -497,6 +499,7 @@ impl Session {
             upto: None,
             built_upto: None,
             cut: None,
+            cut_from: 1,
             built_cut: None,
             draw_on_part: None,
             pen: (View::Top, Vec::new()),
@@ -2556,7 +2559,7 @@ impl App {
             .as_ref()
             .is_some_and(|(bp, c)| *bp == session.bp && *c == coarse)
             && session.built_upto == session.upto
-            && session.built_cut == session.cut
+            && session.built_cut == session.cut.map(|c| (c, session.cut_from))
         {
             return;
         }
@@ -2587,14 +2590,22 @@ impl App {
             None => gc_blueprint::build(&session.bp, cell),
         };
         session.built_upto = session.upto;
-        session.built_cut = session.cut;
+        session.built_cut = session.cut.map(|c| (c, session.cut_from));
         // Looking inside: what is shown has its front cut away.
         let opened = session.cut.map(|part| {
             let mut shown = session.bp.clone();
             if let Some(steps) = session.upto {
                 shown.details.truncate(steps);
             }
-            gc_blueprint::build_cut(&shown, cell, Some(part * shown.depth))
+            let axis = session.cut_from.min(2);
+            // (Measured over the whole part, bumps that stick out included.)
+            let (lo, hi) = session.mesh.bounds().map_or((0.0, 1.0), |(lo, hi)| (lo[axis], hi[axis]));
+            let cut = if axis == 2 {
+                (axis, hi - part * (hi - lo), true)
+            } else {
+                (axis, lo + part * (hi - lo), false)
+            };
+            gc_blueprint::build_cut(&shown, cell, Some(cut))
         });
         session.overhang = session.mesh.overhang_area();
         // Parts shown with it that are kept in place follow its changes.
@@ -3937,7 +3948,16 @@ impl App {
                 }
                 if let Some(cut) = &mut session.cut {
                     ui.add(egui::Slider::new(cut, 0.02..=0.98).show_value(false))
-                        .on_hover_text("How far the cut goes, from the front to the back");
+                        .on_hover_text("How far the cut goes");
+                    for (from, label, tip) in [
+                        (1, "front", "Cut away from the front towards the back"),
+                        (0, "side", "Cut away from the left side towards the right"),
+                        (2, "above", "Cut away from the top down"),
+                    ] {
+                        if ui.selectable_label(session.cut_from == from, label).on_hover_text(tip).clicked() {
+                            session.cut_from = from;
+                        }
+                    }
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

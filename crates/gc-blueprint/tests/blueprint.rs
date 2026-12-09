@@ -742,12 +742,17 @@ fn another_part_is_placed_and_what_runs_into_this_one_is_measured() {
 fn looking_inside_cuts_the_front_away() {
     let bp = Blueprint { width: 40.0, depth: 30.0, height: 20.0, ..Blueprint::default() };
     let whole = gc_blueprint::build(&bp, 0.5);
-    let cut = gc_blueprint::build_cut(&bp, 0.5, Some(12.0));
+    let cut = gc_blueprint::build_cut(&bp, 0.5, Some((1, 12.0, false)));
     let (lo, hi) = cut.bounds().unwrap();
     assert!((lo[1] - 12.0).abs() < 0.3 && (hi[1] - 30.0).abs() < 0.3, "{lo:?} {hi:?}");
     // What is left is a closed solid: 18 of the 30 mm.
     let part = cut.volume() / whole.volume();
     assert!((part - 0.6).abs() < 0.02, "{part}");
+    // From above: the top 5 of the 20 mm gone. From the side: the left 10 of 40.
+    let (_, hi) = gc_blueprint::build_cut(&bp, 0.5, Some((2, 15.0, true))).bounds().unwrap();
+    assert!((hi[2] - 15.0).abs() < 0.3, "{hi:?}");
+    let (lo, _) = gc_blueprint::build_cut(&bp, 0.5, Some((0, 10.0, false))).bounds().unwrap();
+    assert!((lo[0] - 10.0).abs() < 0.3, "{lo:?}");
 }
 
 #[test]

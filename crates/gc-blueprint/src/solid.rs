@@ -346,10 +346,11 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
     build_cut(bp, cell, None)
 }
 
-/// The solid with its front cut away, to look inside: everything nearer
-/// than `cut` mm from the front face (y below it) is left out, and the cut
-/// is closed. The part itself is `build`; this is only for showing.
-pub fn build_cut(bp: &Blueprint, cell: f32, cut: Option<f32>) -> Mesh {
+/// The solid with a part cut away, to look inside: along the axis (0 x,
+/// 1 y, 2 z) everything below so many mm is left out (above it, when the
+/// last is true), and the cut is closed. The part itself is `build`;
+/// this is only for showing.
+pub fn build_cut(bp: &Blueprint, cell: f32, cut: Option<(usize, f32, bool)>) -> Mesh {
     let mut bp = bp.clone();
     bp.sanitize();
     bp.details.retain(|d| !d.more.off);
@@ -1080,12 +1081,14 @@ pub fn build_cut(bp: &Blueprint, cell: f32, cut: Option<f32>) -> Mesh {
     if bp.shell > 0.0 {
         hollow(&mut field, [nx, ny, nz], bp.shell, bp.shell_open);
     }
-    if let Some(cut) = cut {
+    if let Some((axis, at, above)) = cut {
         for k in 0..nz {
             for j in 0..ny {
-                let before = cut - (origin[1] + j as f32 * cell);
-                for value in &mut field[(k * ny + j) * nx..(k * ny + j + 1) * nx] {
-                    *value = value.max(before);
+                for i in 0..nx {
+                    let along = origin[axis] + [i, j, k][axis] as f32 * cell;
+                    let away = if above { along - at } else { at - along };
+                    let value = &mut field[(k * ny + j) * nx + i];
+                    *value = value.max(away);
                 }
             }
         }

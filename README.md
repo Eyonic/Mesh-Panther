@@ -152,7 +152,8 @@ the webcam and the files stored on the printer.
 ### Looking inside
 
 "Look inside" in the top bar of the blueprint cuts the front of the part
-away on screen, with a slider for how far: pockets, walls, holes and
+away on screen (or its left side, or its top: "front", "side", "above"),
+with a slider for how far: pockets, walls, holes and
 hollow parts are seen from the inside. Only the picture changes; the part,
 its STL and its G-code stay whole.
 
