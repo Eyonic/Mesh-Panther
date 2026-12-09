@@ -149,6 +149,13 @@ PrusaSlicer installed, and there is no STL import), the AI assistant,
 clicking faces and edges of the solid,
 the webcam and the files stored on the printer.
 
+### Pulling a bump higher on the part
+
+A selected bump or pocket shows a yellow knob in its middle on the 3D
+part. Drag the knob away from the part to make a bump higher (or a pocket
+shallower), into it for the opposite; the height is shown next to it, in
+tenths of a millimetre. A bump stays a bump and a pocket a pocket.
+
 ### A ruler on the part
 
 With the Measure tool (M), click two places on the part in the 3D view:

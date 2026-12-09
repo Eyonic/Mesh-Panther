@@ -413,6 +413,10 @@ pub struct Session {
     /// A corner of a bump or pocket being dragged on the part in the 3D
     /// view: which shape, which corner, and where on the part it was.
     corner_on_part: Option<(usize, usize, glam::Vec3)>,
+    /// The height knob of a bump or pocket being dragged on the part: the
+    /// detail, its height when the drag began, where the drag began on
+    /// screen, and how far the mouse goes there for a millimetre outwards.
+    height_on_part: Option<(usize, f32, egui::Pos2, egui::Vec2)>,
     /// The solids of the other parts shown with this one, by file.
     others: Vec<(String, Result<gc_blueprint::Mesh, String>)>,
     /// For each of them: how much runs into this part, in mm3.
@@ -539,6 +543,7 @@ impl Session {
             curve_drag: None,
             move_on_part: None,
             corner_on_part: None,
+            height_on_part: None,
             mesh: Mesh::default(),
             slicing: None,
             slicer: find_slicer(),
@@ -3566,6 +3571,72 @@ impl App {
                         .collect()
                 })
                 .unwrap_or_default();
+            // A knob in the middle of the selected bump or pocket: drag it
+            // away from the part or into it to make the bump higher or
+            // the pocket deeper.
+            let knob: Option<(usize, egui::Pos2, egui::Vec2)> = chosen.and_then(|i| {
+                let d = &session.bp.details[i];
+                if d.raise == 0.0 || d.raise.abs() > 500.0 {
+                    return None;
+                }
+                let view = session.bp.face_of(d);
+                let near = d.faces().0;
+                let n = d.outline.len().max(1) as f32;
+                let middle = [d.outline.iter().map(|p| p[0]).sum::<f32>() / n, d.outline.iter().map(|p| p[1]).sum::<f32>() / n];
+                let at = on_part(session, &bed, view, near, middle);
+                let out = match view {
+                    View::Top => glam::Vec3::Z,
+                    View::Front => -glam::Vec3::Y,
+                    View::Side => glam::Vec3::X,
+                } * if near { 1.0 } else { -1.0 };
+                let (here, there) = (on_screen(at)?, on_screen(at + out * 10.0)?);
+                // (How far the mouse goes on screen for a millimetre outwards.)
+                let per_mm = (there - here) / 10.0;
+                (per_mm.length() > 0.05).then_some((i, here, per_mm))
+            });
+            if let Some((i, at, per_mm)) = knob {
+                let painter = ui
+                    .ctx()
+                    .layer_painter(egui::LayerId::new(egui::Order::Foreground, ui.scope_id().with("height knob")))
+                    .with_clip_rect(response.rect);
+                let hot = session.height_on_part.is_some()
+                    || ui.input(|i| i.pointer.hover_pos()).is_some_and(|h| h.distance(at) < 11.0);
+                let colour = egui::Color32::from_rgb(255, 210, 60);
+                let way = per_mm.normalized();
+                painter.line_segment([at - way * 14.0, at + way * 14.0], egui::Stroke::new(2.0, colour));
+                painter.circle(at, if hot { 7.5 } else { 5.5 }, colour, egui::Stroke::new(1.5, egui::Color32::BLACK));
+                if hot {
+                    let raise = session.bp.details[i].raise;
+                    let text = if raise > 0.0 { format!("{raise:.1} mm high") } else { format!("{:.1} mm deep", -raise) };
+                    let galley = painter.layout_no_wrap(text, egui::FontId::proportional(12.0), egui::Color32::WHITE);
+                    let frame = egui::Rect::from_min_size(at + egui::vec2(12.0, -22.0), galley.size() + egui::vec2(8.0, 4.0));
+                    painter.rect_filled(frame, 3.0, egui::Color32::from_black_alpha(200));
+                    painter.galley(frame.min + egui::vec2(4.0, 2.0), galley, egui::Color32::WHITE);
+                }
+            }
+            if response.drag_started_by(egui::PointerButton::Primary) {
+                session.height_on_part = None;
+                if let (Some((i, at, per_mm)), Some(from)) = (knob, pressed) {
+                    if at.distance(from) < 11.0 {
+                        session.checkpoint();
+                        session.height_on_part = Some((i, session.bp.details[i].raise, from, per_mm));
+                    }
+                }
+            }
+            if let Some((i, began, from, per_mm)) = session.height_on_part {
+                if !response.dragged_by(egui::PointerButton::Primary) || i >= session.bp.details.len() {
+                    session.height_on_part = None;
+                    return response.drag_stopped();
+                }
+                if let Some(now) = ui.input(|i| i.pointer.latest_pos()) {
+                    // In tenths of a millimetre; a bump stays a bump and a
+                    // pocket a pocket.
+                    let mm = (now - from).dot(per_mm) / per_mm.length_sq();
+                    let raise = ((began + mm) * 10.0).round() / 10.0;
+                    session.bp.details[i].raise = if began > 0.0 { raise.clamp(0.1, 500.0) } else { raise.clamp(-500.0, -0.1) };
+                }
+                return true;
+            }
             if !corners.is_empty() {
                 let painter = ui
                     .ctx()
