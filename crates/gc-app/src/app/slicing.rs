@@ -18,6 +18,9 @@ pub struct SliceSettings {
     pub supports: bool,
     /// Sliced by gcode-cad's own slicer, not by PrusaSlicer.
     pub own: bool,
+    /// The infill of its own slicer: 0 lines, 1 squares, 2 triangles,
+    /// 3 gyroid waves.
+    pub pattern: u8,
 }
 
 impl Default for SliceSettings {
@@ -29,6 +32,7 @@ impl Default for SliceSettings {
             bed: 60.0,
             supports: false,
             own: false,
+            pattern: 0,
         }
     }
 }
@@ -164,6 +168,7 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         bed: number("bed_temperature", d.bed),
         supports: profile_value(ini, "support_material") == Some("1"),
         own: false,
+        pattern: 0,
     }
 }
 
@@ -267,6 +272,8 @@ pub fn slice_own(stl: &[u8], out: &Path, s: SliceSettings, bed: Bed, tail: &str)
         layer: s.layer as f64,
         first_layer: s.layer as f64,
         supports: s.supports,
+        pattern: [gc_slice::Pattern::Lines, gc_slice::Pattern::Grid, gc_slice::Pattern::Triangles, gc_slice::Pattern::Gyroid]
+            [(s.pattern as usize).min(3)],
         nozzle_hole: number("nozzle_diameter", base.nozzle_hole).clamp(0.1, 1.5),
         bridge_speed: number("bridge_speed", base.bridge_speed).clamp(5.0, 200.0),
         brim: number("brim_width", 0.0).clamp(0.0, 30.0),
@@ -436,6 +443,17 @@ pub fn settings_ui(
     ui.checkbox(&mut s.own, "Use gcode-cad's own slicer (new)").on_hover_text(
         "Slices inside gcode-cad, without PrusaSlicer. New and not yet proven on a real print: walls, closed top and bottom, infill, bridges, supports, a skirt or brim. It uses the start and end G-code of your printer profile.",
     );
+    if s.own {
+        const NAMES: [&str; 4] = ["Lines", "Squares", "Triangles", "Gyroid waves"];
+        ui.horizontal(|ui| {
+            ui.label("Infill shape");
+            egui::ComboBox::from_id_salt("own-infill-shape").selected_text(NAMES[(s.pattern as usize).min(3)]).show_ui(ui, |ui| {
+                for (n, name) in NAMES.iter().enumerate() {
+                    ui.selectable_value(&mut s.pattern, n as u8, *name);
+                }
+            });
+        });
+    }
     if overhang > 15.0 && !s.supports {
         ui.colored_label(
             ui.visuals().warn_fg_color,

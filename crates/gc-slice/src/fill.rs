@@ -81,3 +81,119 @@ pub fn lines(shapes: &Shapes, room: f64, angle: f64) -> Vec<Vec<P>> {
     }
     out
 }
+
+/// Whether a point is inside a shape.
+pub fn inside(shapes: &Shapes, p: P) -> bool {
+    let mut inside = false;
+    for c in shapes.iter().flatten() {
+        for k in 0..c.len() {
+            let (a, b) = (c[k], c[(k + 1) % c.len()]);
+            if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) {
+                inside = !inside;
+            }
+        }
+    }
+    inside
+}
+
+/// Gyroid waves at height `z`, as much plastic as straight lines `room`
+/// mm apart, cut off at the edge of the shape.
+pub fn gyroid(shapes: &Shapes, room: f64, z: f64) -> Vec<Vec<P>> {
+    use i_overlay::core::fill_rule::FillRule;
+    use i_overlay::float::clip::FloatClip;
+    use i_overlay::string::clip::ClipRule;
+    use std::f64::consts::{PI, TAU};
+    if shapes.is_empty() || room <= 0.0 {
+        return Vec::new();
+    }
+    let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+    for p in shapes.iter().flatten().flatten() {
+        for a in 0..2 {
+            lo[a] = lo[a].min(p[a]);
+            hi[a] = hi[a].max(p[a]);
+        }
+    }
+    // One wave is this long; the surface is
+    // sin x cos y + sin y cos z + sin z cos x = 0, in waves.
+    let wave = room * 2.4;
+    let k = TAU / wave;
+    let zr = z * k;
+    // Where the waves stand steep they are followed along y, else along x.
+    let along_x = zr.cos().abs() >= zr.sin().abs();
+    let (u, v) = if along_x { (0, 1) } else { (1, 0) };
+    let step = wave / 24.0;
+    let count = ((hi[u] - lo[u]) / step).ceil() as usize + 1;
+    let mut waves: Vec<Vec<P>> = Vec::new();
+    for branch in 0..2 {
+        // One wave of this kind, then its copies a wave apart.
+        let mut across = Vec::with_capacity(count);
+        let mut last: Option<f64> = None;
+        for n in 0..count {
+            let a = (lo[u] + n as f64 * step) * k;
+            let (r, phase, to) = if along_x {
+                ((a.sin().powi(2) + zr.cos().powi(2)).sqrt(), a.sin().atan2(zr.cos()), -zr.sin() * a.cos())
+            } else {
+                ((a.cos().powi(2) + zr.sin().powi(2)).sqrt(), zr.sin().atan2(a.cos()), -a.sin() * zr.cos())
+            };
+            let turn = (to / r.max(1e-9)).clamp(-1.0, 1.0).asin();
+            let mut b = if branch == 0 { turn - phase } else { PI - turn - phase };
+            if let Some(last) = last {
+                b += ((last - b) / TAU).round() * TAU;
+            }
+            last = Some(b);
+            across.push(b / k);
+        }
+        let mid = across.iter().sum::<f64>() / across.len().max(1) as f64;
+        let first = ((lo[v] - wave - mid) / wave).floor() as i64;
+        let end = ((hi[v] + wave - mid) / wave).ceil() as i64;
+        for copy in first..=end {
+            waves.push(
+                across
+                    .iter()
+                    .enumerate()
+                    .map(|(n, b)| {
+                        let mut p = [0.0; 2];
+                        p[u] = lo[u] + n as f64 * step;
+                        p[v] = b + copy as f64 * wave;
+                        p
+                    })
+                    .collect(),
+            );
+        }
+    }
+    let cut = waves.clip_by(shapes, FillRule::EvenOdd, ClipRule { invert: false, boundary_included: false });
+    joined(cut).into_iter().filter(|run| run.len() >= 2).collect()
+}
+
+/// Pieces of line that end where another begins, made into one.
+fn joined(pieces: Vec<Vec<P>>) -> Vec<Vec<P>> {
+    use std::collections::HashMap;
+    let key = |p: P| [(p[0] * 1e4).round() as i64, (p[1] * 1e4).round() as i64];
+    let mut starts: HashMap<[i64; 2], Vec<usize>> = HashMap::new();
+    for (i, piece) in pieces.iter().enumerate() {
+        if let Some(first) = piece.first() {
+            starts.entry(key(*first)).or_default().push(i);
+        }
+    }
+    let ends: std::collections::HashSet<[i64; 2]> = pieces.iter().filter_map(|p| p.last().map(|l| key(*l))).collect();
+    let mut used = vec![false; pieces.len()];
+    let mut out = Vec::new();
+    // First the ones nothing leads up to, then what is left (rings).
+    let order: Vec<usize> = (0..pieces.len())
+        .filter(|&i| pieces[i].first().is_some_and(|f| !ends.contains(&key(*f))))
+        .chain(0..pieces.len())
+        .collect();
+    for i in order {
+        if used[i] || pieces[i].is_empty() {
+            continue;
+        }
+        used[i] = true;
+        let mut run = pieces[i].clone();
+        while let Some(next) = run.last().and_then(|l| starts.get(&key(*l))).and_then(|c| c.iter().copied().find(|&n| !used[n])) {
+            used[next] = true;
+            run.extend(pieces[next].iter().skip(1));
+        }
+        out.push(run);
+    }
+    out
+}

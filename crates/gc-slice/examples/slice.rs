@@ -1,4 +1,4 @@
-//! slice IN.stl OUT.gcode [infill%] [supports]
+//! slice IN.stl OUT.gcode [infill%] [supports|-] [lines|grid|triangles|gyroid] [open]
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let bytes = std::fs::read(&args[1]).expect("read the STL");
@@ -8,6 +8,15 @@ fn main() {
         settings.infill = infill;
     }
     settings.supports = args.get(4).is_some_and(|a| a == "supports");
+    settings.pattern = match args.get(5).map(String::as_str) {
+        Some("grid") => gc_slice::Pattern::Grid,
+        Some("triangles") => gc_slice::Pattern::Triangles,
+        Some("gyroid") => gc_slice::Pattern::Gyroid,
+        _ => gc_slice::Pattern::Lines,
+    };
+    if args.get(6).is_some() {
+        (settings.top, settings.bottom) = (0, 0);
+    }
     let began = std::time::Instant::now();
     let sliced = gc_slice::slice(&triangles, &settings).expect("sliced");
     std::fs::write(&args[2], &sliced.gcode).expect("write the G-code");

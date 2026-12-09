@@ -22,10 +22,9 @@ pub type Shapes = Vec<Vec<Vec<P>>>;
 /// What this slicer leaves out for now, in plain words.
 pub const NOT_YET: &[&str] = &[
     "walls thinner than one line",
-    "walls that lean far out are printed like any other",
-    "tree supports, and a closed roof on the supports",
+    "tree supports",
     "a raft",
-    "other infill patterns, ironing, variable layer height",
+    "ironing, variable layer height, more than one material",
 ];
 
 /// How to print.
@@ -43,6 +42,7 @@ pub struct Settings {
     pub bottom: usize,
     /// Infill in percent.
     pub infill: f64,
+    pub pattern: Pattern,
     pub skirt: bool,
     /// A brim this many mm wide around the first layer (0: none).
     pub brim: f64,
@@ -84,6 +84,7 @@ impl Default for Settings {
             top: 5,
             bottom: 4,
             infill: 15.0,
+            pattern: Pattern::Lines,
             skirt: true,
             brim: 0.0,
             supports: false,
@@ -106,6 +107,19 @@ impl Default for Settings {
     }
 }
 
+/// The shape of the infill.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pattern {
+    /// Straight lines, each layer across the one below.
+    Lines,
+    /// Both ways in every layer: squares.
+    Grid,
+    /// Three ways in every layer: triangles.
+    Triangles,
+    /// Waves that turn as they rise: equally strong every way.
+    Gyroid,
+}
+
 /// What a line is part of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -126,6 +140,10 @@ pub struct Path {
     pub points: Vec<P>,
     /// It ends where it began.
     pub closed: bool,
+    /// Of each line from point to point (after the last: back to the
+    /// first, when closed), whether it hangs in the air and is printed
+    /// slowly. Empty: none does.
+    pub slow: Vec<bool>,
 }
 
 /// What came of slicing.

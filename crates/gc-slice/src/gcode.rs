@@ -81,11 +81,16 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
             };
             let path = left.remove(pick);
             let mut points: Vec<P> = path.points.clone();
+            let mut slow = path.slow.clone();
             if path.closed {
                 points.rotate_left(begin);
                 points.push(points[0]);
+                if !slow.is_empty() {
+                    slow.rotate_left(begin);
+                }
             } else if begin != 0 {
                 points.reverse();
+                slow.reverse();
             }
             if points.len() < 2 {
                 continue;
@@ -132,11 +137,17 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
             };
             let speed = if kind == Kind::Bridge { s.bridge_speed } else { speed };
             let per_mm = if kind == Kind::Bridge { bridge_per_mm } else { per_mm };
-            let _ = writeln!(g, "G1 F{:.0}", speed * 60.0);
-            for pair in points.windows(2) {
+            let mut speed_now = 0.0;
+            for (k, pair) in points.windows(2).enumerate() {
                 let long = away(pair[0], pair[1]);
                 if long < 1e-6 {
                     continue;
+                }
+                // (A line in the air: at the speed of a bridge.)
+                let speed = if slow.get(k) == Some(&true) && n > 0 { speed.min(s.bridge_speed) } else { speed };
+                if speed != speed_now {
+                    let _ = writeln!(g, "G1 F{:.0}", speed * 60.0);
+                    speed_now = speed;
                 }
                 let e = long * per_mm;
                 let _ = writeln!(g, "G1 X{:.3} Y{:.3} E{:.5}", pair[1][0], pair[1][1], e);

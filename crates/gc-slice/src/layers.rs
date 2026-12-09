@@ -1,7 +1,7 @@
 //! From triangles to layers: the outline of the solid at each height, and
 //! what is printed inside it.
 
-use crate::{fill, Kind, Path, Settings, Shapes, Triangle, P};
+use crate::{fill, Kind, Path, Pattern, Settings, Shapes, Triangle, P};
 use i_overlay::core::fill_rule::FillRule;
 use i_overlay::core::overlay_rule::OverlayRule;
 use i_overlay::float::simplify::SimplifyShape;
@@ -231,7 +231,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         if i == 0 && s.skirt {
             for shape in grown(&either(&outlines[0], &supports[0]), 6.0 + s.brim) {
                 if let Some(outside) = shape.first() {
-                    paths.push(Path { kind: Kind::Skirt, points: outside.clone(), closed: true });
+                    paths.push(Path { kind: Kind::Skirt, points: outside.clone(), closed: true, slow: Vec::new() });
                 }
             }
         }
@@ -240,20 +240,43 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             for k in (1..=(s.brim / sp).round() as usize).rev() {
                 for shape in grown(&outlines[0], w / 2.0 + k as f64 * sp) {
                     if let Some(outside) = shape.first() {
-                        paths.push(Path { kind: Kind::Skirt, points: outside.clone(), closed: true });
+                        paths.push(Path { kind: Kind::Skirt, points: outside.clone(), closed: true, slow: Vec::new() });
                     }
                 }
             }
         }
-        for points in fill::lines(&supports[i], 2.5, 0.0) {
-            paths.push(Path { kind: Kind::Support, points, closed: false });
+        // The top of a support is a close roof for the part to lie on;
+        // under it lines far apart.
+        let roof = match supports.get(i + 1) {
+            Some(above) if !supports[i].is_empty() => opened(&without(&supports[i], above), w * 0.5),
+            _ => Shapes::new(),
+        };
+        for points in fill::lines(&without(&supports[i], &roof), 2.5, 0.0) {
+            paths.push(Path { kind: Kind::Support, points, closed: false, slow: Vec::new() });
+        }
+        for points in fill::lines(&roof, sp * 2.0, std::f64::consts::FRAC_PI_2) {
+            paths.push(Path { kind: Kind::Support, points, closed: false, slow: Vec::new() });
         }
         // Walls, the inner ones first and the one that shows last.
         for k in (0..s.walls).rev() {
             let kind = if k == 0 { Kind::OuterWall } else { Kind::Wall };
             for contour in grown(&outlines[i], -(w / 2.0 + k as f64 * sp)).into_iter().flatten() {
                 if contour.len() >= 3 {
-                    paths.push(Path { kind, points: contour, closed: true });
+                    // Where more than half the line has nothing under it,
+                    // it is printed slowly.
+                    let mut slow = Vec::new();
+                    if i > 0 {
+                        slow = (0..contour.len())
+                            .map(|a| {
+                                let (p, q) = (contour[a], contour[(a + 1) % contour.len()]);
+                                !fill::inside(&outlines[i - 1], [(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0])
+                            })
+                            .collect();
+                        if !slow.contains(&true) {
+                            slow.clear();
+                        }
+                    }
+                    paths.push(Path { kind, points: contour, closed: true, slow });
                 }
             }
         }
@@ -287,18 +310,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                 // The way across is the one where most lines rest on the
                 // layer below at both ends.
                 let below = &outlines[i - 1];
-                let rests = |p: P| {
-                    let mut inside = false;
-                    for c in below.iter().flatten() {
-                        for k in 0..c.len() {
-                            let (a, b) = (c[k], c[(k + 1) % c.len()]);
-                            if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) {
-                                inside = !inside;
-                            }
-                        }
-                    }
-                    inside
-                };
+                let rests = |p: P| fill::inside(below, p);
                 let resting = |a: f64| {
                     let (mut held, mut all) = (0.0, 0.0);
                     for run in fill::lines(&bridge, 1.5, a) {
@@ -314,18 +326,24 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                 };
                 let across = (0..12).map(|k| (k as f64 * 15.0).to_radians()).max_by(|a, b| resting(*a).total_cmp(&resting(*b))).unwrap_or(0.0);
                 for points in fill::lines(&bridge, s.nozzle_hole + 0.05, across) {
-                    paths.push(Path { kind: Kind::Bridge, points, closed: false });
+                    paths.push(Path { kind: Kind::Bridge, points, closed: false, slow: Vec::new() });
                 }
             }
         }
         let angle = if i % 2 == 0 { 45.0f64 } else { 135.0 }.to_radians();
         for points in fill::lines(&solid, sp, angle) {
-            paths.push(Path { kind: Kind::Solid, points, closed: false });
+            paths.push(Path { kind: Kind::Solid, points, closed: false, slow: Vec::new() });
         }
         if s.infill > 0.5 {
             let room = sp / (s.infill / 100.0).min(1.0);
-            for points in fill::lines(&open, room, angle) {
-                paths.push(Path { kind: Kind::Infill, points, closed: false });
+            let runs: Vec<Vec<P>> = match s.pattern {
+                Pattern::Lines => fill::lines(&open, room, angle),
+                Pattern::Grid => [45.0f64, 135.0].iter().flat_map(|a| fill::lines(&open, room * 2.0, a.to_radians())).collect(),
+                Pattern::Triangles => [0.0f64, 60.0, 120.0].iter().flat_map(|a| fill::lines(&open, room * 3.0, a.to_radians())).collect(),
+                Pattern::Gyroid => fill::gyroid(&open, room, heights[i].0),
+            };
+            for points in runs {
+                paths.push(Path { kind: Kind::Infill, points, closed: false, slow: Vec::new() });
             }
         }
         layers.push(Layer { z: heights[i].0, height: heights[i].1, paths });

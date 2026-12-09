@@ -1,4 +1,4 @@
-use gc_slice::{cut, read_stl, slice, Settings, Triangle};
+use gc_slice::{cut, read_stl, slice, Pattern, Settings, Triangle};
 
 /// A block from corner to corner, its faces looking outward.
 fn block(lo: [f32; 3], hi: [f32; 3]) -> Vec<Triangle> {
@@ -176,4 +176,68 @@ fn the_start_of_a_profile_is_filled_in() {
     assert_eq!(filled("G1 Z{chamber_height}", &names).unwrap_err(), "\"chamber_height\" is not known");
     assert!(filled("{if 1}G28", &names).is_err());
     assert!(filled("G1 Z{1 +}", &names).is_err());
+}
+
+#[test]
+fn every_infill_pattern_takes_about_the_same_plastic() {
+    let part = block([0.0; 3], [40.0, 40.0, 6.0]);
+    let used = |pattern: Pattern| {
+        let settings = Settings { pattern, infill: 20.0, top: 0, bottom: 0, skirt: false, ..Settings::default() };
+        let sliced = slice(&part, &settings).unwrap();
+        printed(&sliced.gcode, "Internal infill").iter().map(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1])).sum::<f64>()
+    };
+    let lines = used(Pattern::Lines);
+    for pattern in [Pattern::Grid, Pattern::Triangles, Pattern::Gyroid] {
+        let this = used(pattern);
+        assert!((this / lines - 1.0).abs() < 0.15, "{pattern:?}: {this:.0} mm against {lines:.0} mm of lines");
+    }
+}
+
+#[test]
+fn gyroid_waves_stay_inside_and_run_on() {
+    let settings = Settings { pattern: Pattern::Gyroid, infill: 20.0, top: 0, bottom: 0, skirt: false, ..Settings::default() };
+    let sliced = slice(&block([0.0; 3], [40.0, 40.0, 6.0]), &settings).unwrap();
+    for layer in [0, 7, 13, 22] {
+        let waves = printed(layer_of(&sliced.gcode, layer), "Internal infill");
+        assert!(waves.len() > 100, "layer {layer}: {} pieces", waves.len());
+        for (a, b) in &waves {
+            for p in [a, b] {
+                assert!(p[0] > 91.2 && p[0] < 128.8 && p[1] > 91.2 && p[1] < 128.8, "layer {layer}: {p:?}");
+            }
+            // No piece jumps: a wave is made of short steps.
+            assert!((a[0] - b[0]).hypot(a[1] - b[1]) < 1.5, "layer {layer}: {a:?} to {b:?}");
+        }
+    }
+}
+
+#[test]
+fn a_wall_that_hangs_out_is_printed_slowly() {
+    // A plate that sticks out 10 mm past its foot on one side.
+    let mut part = block([0.0, 0.0, 0.0], [20.0, 20.0, 4.0]);
+    part.extend(block([0.0, 0.0, 4.0], [30.0, 20.0, 8.0]));
+    let sliced = slice(&part, &Settings::default()).unwrap();
+    let speeds = |layer: usize| {
+        let (mut on, mut out) = (false, Vec::new());
+        for line in layer_of(&sliced.gcode, layer).lines() {
+            if let Some(name) = line.strip_prefix(";TYPE:") {
+                on = name == "External perimeter";
+            } else if let (true, Some(f)) = (on, line.strip_prefix("G1 F")) {
+                out.push(f.parse::<f64>().unwrap());
+            }
+        }
+        out
+    };
+    assert_eq!(speeds(10), vec![1800.0]);
+    // The first layer of the plate: its outer wall partly over air.
+    let first = speeds(20);
+    assert!(first.contains(&1500.0) && first.contains(&1800.0), "{first:?}");
+    assert_eq!(speeds(22), vec![1800.0]);
+}
+
+#[test]
+fn a_support_ends_in_a_close_roof() {
+    let sliced = slice(&table(), &Settings { supports: true, ..Settings::default() }).unwrap();
+    let count = |layer: usize| printed(layer_of(&sliced.gcode, layer), "Support material").iter().filter(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]) > 5.0).count();
+    // The last layer of the supports (layer 48) has far more lines.
+    assert!(count(48) > count(40) * 2, "{} lines in the roof, {} below it", count(48), count(40));
 }
