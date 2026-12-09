@@ -25,6 +25,8 @@ pub struct SliceSettings {
     pub iron: bool,
     /// Thinner layers where the outside slopes (own slicer only).
     pub fine: bool,
+    /// Its own slicer lays a raft under the part.
+    pub raft: bool,
 }
 
 impl Default for SliceSettings {
@@ -39,6 +41,7 @@ impl Default for SliceSettings {
             pattern: 0,
             iron: false,
             fine: false,
+            raft: false,
         }
     }
 }
@@ -182,6 +185,7 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         },
         iron: false,
         fine: false,
+        raft: false,
     }
 }
 
@@ -324,6 +328,15 @@ pub fn slice_own(stl: &[u8], out: &Path, s: SliceSettings, bed: Bed, tail: &str)
         skirt_distance: number("skirt_distance", base.skirt_distance).clamp(0.0, 50.0),
         skirt_layers: number("skirt_height", 1.0).clamp(1.0, 20.0) as usize,
         seam_nearest: profile_value(&ini, "seam_position") == Some("nearest"),
+        bridge_span: if profile_value(&ini, "dont_support_bridges") == Some("1") { 1000.0 } else { base.bridge_span },
+        support_angle: match number("support_material_threshold", 0.0) {
+            angle if angle >= 5.0 => angle.min(85.0),
+            _ => base.support_angle,
+        },
+        support_spacing: number("support_material_spacing", base.support_spacing).clamp(0.2, 10.0),
+        support_roof_spacing: number("support_material_interface_spacing", base.support_roof_spacing).clamp(0.0, 5.0),
+        support_roof_layers: number("support_material_interface_layers", base.support_roof_layers as f64).clamp(0.0, 10.0) as usize,
+        raft_layers: if s.raft { number("raft_layers", 0.0).clamp(0.0, 20.0).max(3.0) as usize } else { 0 },
         skirt: number("skirts", 1.0) >= 1.0,
         wall_speed: number("perimeter_speed", base.wall_speed).clamp(5.0, 500.0),
         outer_wall_speed: number("external_perimeter_speed", base.outer_wall_speed).clamp(5.0, 500.0),
@@ -362,13 +375,14 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "supports" => s.supports = true,
             "smooth" => s.iron = true,
             "fine" => s.fine = true,
+            "raft" => s.raft = true,
             "lines" => s.pattern = 0,
             "squares" => s.pattern = 1,
             "triangles" => s.pattern = 2,
             "gyroid" => s.pattern = 3,
             other => match other.strip_suffix('%').and_then(|n| n.parse::<f32>().ok()) {
                 Some(infill) => s.infill = infill.clamp(0.0, 100.0),
-                None => return Err(format!("\"{other}\" is not one of: supports, smooth, lines, squares, triangles, gyroid, or an infill like 20%")),
+                None => return Err(format!("\"{other}\" is not one of: supports, raft, smooth, fine, lines, squares, triangles, gyroid, or an infill like 20%")),
             },
         }
     }
@@ -538,6 +552,9 @@ pub fn settings_ui(
         );
         ui.checkbox(&mut s.fine, "Finer layers on slopes").on_hover_text(
             "Where the outside of the part slopes or curves, the layers are made thinner so the steps show less. Straight walls keep the usual layer height.",
+        );
+        ui.checkbox(&mut s.raft, "Raft under the part").on_hover_text(
+            "A few throwaway layers under the part, which you break off afterwards. Helps a part with a small or uneven underside to stick to the bed.",
         );
     }
     if overhang > 15.0 && !s.supports {

@@ -280,8 +280,10 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
     if s.supports {
         let mut carried = Shapes::new();
         for i in (0..n.saturating_sub(2)).rev() {
-            let h = heights[i + 2].1;
-            let hangs = opened(&without(&outlines[i + 2], &grown(&outlines[i + 1], h)), w);
+            // What sticks out further over the layer below than the slope
+            // that still prints by itself.
+            let reach = heights[i + 2].1 / s.support_angle.clamp(5.0, 85.0).to_radians().tan();
+            let hangs = opened(&without(&outlines[i + 2], &grown(&outlines[i + 1], reach)), 0.04);
             // (What can be laid as a bridge from one side to the other
             // needs nothing under it, up to a span.)
             let hangs: Shapes = hangs
@@ -292,26 +294,32 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                     !(held >= 0.85 && longest <= s.bridge_span)
                 })
                 .collect();
-            let hangs = if area(&hangs) > 4.0 { grown(&hangs, w) } else { Shapes::new() };
-            carried = without(&either(&carried, &hangs), &grown(&outlines[i], 0.8));
-            carried = opened(&carried, w * 0.6);
+            // Wider than what hangs, so a support stands firm, and pieces
+            // close to each other become one.
+            let hangs = if area(&hangs) > 1.0 { grown(&grown(&grown(&hangs, 1.5), 2.0), -2.0) } else { Shapes::new() };
+            carried = without(&either(&carried, &hangs), &grown(&outlines[i], s.support_gap + w / 2.0));
+            // (And a layer of air under the part right above.)
+            carried = without(&carried, &grown(&outlines[i + 1], s.support_gap * 0.5));
+            carried = opened(&carried, w);
             supports[i] = carried.clone();
         }
     }
+    // A raft lies under the part and its supports, a little wider.
+    let foot = if s.raft_layers > 0 { grown(&either(&outlines[0], &supports[0]), 1.5) } else { Shapes::new() };
     let mut layers = Vec::with_capacity(n);
     let mut last_at: Option<P> = None;
     let mut open_below = Shapes::new();
     for i in 0..n {
         let mut paths = Vec::new();
         let sp = room_of(heights[i].1);
-        if i < s.skirt_layers.max(1) && s.skirt {
+        if i < s.skirt_layers.max(1) && s.skirt && s.raft_layers == 0 {
             for shape in grown(&either(&outlines[0], &supports[0]), s.skirt_distance + s.width / 2.0 + s.brim) {
                 if let Some(outside) = shape.first() {
                     paths.push(Path { kind: Kind::Skirt, points: outside.clone(), closed: true, slow: Vec::new(), width: 0.0 });
                 }
             }
         }
-        if i == 0 && s.brim > 0.0 {
+        if i == 0 && s.brim > 0.0 && s.raft_layers == 0 {
             // Rings against the outside of the part, the outermost first.
             for k in (1..=(s.brim / sp).round() as usize).rev() {
                 for shape in grown(&outlines[0], w / 2.0 + k as f64 * sp) {
@@ -321,17 +329,27 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                 }
             }
         }
-        // The top of a support is a close roof for the part to lie on;
-        // under it lines far apart.
-        let roof = match supports.get(i + 1) {
-            Some(above) if !supports[i].is_empty() => opened(&without(&supports[i], above), w * 0.5),
-            _ => Shapes::new(),
-        };
-        for points in fill::lines(&without(&supports[i], &roof), 2.5, 0.0) {
-            paths.push(Path { kind: Kind::Support, points, closed: false, slow: Vec::new(), width: 0.0 });
-        }
-        for points in fill::lines(&roof, sp * 2.0, std::f64::consts::FRAC_PI_2) {
-            paths.push(Path { kind: Kind::Support, points, closed: false, slow: Vec::new(), width: 0.0 });
+        // Where a support meets the part, above or below, it is laid
+        // close for the part to lie on; in between, lines far apart. On
+        // the bed it is close too, to stick.
+        if !supports[i].is_empty() {
+            let k = s.support_roof_layers;
+            let mut close = match supports.get(i + k) {
+                Some(above) if k > 0 => without(&supports[i], above),
+                _ if k > 0 => supports[i].clone(),
+                _ => Shapes::new(),
+            };
+            if k > 0 && i >= k {
+                close = either(&close, &without(&supports[i], &supports[i - k]));
+            }
+            let close = if i == 0 && s.raft_layers == 0 { Shapes::new() } else { opened(&close, w * 0.5) };
+            let far = if i == 0 && s.raft_layers == 0 { sp / 0.9 } else { w + s.support_spacing.max(0.2) };
+            for points in fill::lines(&without(&supports[i], &close), far, 0.0) {
+                paths.push(Path { kind: Kind::Support, points, closed: false, slow: Vec::new(), width: 0.0 });
+            }
+            for points in fill::lines(&close, sp + s.support_roof_spacing.max(0.0), std::f64::consts::FRAC_PI_2) {
+                paths.push(Path { kind: Kind::Support, points, closed: false, slow: Vec::new(), width: 0.0 });
+            }
         }
         let mut by_island: Vec<(Shapes, Vec<Path>)> = Vec::new();
         let mut fills: Vec<Path> = Vec::new();
@@ -568,6 +586,45 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             }
         }
         layers.push(Layer { z: heights[i].0, height: heights[i].1, paths });
+    }
+    if s.raft_layers > 0 && !foot.is_empty() {
+        // The raft: a close first layer that sticks, open layers on it,
+        // and a close one on top for the part to lie on, with a little
+        // air between so the part comes off.
+        let mut raft = Vec::new();
+        let mut z = 0.0;
+        for k in 0..s.raft_layers {
+            let h = if k == 0 { s.first_layer } else { s.layer };
+            z += h;
+            let sp = room_of(h);
+            let mut paths = Vec::new();
+            let here = if k == 0 { grown(&foot, 1.5) } else { foot.clone() };
+            if k < s.skirt_layers.max(1) && s.skirt {
+                for shape in grown(&grown(&foot, 1.5), s.skirt_distance + w / 2.0) {
+                    if let Some(outside) = shape.first() {
+                        paths.push(Path { kind: Kind::Skirt, points: outside.clone(), closed: true, slow: Vec::new(), width: 0.0 });
+                    }
+                }
+            }
+            for shape in grown(&here, -w / 2.0) {
+                for ring in shape {
+                    paths.push(Path { kind: Kind::Support, points: ring, closed: true, slow: Vec::new(), width: 0.0 });
+                }
+            }
+            let top = k + 1 == s.raft_layers;
+            let pitch = if k == 0 { sp / 0.9 } else if top { sp + 0.2 } else { w + 1.5 };
+            let angle = if k % 2 == 0 { 0.0 } else { std::f64::consts::FRAC_PI_2 };
+            for points in fill::lines(&grown(&here, -(w / 2.0 + sp * 0.75)), pitch, angle) {
+                paths.push(Path { kind: Kind::Support, points, closed: false, slow: Vec::new(), width: 0.0 });
+            }
+            raft.push(Layer { z, height: h, paths });
+        }
+        let up = z + 0.1;
+        for layer in &mut layers {
+            layer.z += up;
+        }
+        raft.append(&mut layers);
+        return raft;
     }
     layers
 }

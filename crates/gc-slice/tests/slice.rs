@@ -127,13 +127,18 @@ fn supports_stand_under_the_plate_and_clear_of_the_legs() {
     assert!(!plain.gcode.contains(";TYPE:Support material"));
     let sliced = slice(&table(), &Settings { supports: true, bridge_span: 0.0, ..Settings::default() }).unwrap();
     // The table stands with its middle at 110,110: the gap between the
-    // legs runs from 98 to 122.
+    // legs runs from 98 to 122. (The supports are a little wider than
+    // the plate, and stay clear of the legs.)
     for layer in [0, 20, 47] {
         let lines = printed(layer_of(&sliced.gcode, layer), "Support material");
         assert!(!lines.is_empty(), "no supports in layer {layer}");
         for (a, b) in lines {
             for p in [a, b] {
-                assert!(p[0] > 98.7 && p[0] < 121.3 && p[1] > 99.9 && p[1] < 120.1, "layer {layer}: {p:?}");
+                // (From each leg: 98 and 122 are their inner sides.)
+                let off = |lo: f64, hi: f64| (lo - p[0]).max(p[0] - hi).max(0.0).hypot((100.0 - p[1]).max(p[1] - 120.0).max(0.0));
+                let clear = off(90.0, 98.0).min(off(122.0, 130.0));
+                let far = (p[0] - 110.0).abs().max((p[1] - 110.0).abs() + 2.0);
+                assert!(clear >= 0.6 && far < 13.7, "layer {layer}: {p:?}");
             }
         }
     }
@@ -334,4 +339,43 @@ fn a_short_bridge_gets_no_supports() {
     let sliced = slice(&table(), &Settings { supports: true, ..Settings::default() }).unwrap();
     assert!(!sliced.gcode.contains(";TYPE:Support material"));
     assert!(sliced.gcode.contains(";TYPE:Bridge infill"));
+}
+
+/// A block that leans over: 10 mm high, its top 17 mm further along
+/// than its foot (30 degrees from lying level).
+fn leaning() -> Vec<Triangle> {
+    block([0.0, 0.0, 0.0], [10.0, 20.0, 10.0]).into_iter().map(|t| t.map(|p| [p[0] + p[2] * 1.7, p[1], p[2]])).collect()
+}
+
+#[test]
+fn a_slope_too_flat_to_print_gets_supports_and_a_steep_one_none() {
+    let flat = slice(&leaning(), &Settings { supports: true, ..Settings::default() }).unwrap();
+    let under = printed(layer_of(&flat.gcode, 20), "Support material");
+    assert!(!under.is_empty(), "nothing under a slope of 30 degrees");
+    // Under the side that hangs over, not under the side that leans back.
+    let middle = under.iter().map(|(a, _)| a[0]).sum::<f64>() / under.len() as f64;
+    let part = printed(layer_of(&flat.gcode, 20), "External perimeter");
+    let part_middle = part.iter().map(|(a, _)| a[0]).sum::<f64>() / part.len() as f64;
+    assert!(middle > part_middle + 4.0, "supports around {middle:.1}, the part around {part_middle:.1}");
+    let steep: Vec<Triangle> = block([0.0, 0.0, 0.0], [10.0, 20.0, 10.0]).into_iter().map(|t| t.map(|p| [p[0] + p[2] * 0.5, p[1], p[2]])).collect();
+    let steep = slice(&steep, &Settings { supports: true, ..Settings::default() }).unwrap();
+    assert!(!steep.gcode.contains(";TYPE:Support material"));
+}
+
+#[test]
+fn a_raft_lies_under_the_part_with_a_little_air_between() {
+    let plain = slice(&block([0.0, 0.0, 0.0], [10.0, 10.0, 2.0]), &Settings::default()).unwrap();
+    let sliced = slice(&block([0.0, 0.0, 0.0], [10.0, 10.0, 2.0]), &Settings { raft_layers: 3, ..Settings::default() }).unwrap();
+    // Three layers of raft and nothing of the part in them.
+    for layer in 0..3 {
+        let text = layer_of(&sliced.gcode, layer);
+        assert!(text.contains(";TYPE:Support material") && !text.contains("perimeter"), "layer {layer}");
+    }
+    // Wider than the part all round.
+    let raft = printed(layer_of(&sliced.gcode, 0), "Support material");
+    let (lo, hi) = raft.iter().fold((f64::MAX, f64::MIN), |(lo, hi), (a, _)| (lo.min(a[0]), hi.max(a[0])));
+    assert!(hi - lo > 14.0, "the raft is {:.1} mm wide", hi - lo);
+    // The part begins a tenth of a mm above the raft, and is whole.
+    assert!(layer_of(&sliced.gcode, 3).contains(";Z:0.900"), "{}", &layer_of(&sliced.gcode, 3)[..40]);
+    assert_eq!(sliced.gcode.matches(";LAYER_CHANGE").count(), plain.gcode.matches(";LAYER_CHANGE").count() + 3);
 }

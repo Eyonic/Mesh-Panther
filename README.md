@@ -604,8 +604,12 @@ What it does:
 - small layers printed slower, so they have time to cool;
 - infill as lines, squares, triangles or gyroid waves;
 - bridges: slow round lines from side to side over open air;
-- supports under what hangs in the air: lines 2.5 mm apart with a close
-  roof, a layer of air above them;
+- supports under what hangs in the air or slopes flatter than the angle
+  in your printer profile: a little wider than what they carry so they
+  stand firm, close layers where they meet the part and on the bed, a
+  layer of air above them; what a bridge can carry gets none;
+- a raft on request: throwaway layers under the part, a little wider,
+  with a tenth of a mm of air so the part comes off;
 - a skirt or a brim; retraction on longer hops;
 - speeds and line width from your printer profile, and its start and end
   G-code with the `{sums}` and `{if}`s filled in (a plain one when there
@@ -613,12 +617,12 @@ What it does:
   first line).
 
 What it does not do yet: thin walls of changing width (a thin wall gets
-one line of one width), tree supports, a raft, variable layer height,
+one line of one width), tree supports,
 more than one material, short ways round instead of across the part. It has not
 been proven on a real print yet, so PrusaSlicer stays the standard.
 
 From a terminal, with your printer profile: `gcode-cad --slice part.stl
-part.gcode [20%] [supports] [smooth] [fine] [lines|squares|triangles|gyroid]`.
+part.gcode [20%] [supports] [raft] [smooth] [fine] [lines|squares|triangles|gyroid]`.
 
 Two tools to judge what it makes, both in `crates/gc-slice/examples`:
 

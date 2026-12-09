@@ -23,7 +23,6 @@ pub type Shapes = Vec<Vec<Vec<P>>>;
 pub const NOT_YET: &[&str] = &[
     "walls of changing thickness (a thin wall gets one line of one width)",
     "tree supports",
-    "a raft",
     "more than one material",
 ];
 
@@ -61,6 +60,19 @@ pub struct Settings {
     /// How far a bridge may reach from side to side without supports
     /// under it, in mm.
     pub bridge_span: f64,
+    /// A slope flatter than this many degrees (from lying level) gets
+    /// supports under it.
+    pub support_angle: f64,
+    /// The gap between the lines of a support, in mm, and between those
+    /// of the close layers where it meets the part.
+    pub support_spacing: f64,
+    pub support_roof_spacing: f64,
+    /// How many close layers a support has where it meets the part.
+    pub support_roof_layers: usize,
+    /// How far supports stay from the side of the part, in mm.
+    pub support_gap: f64,
+    /// A raft: this many throwaway layers under the part (0: none).
+    pub raft_layers: usize,
     /// The hole of the nozzle in mm.
     pub nozzle_hole: f64,
     /// Speed over open air in mm/s.
@@ -115,6 +127,12 @@ impl Default for Settings {
             brim: 0.0,
             supports: false,
             bridge_span: 60.0,
+            support_angle: 45.0,
+            support_spacing: 2.0,
+            support_roof_spacing: 0.2,
+            support_roof_layers: 2,
+            support_gap: 0.5,
+            raft_layers: 0,
             nozzle_hole: 0.4,
             bridge_speed: 25.0,
             iron: false,
