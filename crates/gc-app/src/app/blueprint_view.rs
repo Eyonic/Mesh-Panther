@@ -327,6 +327,11 @@ pub struct Session {
     /// Several whole shapes selected together (by a box pulled around
     /// them): the drawing they are in and which of its outlines.
     group: (View, Vec<usize>),
+    /// What "Turn them" and "make them bigger" are set to (degrees and
+    /// percent), and whether the last try did not fit.
+    group_turn: f32,
+    group_times: f32,
+    group_note: bool,
     /// The group being moved, with the last mouse position.
     drag_group: Option<[f32; 2]>,
     /// A selection box being dragged, from where it started on screen.
@@ -494,6 +499,9 @@ impl Session {
             second: None,
             clip_group: Vec::new(),
             group: (View::Top, Vec::new()),
+            group_turn: 0.0,
+            group_times: 100.0,
+            group_note: false,
             drag_group: None,
             band: None,
             drag_multi: None,
@@ -1235,6 +1243,46 @@ impl Session {
                 }
             }
         }
+    }
+
+    /// Turn the shapes of the group together about the middle of the
+    /// group, by so many degrees (left is more), and make them `times`
+    /// as big from there. Nothing happens when they would leave the paper.
+    fn turn_group(&mut self, degrees: f32, times: f32) -> bool {
+        let (view, group) = self.group.clone();
+        let size = self.bp.view_size(view);
+        let loops = all_loops(&self.bp, view).loops;
+        let all: Vec<[f32; 2]> =
+            group.iter().filter_map(|&l| loops.get(l)).flatten().map(|p| [p[0] * size[0], p[1] * size[1]]).collect();
+        if all.is_empty() {
+            return false;
+        }
+        let (lo, hi) = all.iter().fold(([f32::MAX; 2], [f32::MIN; 2]), |(lo, hi), p| {
+            ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])])
+        });
+        let middle = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        let moved = |p: [f32; 2]| {
+            let (x, y) = ((p[0] * size[0] - middle[0]) * times, (p[1] * size[1] - middle[1]) * times);
+            [(middle[0] + x * cos - y * sin) / size[0], (middle[1] + x * sin + y * cos) / size[1]]
+        };
+        let fits = group
+            .iter()
+            .filter_map(|&l| loops.get(l))
+            .flatten()
+            .all(|p| moved(*p).iter().all(|c| (-1e-4..=1.0001).contains(c)));
+        if !fits {
+            return false;
+        }
+        self.checkpoint();
+        for &l in &group {
+            if let Some(points) = loop_mut(&mut self.bp, view, l) {
+                for q in points.iter_mut() {
+                    *q = moved(*q).map(|c| c.clamp(0.0, 1.0));
+                }
+            }
+        }
+        true
     }
 
     /// The same room between each shape of the group and the next; the
@@ -5212,6 +5260,35 @@ impl App {
                     }
                 });
             }
+            ui.label("Turn them, or make them bigger");
+            let mut done = None;
+            ui.horizontal(|ui| {
+                if ui.button("⟲ 90°").on_hover_text("A quarter turn to the left, about the middle of the group").clicked() {
+                    done = Some(session.turn_group(90.0, 1.0));
+                }
+                if ui.button("⟳ 90°").on_hover_text("A quarter turn to the right, about the middle of the group").clicked() {
+                    done = Some(session.turn_group(-90.0, 1.0));
+                }
+                ui.add(egui::DragValue::new(&mut session.group_turn).speed(1.0).range(-360.0..=360.0).suffix("°"))
+                    .on_hover_text("An angle to turn them by; to the left is more");
+                ui.add(egui::DragValue::new(&mut session.group_times).speed(1.0).range(5.0..=2000.0).suffix(" %"))
+                    .on_hover_text("How big they become: 100 % is as they are, 200 % twice as big, from the middle of the group");
+                let wanted = session.group_turn != 0.0 || session.group_times != 100.0;
+                if ui.add_enabled(wanted, egui::Button::new("apply")).clicked() {
+                    done = Some(session.turn_group(session.group_turn, session.group_times / 100.0));
+                    if done == Some(true) {
+                        (session.group_turn, session.group_times) = (0.0, 100.0);
+                    }
+                }
+            });
+            if done == Some(false) {
+                session.group_note = true;
+            } else if done == Some(true) {
+                session.group_note = false;
+            }
+            if session.group_note {
+                ui.weak("That would not fit in the drawing.");
+            }
             ui.horizontal(|ui| {
                 if icons::button(ui, "Delete these shapes").on_hover_text("Or press Delete").clicked() {
                     session.delete_group();
@@ -7883,6 +7960,36 @@ mod tests {
         let took = began.elapsed();
         eprintln!("{} triangles, {} sharp points, {:?}", session.mesh.triangles.len(), found.len(), took);
         assert!(took.as_millis() < 250, "{took:?}");
+    }
+
+    #[test]
+    fn a_group_is_turned_and_made_bigger_about_its_middle() {
+        let bp = Blueprint { width: 100.0, depth: 100.0, height: 5.0, ..Blueprint::default() };
+        let mut session = Session::new(bp, "plate".to_string());
+        let square = |x: f32, y: f32| vec![[x, y], [x + 0.1, y], [x + 0.1, y + 0.1], [x, y + 0.1]];
+        // Two 10 mm squares side by side, 20 mm apart, around the middle.
+        session.bp.shape_mut(View::Top).loops.extend([square(0.3, 0.45), square(0.6, 0.45)]);
+        let first = session.bp.shape(View::Top).loops.len() - 2;
+        session.group = (View::Top, vec![first, first + 1]);
+        let middle = |session: &Session, l: usize| {
+            let o = &session.bp.shape(View::Top).loops[l];
+            [o.iter().map(|p| p[0]).sum::<f32>() / 4.0 * 100.0, o.iter().map(|p| p[1]).sum::<f32>() / 4.0 * 100.0]
+        };
+        // A quarter turn to the left: one above the other, the first below.
+        assert!(session.turn_group(90.0, 1.0));
+        let (a, b) = (middle(&session, first), middle(&session, first + 1));
+        assert!((a[0] - 50.0).abs() < 0.01 && (a[1] - 35.0).abs() < 0.01, "{a:?}");
+        assert!((b[0] - 50.0).abs() < 0.01 && (b[1] - 65.0).abs() < 0.01, "{b:?}");
+        // Twice as big: twice as far from the middle of the group.
+        assert!(session.turn_group(0.0, 2.0));
+        let a = middle(&session, first);
+        assert!((a[1] - 20.0).abs() < 0.01, "{a:?}");
+        // Five times as big does not fit: nothing changes.
+        assert!(!session.turn_group(0.0, 5.0));
+        assert_eq!(middle(&session, first), a);
+        // And it is one step to undo.
+        session.undo();
+        assert!((middle(&session, first)[1] - 35.0).abs() < 0.01);
     }
 
     #[test]
