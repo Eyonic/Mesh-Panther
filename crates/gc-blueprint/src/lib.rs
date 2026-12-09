@@ -271,6 +271,10 @@ pub struct More {
     /// angle, a leaning post.
     #[serde(default)]
     pub lean: [f32; 2],
+    /// A shape in the front or side drawing placed this many mm higher
+    /// than it is drawn: above the block, on the side of a tall bump.
+    #[serde(default)]
+    pub up: f32,
     /// Not a bump or pocket at all: the edges of the part itself that lie
     /// inside this shape are rounded by this many mm (chosen edges).
     #[serde(default)]

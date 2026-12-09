@@ -388,6 +388,10 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
             }
         }
     }
+    // Room above for front and side shapes that are placed higher up.
+    for d in details.iter().filter(|d| d.more.up > 0.0 && bp.face_of(d) != View::Top) {
+        hi[2] = hi[2].max(bp.height + d.more.up);
+    }
     // Room sideways for bumps that lean or widen past the part's edge.
     for d in details.iter().filter(|d| d.raise > 0.0) {
         let more = &d.more;
@@ -617,6 +621,7 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                     top,
                     sweep: d.more.sweep.max(0.0),
                     lift: if d.raise < 0.0 { d.more.lift.max(0.0) } else { 0.0 },
+                    up: if view == View::Top { 0.0 } else { d.more.up.max(0.0) / cell },
                     lean: d.more.lean.map(|a| a.clamp(-75.0, 75.0).to_radians().tan() / cell),
                 };
                 (field, view, d.raise, d.faces(), d.pin, if d.raise < 0.0 { d.start.max(0.0) } else { 0.0 }, d.slant.clamp(0.0, 80.0).to_radians().tan(), extra)
@@ -721,10 +726,11 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                         for (detail, view, raise, (near, far), pin, start, slant, extra) in detail_fields {
                             let upright = at(detail, *view);
                             let place = match view {
-                                View::Front => (i as f32, k as f32),
+                                View::Front => (i as f32, k as f32 - extra.up),
                                 View::Top => (i as f32, j as f32),
-                                View::Side => (j as f32, k as f32),
+                                View::Side => (j as f32, k as f32 - extra.up),
                             };
+                            let moved = extra.up != 0.0;
                             // How far the node is outside each of the two faces.
                             let (out_near, out_far, slot) = match view {
                                 View::Front => (-y, y - bp.depth, 0),
@@ -747,7 +753,7 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                                     place.0 - beyond * extra.lean[0],
                                     place.1 - beyond * extra.lean[1],
                                 );
-                                let mut straight = if leaning {
+                                let mut straight = if leaning || moved {
                                     detail.sample(shifted.0, shifted.1)
                                 } else {
                                     upright
@@ -756,7 +762,7 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                                 // A loft: it changes into its second outline.
                                 if let Some(top) = &extra.top {
                                     let t = (along / raise.abs().max(1e-3)).clamp(0.0, 1.0);
-                                    let other = if leaning {
+                                    let other = if leaning || moved {
                                         top.sample(shifted.0, shifted.1)
                                     } else {
                                         at(top, *view)
@@ -870,6 +876,8 @@ struct Extra {
     sweep: f32,
     /// A pocket begins this far above the face.
     lift: f32,
+    /// Grid steps it is placed higher than drawn (front and side).
+    up: f32,
     /// Grid steps it shifts per mm out of the face.
     lean: [f32; 2],
 }

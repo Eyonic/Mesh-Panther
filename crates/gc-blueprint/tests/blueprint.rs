@@ -796,6 +796,35 @@ fn the_less_common_options_of_a_detail() {
     let reach = out.bounds().unwrap().1[0];
     assert!((reach - (38.0 + 8.0 * 40f32.to_radians().tan())).abs() < 0.5, "{reach}");
     assert!((out.volume() - plain - std::f64::consts::PI * 16.0 * 8.0).abs() < 25.0);
+    // A hole drawn in the front drawing and placed 6 mm higher goes
+    // through the post (16 mm across there) and not through the block.
+    let mut high = block.clone();
+    high.details.push(Detail {
+        outline: tidy::circle_at([20.0, 20.0], 8.0, size),
+        raise: 8.0,
+        both: false,
+        far: false,
+        pin: false,
+        start: 0.0,
+        slant: 0.0,
+        more: More::default(),
+        view: Some(View::Top),
+    });
+    high.details.push(Detail {
+        outline: tidy::circle_at([20.0, 8.0], 2.0, high.view_size(View::Front)),
+        raise: -40.0,
+        both: false,
+        far: false,
+        pin: false,
+        start: 0.0,
+        slant: 0.0,
+        more: More { up: 6.0, ..Default::default() },
+        view: Some(View::Front),
+    });
+    let high = build(&high, 0.4);
+    assert!(is_closed(&high));
+    let bored = plain + post - high.volume();
+    assert!((bored - std::f64::consts::PI * 4.0 * 15.5).abs() < 25.0, "{bored}");
     // A hole drilled at that angle comes out 2.9 mm (half of 10 tan 30) off.
     let hole = with(-10.0, More { lean: [30.0, 0.0], ..Default::default() });
     assert!((plain - hole.volume() - std::f64::consts::PI * 64.0 * 10.0).abs() < 100.0);

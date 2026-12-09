@@ -1786,6 +1786,17 @@ impl App {
             }
         }
         let cell = gc_blueprint::auto_cell(&session.bp) * if coarse { 3.0 } else { 1.0 };
+        // A shape added while looking back goes in at that point in the
+        // order, not at the end, and is shown.
+        if let (Some(steps), Some((before, _))) = (session.upto, &session.built) {
+            if session.bp.details.len() == before.details.len() + 1 && steps < before.details.len() {
+                let added = session.bp.details.pop().expect("one was added");
+                session.bp.details.insert(steps, added);
+                session.upto = Some(steps + 1);
+                session.outline = None;
+                session.selected = None;
+            }
+        }
         session.upto = session.upto.filter(|n| *n < session.bp.details.len());
         session.mesh = match session.upto {
             // Looking back: the part as it was after that many steps.
@@ -2460,7 +2471,7 @@ impl App {
                         ui.label("Look back");
                         if ui
                             .add(egui::Slider::new(&mut steps, 0..=all).suffix(format!(" of {all} steps")))
-                            .on_hover_text("Shows the part in 3D as it was after that many bumps and pockets, in the order they were made (all drawings together). Only for looking: saving, exporting and printing always use the whole part.")
+                            .on_hover_text("Shows the part in 3D as it was after that many bumps and pockets, in the order they were made (all drawings together). A shape you add while looking back goes in at that point in the order. Saving, exporting and printing always use the whole part.")
                             .changed()
                         {
                             session.upto = (steps < all).then_some(steps);
@@ -2629,6 +2640,18 @@ impl App {
                                                 .max_decimals(1),
                                         );
                                         ui.end_row();
+                                        if dv != View::Top {
+                                            ui.label("Placed higher")
+                                                .on_hover_text("The shape is put this many mm higher than it is drawn: above the block, for a window or a knob on the side of a tall bump.");
+                                            ui.add(
+                                                egui::DragValue::new(&mut more.up)
+                                                    .speed(0.5)
+                                                    .range(0.0..=500.0)
+                                                    .suffix(" mm")
+                                                    .max_decimals(1),
+                                            );
+                                            ui.end_row();
+                                        }
                                         ui.label("Round the part's edges here")
                                             .on_hover_text("Draw this shape around the edges you want rounded (in the drawing where you see them), then set how round. The shape then does nothing else: it only marks where the part's own edges are rounded.");
                                         ui.add(

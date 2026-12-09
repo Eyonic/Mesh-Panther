@@ -156,6 +156,12 @@ impl Maker {
         self
     }
 
+    /// "Placed higher" under More, for a shape in the front or side drawing.
+    fn up(&mut self, mm: f32) -> &mut Self {
+        self.0.selected_detail_mut().expect("a bump or pocket is selected").more.up = mm;
+        self
+    }
+
     /// "Leaning" under More: degrees to the right and upwards.
     fn lean(&mut self, right: f32, up: f32) -> &mut Self {
         self.0.selected_detail_mut().expect("a bump or pocket is selected").more.lean = [right, up];
@@ -2216,6 +2222,16 @@ pub fn make(name: &str) -> Option<Session> {
             .circle([45.0, 45.0], 18.0)
             .depth(98.0, false)
             .edge(9.0)
+            // A door and a window in the tower: drawn in the front
+            // drawing and placed higher, cut in as far as the wall.
+            .view(View::Front)
+            .draw(Basic::Slot, [40.0, 0.5], [50.0, 9.5])
+            .depth(-26.0, false)
+            .up(11.0)
+            .circle([45.0, 5.0], 7.0)
+            .depth(-31.0, false)
+            .up(50.0)
+            .view(View::Top)
             .done(),
         // A dome with twenty-three holes that fan outwards.
         "watering rose" => Maker::new(name, 80.0, 80.0, 8.0)
