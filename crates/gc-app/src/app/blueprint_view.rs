@@ -2603,6 +2603,7 @@ impl App {
                     let mut choose = None;
                     // A step moved earlier (false) or later (true) in the order.
                     let mut shift: Option<(usize, bool)> = None;
+                    let mut stand: Option<usize> = None;
                     for (i, detail) in session.bp.details.iter_mut().enumerate() {
                         let Some(number) = in_view.iter().position(|&d| d == i) else {
                             continue;
@@ -2745,6 +2746,25 @@ impl App {
                                             }
                                         });
                                         ui.end_row();
+                                        ui.label("Below the face")
+                                            .on_hover_text("How far inside the part its drawing plane lies: where a lower or sloping surface under it is. Less than nothing is above the face, on top of a bump");
+                                        ui.horizontal(|ui| {
+                                            ui.add(
+                                                egui::DragValue::new(&mut more.sink)
+                                                    .speed(0.2)
+                                                    .range(-500.0..=500.0)
+                                                    .suffix(" mm")
+                                                    .max_decimals(1),
+                                            );
+                                            if ui
+                                                .button("Stand on the surface")
+                                                .on_hover_text("Tilts and lowers this shape so it stands square on the surface of the part under its middle: a chimney on a sloping roof, a hole square into a slanted face")
+                                                .clicked()
+                                            {
+                                                stand = Some(i);
+                                            }
+                                        });
+                                        ui.end_row();
                                         ui.label("A bar along the line")
                                             .on_hover_text("Not filled in: a round bar this thick that follows the outline (a rim, a handle ring). In a pocket or flat shape it is a groove instead. The height is where the middle of the bar lies.");
                                         ui.add(
@@ -2829,6 +2849,17 @@ impl App {
                     if let Some(i) = choose {
                         session.outline = loop_of_detail(&session.bp, i);
                         session.selected = None;
+                    }
+                    if let Some(i) = stand {
+                        match gc_blueprint::stand_on(&session.bp, i) {
+                            Some((tilt, sink)) => {
+                                session.bp.details[i].more.tilt = tilt;
+                                session.bp.details[i].more.sink = sink;
+                                session.outline = None;
+                            }
+                            // (Nothing of the part under its middle: left as it is.)
+                            None => {}
+                        }
                     }
                     if let Some((i, later)) = shift {
                         if let Some(at) = in_view.iter().position(|&d| d == i) {

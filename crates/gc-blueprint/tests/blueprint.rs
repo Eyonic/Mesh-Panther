@@ -770,6 +770,33 @@ fn the_less_common_options_of_a_detail() {
     let straight = plain - with(-100.0, More::default()).volume();
     let drilled = plain - with(-100.0, More { tilt: [30.0, 0.0], ..Default::default() }).volume();
     assert!((drilled - straight / 30f64.to_radians().cos()).abs() < straight * 0.06, "{drilled} {straight}");
+    // Standing on a slope: the block's top falls from 10 mm at the left to
+    // 2 mm at the right (atan 8/40 = 11.3 degrees). A post drawn from
+    // above stands square on it, 6 mm under the face at the middle...
+    let mut wedge = block.clone();
+    wedge.front.loops[0] = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 0.2], [0.0, 1.0]];
+    wedge.details.push(Detail {
+        outline: tidy::circle_at([20.0, 20.0], 8.0, size),
+        raise: 8.0,
+        both: false,
+        far: false,
+        pin: false,
+        start: 0.0,
+        slant: 0.0,
+        more: More::default(),
+        view: Some(View::Top),
+    });
+    let (stand, sink) = gc_blueprint::stand_on(&wedge, 0).unwrap();
+    assert!((stand[0] - 11.3).abs() < 1.0 && stand[1] == 0.0, "{stand:?}");
+    assert!((sink - 4.0).abs() < 0.4, "{sink}");
+    // ...so it adds a whole post there, and its top is 8 mm from the slope.
+    let bare = build(&Blueprint { details: Vec::new(), ..wedge.clone() }, 0.4).volume();
+    wedge.details[0].more = More { tilt: stand, sink, ..Default::default() };
+    let stood = build(&wedge, 0.4);
+    assert!((stood.volume() - bare - post).abs() < post * 0.08, "{} {post}", stood.volume() - bare);
+    let top = stood.bounds().unwrap().1[2];
+    let expect = 6.0 + 8.0 * 11.3f32.to_radians().cos() + 8.0 * 11.3f32.to_radians().sin();
+    assert!((top - expect).abs() < 0.6, "{top} {expect}");
     // Leaning 30 degrees: the same post, its top shifted 8 tan 30 = 4.6 mm.
     let lean = with(8.0, More { lean: [30.0, 0.0], ..Default::default() });
     assert!((lean.volume() - plain - post).abs() < post * 0.05);

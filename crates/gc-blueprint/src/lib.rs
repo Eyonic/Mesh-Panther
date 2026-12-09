@@ -16,7 +16,7 @@ mod trace;
 use serde::{Deserialize, Serialize};
 
 pub use embed::{embed, extract, strip};
-pub use solid::{auto_cell, build, Mesh};
+pub use solid::{auto_cell, build, Mesh, stand_on};
 pub use trace::{trace, trace_painted, TraceOptions, Traced};
 
 pub type Point = [f32; 2];
@@ -278,6 +278,11 @@ pub struct More {
     /// plane.
     #[serde(default)]
     pub tilt: [f32; 2],
+    /// Its drawing plane lies this many mm below the face it is drawn
+    /// on (inside the part): where a sloping surface under it is. Less
+    /// than nothing is above the face: on top of a bump.
+    #[serde(default)]
+    pub sink: f32,
     /// The bar of a sweep is square instead of round.
     #[serde(default)]
     pub sweep_square: bool,

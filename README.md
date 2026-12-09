@@ -283,6 +283,13 @@ shapes overlap the later one wins), and a "More" section:
   tilted hole stays round and its floor is square to it (a pen hole
   drilled at a slant, a peg standing at an angle). "Leaning" instead
   shifts the shape sideways as it goes, keeping its floor level.
+- **Below the face** and **Stand on the surface**: the button tilts and
+  lowers the shape so it stands square on the surface of the part under
+  its middle. Draw a circle from above over a sloping roof, press it, and
+  the pipe stands square on the slope. The number is how far inside the
+  part the shape's plane lies. To bore a pipe that stands this way, give
+  the hole the same Tilted and Below the face numbers as the pipe and let
+  it start above the face by the pipe's height.
 - **Changes into**: a second shape it changes into along its height or
   depth: square to round, wide to narrow, or narrow to wide. A third
   shape can be passed halfway (a belly, a waist). The three are joined

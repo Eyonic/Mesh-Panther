@@ -641,6 +641,7 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                     lift: if d.raise < 0.0 { d.more.lift.max(0.0) } else { 0.0 },
                     up: if view == View::Top { 0.0 } else { d.more.up.max(0.0) / cell },
                     lean: d.more.lean.map(|a| a.clamp(-75.0, 75.0).to_radians().tan() / cell),
+                    sink: d.more.sink,
                     tilt: (d.more.tilt != [0.0; 2] && !d.outline.is_empty()).then(|| {
                         let size = bp.view_size(view);
                         let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
@@ -781,6 +782,7 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                                 // from up there.)
                                 // Tilted: the node is looked at from the
                                 // shape's own slanted plane.
+                                let beyond = beyond + extra.sink;
                                 let (place, beyond) = match &extra.tilt {
                                     Some((pivot, [sa, ca, sb, cb], _)) => {
                                         let (u, v, w) = (place.0 - pivot[0], place.1 - pivot[1], beyond / cell);
@@ -937,6 +939,72 @@ fn shared<T: Sync, U: Send>(items: &[T], make: impl Fn(&T) -> U + Sync) -> Vec<U
     })
 }
 
+/// For the shape `index` of the part: the tilt and the sink that put it
+/// square on the surface that the steps before it leave under its middle.
+/// A shape drawn from above over a sloping roof then stands on that slope.
+pub fn stand_on(bp: &Blueprint, index: usize) -> Option<([f32; 2], f32)> {
+    let detail = bp.details.get(index)?;
+    let view = bp.face_of(detail);
+    let size = bp.view_size(view);
+    let (near, _) = detail.faces();
+    let mut earlier = bp.clone();
+    earlier.details.truncate(index);
+    let cell = auto_cell(&earlier);
+    let mesh = build(&earlier, cell);
+    let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+    for p in &detail.outline {
+        for a in 0..2 {
+            lo[a] = lo[a].min(p[a] * size[a]);
+            hi[a] = hi[a].max(p[a] * size[a]);
+        }
+    }
+    let centre = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+    // A corner of the part as (across, up, out of the face) of the drawing.
+    let local = |v: [f32; 3]| -> [f32; 3] {
+        let (u, w, out) = match view {
+            View::Top => (v[0], v[1], v[2] - bp.height),
+            View::Front => (v[0], v[2], -v[1]),
+            View::Side => (v[1], v[2], v[0] - bp.width),
+        };
+        let thick = match view {
+            View::Top => bp.height,
+            View::Front => bp.depth,
+            View::Side => bp.width,
+        };
+        [u, w, if near { out } else { -out - thick }]
+    };
+    // How far out of the face the surface is at a place (the outermost).
+    let level = |at: [f32; 2]| -> Option<f32> {
+        let mut best: Option<f32> = None;
+        for t in 0..mesh.triangles.len() {
+            let [a, b, c] = mesh.corners(t).map(local);
+            let side = |p: [f32; 3], q: [f32; 3]| (q[0] - p[0]) * (at[1] - p[1]) - (q[1] - p[1]) * (at[0] - p[0]);
+            let (d0, d1, d2) = (side(a, b), side(b, c), side(c, a));
+            let area = d0 + d1 + d2;
+            if area.abs() < 1e-9 || (d0 < 0.0 || d1 < 0.0 || d2 < 0.0) && (d0 > 0.0 || d1 > 0.0 || d2 > 0.0) {
+                continue;
+            }
+            let out = (d1 * a[2] + d2 * b[2] + d0 * c[2]) / area;
+            best = Some(best.map_or(out, |b| b.max(out)));
+        }
+        best
+    };
+    let h = (2.0 * cell).max(1.5);
+    let middle = level(centre)?;
+    let slope = |axis: usize| -> Option<f32> {
+        let (mut a, mut b) = (centre, centre);
+        a[axis] -= h;
+        b[axis] += h;
+        Some((level(b)? - level(a)?) / (2.0 * h))
+    };
+    // The surface's normal is (-slope across, -slope up, 1).
+    let (du, dv) = (slope(0)?, slope(1)?);
+    let length = (du * du + dv * dv + 1.0).sqrt();
+    let tilt = [(-du).atan().to_degrees(), (-dv / length).asin().to_degrees()];
+    let round = |t: f32| if t.abs() < 0.5 { 0.0 } else { (t * 2.0).round() / 2.0 };
+    Some((tilt.map(round), (-middle * 10.0).round() / 10.0))
+}
+
 /// The less common options of a detail, ready for the grid.
 struct Extra {
     round: f32,
@@ -952,6 +1020,8 @@ struct Extra {
     up: f32,
     /// Grid steps it shifts per mm out of the face.
     lean: [f32; 2],
+    /// Its plane lies this far below the face.
+    sink: f32,
     /// Tilted about this place (in grid steps): sine and cosine of the
     /// tilt to the right and of the tilt upwards, and how far its base
     /// reaches below the face because of it.
