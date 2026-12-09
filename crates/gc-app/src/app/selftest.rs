@@ -91,6 +91,14 @@ fn script(actions: &[String]) -> Result<Vec<Vec<egui::Event>>, String> {
             for _ in 0..30 {
                 frames.push(Vec::new());
             }
+        } else if let Some(event) = match action.as_str() {
+            // (The clipboard keys reach the window as events of their own.)
+            "^Copy" => Some(egui::Event::Copy),
+            "^Cut" => Some(egui::Event::Cut),
+            "^Paste" => Some(egui::Event::Paste("gcode-cad outline".to_string())),
+            _ => None,
+        } {
+            frames.push(vec![event]);
         } else if let Some(name) = action.strip_prefix('^') {
             // A key by its name: ^Enter, ^Backspace, ^Escape; ^Ctrl+Num0.
             let (modifiers, name) = match name.strip_prefix("Ctrl+") {

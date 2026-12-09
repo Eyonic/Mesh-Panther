@@ -174,7 +174,8 @@ lines them up (left, middle, right, bottom, level, top) and, for three or
 more, gives them the same room between them across or up and down (the
 outermost two stay). Shift-click a shape to add it to the selection or
 take it out (with two shapes picked, Shift-clicking a third selects all
-three). Ctrl+D makes a copy of each. Esc lets go of them.
+three). Ctrl+D makes a copy of each; Ctrl+C, Ctrl+X and Ctrl+V copy, cut and
+paste them together, also into another drawing. Esc lets go of them.
 
 **Grow it** in the panel of a selected shape makes it wider all round by
 the millimetres you type (less than 0: narrower) and rounds its outer

@@ -321,6 +321,9 @@ pub struct Session {
     selected: Option<PointRef>,
     /// Several points selected together (with a box or Shift-click).
     multi: Vec<PointRef>,
+    /// Several shapes copied together: each outline in mm, and what it
+    /// was when it was a bump or pocket.
+    clip_group: Vec<(Vec<[f32; 2]>, Option<gc_blueprint::Detail>)>,
     /// Several whole shapes selected together (by a box pulled around
     /// them): the drawing they are in and which of its outlines.
     group: (View, Vec<usize>),
@@ -475,6 +478,7 @@ impl Session {
             drag_whole: None,
             multi: Vec::new(),
             second: None,
+            clip_group: Vec::new(),
             group: (View::Top, Vec::new()),
             drag_group: None,
             band: None,
@@ -1237,6 +1241,78 @@ impl Session {
         }
     }
 
+    /// Remember the shapes of the group, for pasting. False without a group.
+    fn copy_group(&mut self) -> bool {
+        let (view, group) = self.group.clone();
+        if group.len() < 2 {
+            return false;
+        }
+        let size = self.bp.view_size(view);
+        let loops = all_loops(&self.bp, view).loops;
+        self.clip_group = group
+            .iter()
+            .filter_map(|&l| {
+                let mm = loops.get(l)?.iter().map(|p| [p[0] * size[0], p[1] * size[1]]).collect();
+                Some((mm, detail_at(&self.bp, view, l).map(|d| self.bp.details[d].clone())))
+            })
+            .collect();
+        self.clip = None;
+        true
+    }
+
+    /// Put the copied shapes into the drawing on screen, a little beside
+    /// where they came from (made smaller together when they do not fit),
+    /// and select them. False when no group was copied.
+    fn paste_group(&mut self) -> bool {
+        if self.clip_group.is_empty() {
+            return false;
+        }
+        let view = self.shown;
+        let size = self.bp.view_size(view);
+        let (lo, hi) = self.clip_group.iter().flat_map(|c| c.0.iter()).fold(([f32::MAX; 2], [f32::MIN; 2]), |(lo, hi), p| {
+            ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])])
+        });
+        let fit = (size[0] * 0.9 / (hi[0] - lo[0]).max(1e-3)).min(size[1] * 0.9 / (hi[1] - lo[1]).max(1e-3)).min(1.0);
+        let step = (size[0].min(size[1]) * 0.08).clamp(0.5, 4.0);
+        let mut shift = [step, -step];
+        let far = [lo[0] + (hi[0] - lo[0]) * fit, lo[1] + (hi[1] - lo[1]) * fit];
+        for k in 0..2 {
+            if far[k] + shift[k] > size[k] || lo[k] + shift[k] < 0.0 {
+                shift[k] = -shift[k];
+            }
+            shift[k] = shift[k].clamp(-lo[k], (size[k] - far[k]).max(-lo[k]));
+        }
+        self.checkpoint();
+        let (mut holes, mut details) = (0, 0);
+        for (mm, detail) in self.clip_group.clone() {
+            let points: Vec<[f32; 2]> = mm
+                .iter()
+                .map(|p| {
+                    let at = [lo[0] + (p[0] - lo[0]) * fit + shift[0], lo[1] + (p[1] - lo[1]) * fit + shift[1]];
+                    [(at[0] / size[0]).clamp(0.0, 1.0), (at[1] / size[1]).clamp(0.0, 1.0)]
+                })
+                .collect();
+            match detail {
+                Some(mut twin) => {
+                    twin.outline = points;
+                    twin.view = Some(view);
+                    self.bp.details.push(twin);
+                    details += 1;
+                }
+                None => {
+                    self.bp.shape_mut(view).loops.push(points);
+                    holes += 1;
+                }
+            }
+        }
+        let own = self.bp.shape(view).loops.len();
+        let all = own + self.bp.details_in(view).len();
+        self.group = (view, (own - holes..own).chain(all - details..all).collect());
+        (self.outline, self.second, self.selected) = (None, None, None);
+        self.multi.clear();
+        true
+    }
+
     /// A copy of every shape of the group, a little aside; the copies
     /// are the group from then on. False when there is no group.
     fn duplicate_group(&mut self) -> bool {
@@ -1434,6 +1510,7 @@ impl Session {
             .map(|p| [p[0] * size[0], p[1] * size[1]])
             .collect();
         self.clip = Some((mm, raise));
+        self.clip_group.clear();
         true
     }
 
@@ -3613,8 +3690,17 @@ impl App {
                     session.duplicate_group();
                     "Copied. Drag the copies into place."
                 } else {
-                    "For several shapes at once, press Ctrl+D: it makes a copy of each."
+                    session.copy_group();
+                    ctx.copy_text("gcode-cad outline".to_string());
+                    if cut {
+                        session.delete_group();
+                        "Cut. Ctrl+V puts them back, in any drawing."
+                    } else {
+                        "Copied. Ctrl+V pastes them, in any drawing."
+                    }
                 }
+            } else if paste && session.paste_group() {
+                "Pasted. Drag them into place."
             } else if paste {
                 if session.paste_outline() {
                     "Pasted. Drag it into place."
