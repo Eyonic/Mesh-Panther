@@ -100,6 +100,126 @@ fn shadow(mesh: &Mesh, view: View, lo: [f32; 2], hi: [f32; 2]) -> Vec<Vec<[f32; 
         .collect()
 }
 
+/// The edges of the solid that can be seen in a view, in mm, as short
+/// pieces: where two faces meet at an angle, and where a round face
+/// turns out of sight. Pieces behind other parts of the solid are left out.
+fn edges(mesh: &Mesh, view: View, lo: [f32; 2], hi: [f32; 2]) -> Vec<[[f32; 2]; 2]> {
+    let (a, b) = axes(view);
+    // Which way is towards the eye.
+    let (c, sign) = match view {
+        View::Front => (1, -1.0),
+        View::Side => (0, 1.0),
+        View::Top => (2, 1.0),
+    };
+    let px = ((hi[0] - lo[0]).max(hi[1] - lo[1]) / 1400.0).max(0.005);
+    let (gw, gh) = (((hi[0] - lo[0]) / px).ceil() as usize + 2, ((hi[1] - lo[1]) / px).ceil() as usize + 2);
+    let flat = |q: [f32; 3]| [(q[a] - lo[0]) / px + 1.0, (q[b] - lo[1]) / px + 1.0, sign * q[c] / px];
+    // How near the solid is at every place of the grid.
+    let mut near = vec![f32::MIN; gw * gh];
+    for t in 0..mesh.triangles.len() {
+        let p = mesh.corners(t).map(flat);
+        let area = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[2][0] - p[0][0]) * (p[1][1] - p[0][1]);
+        if area.abs() < 1e-9 {
+            continue;
+        }
+        let low = [0, 1].map(|k| p.iter().map(|q| q[k]).fold(f32::MAX, f32::min).floor().max(0.0) as usize);
+        let high = [0, 1].map(|k| p.iter().map(|q| q[k]).fold(f32::MIN, f32::max).ceil() as usize);
+        for y in low[1]..high[1].min(gh) {
+            for x in low[0]..high[0].min(gw) {
+                let at = [x as f32 + 0.5, y as f32 + 0.5];
+                let part = |i: usize, j: usize| {
+                    ((p[i][0] - at[0]) * (p[j][1] - at[1]) - (p[j][0] - at[0]) * (p[i][1] - at[1])) / area
+                };
+                let w = [part(1, 2), part(2, 0), part(0, 1)];
+                if w.iter().all(|v| *v >= 0.0) {
+                    let cell = &mut near[y * gw + x];
+                    *cell = cell.max(w[0] * p[0][2] + w[1] * p[1][2] + w[2] * p[2][2]);
+                }
+            }
+        }
+    }
+    // The two faces at every edge (corners at the same place count as one).
+    let mut names: std::collections::HashMap<[i32; 3], u32> = std::collections::HashMap::new();
+    let name: Vec<u32> = mesh
+        .vertices
+        .iter()
+        .map(|v| {
+            let next = names.len() as u32;
+            *names.entry(v.map(|c| (c * 2000.0).round() as i32)).or_insert(next)
+        })
+        .collect();
+    let mut at_edge: std::collections::HashMap<(u32, u32), Vec<u32>> = std::collections::HashMap::new();
+    for (t, corners) in mesh.triangles.iter().enumerate() {
+        for k in 0..3 {
+            let (i, j) = (name[corners[k] as usize], name[corners[(k + 1) % 3] as usize]);
+            if i != j {
+                at_edge.entry((i.min(j), i.max(j))).or_default().push(t as u32);
+            }
+        }
+    }
+    let mut place = vec![[0.0f32; 3]; names.len()];
+    for (v, n) in mesh.vertices.iter().zip(&name) {
+        place[*n as usize] = *v;
+    }
+    let unit = |t: u32| {
+        let n = mesh.normal(t as usize);
+        let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-12);
+        [n[0] / l, n[1] / l, n[2] / l]
+    };
+    let mut seen = Vec::new();
+    for ((i, j), faces) in &at_edge {
+        if faces.len() != 2 {
+            continue;
+        }
+        let (n1, n2) = (unit(faces[0]), unit(faces[1]));
+        let (f1, f2) = (sign * n1[c], sign * n2[c]);
+        let bend = n1[0] * n2[0] + n1[1] * n2[1] + n1[2] * n2[2];
+        let turns_away = (f1 > 1e-4) != (f2 > 1e-4);
+        let sharp = bend < 0.82 && (f1 > 1e-4 || f2 > 1e-4);
+        if !turns_away && !sharp {
+            continue;
+        }
+        let (p, q) = (flat(place[*i as usize]), flat(place[*j as usize]));
+        let steps = ((q[0] - p[0]).hypot(q[1] - p[1]).ceil() as usize).max(1);
+        let shows = |k: usize| {
+            let t = (k as f32 + 0.5) / steps as f32;
+            let at = [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t];
+            let (x, y) = (at[0] as isize, at[1] as isize);
+            // In front of the farthest thing around it: not behind a face.
+            let mut behind = f32::MAX;
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    let (x, y) = (x + dx, y + dy);
+                    let there = if x < 0 || y < 0 || x as usize >= gw || y as usize >= gh {
+                        f32::MIN
+                    } else {
+                        near[y as usize * gw + x as usize]
+                    };
+                    behind = behind.min(there);
+                }
+            }
+            at[2] + 1.5 >= behind
+        };
+        let mut from = None;
+        for k in 0..=steps {
+            let on = k < steps && shows(k);
+            match (from, on) {
+                (None, true) => from = Some(k),
+                (Some(start), false) => {
+                    let ends = [start, k].map(|e| {
+                        let t = e as f32 / steps as f32;
+                        [lo[0] + (p[0] + (q[0] - p[0]) * t - 1.0) * px, lo[1] + (p[1] + (q[1] - p[1]) * t - 1.0) * px]
+                    });
+                    seen.push(ends);
+                    from = None;
+                }
+                _ => {}
+            }
+        }
+    }
+    seen
+}
+
 /// The sheet as an SVG document, from the drawings alone.
 pub fn svg(bp: &Blueprint, name: &str) -> String {
     sheet(bp, name, None)
@@ -247,6 +367,14 @@ fn sheet(bp: &Blueprint, name: &str, solid: Option<&Mesh>) -> String {
         let place = |p: [f32; 2]| on_paper([p[0] * size[0], p[1] * size[1]]);
         // The solid's own outline in place of the drawn outside and holes.
         let shadows = solid.map(|mesh| shadow(mesh, view, from, to));
+        if let Some(mesh) = solid {
+            let mut path = String::new();
+            for [p, q] in edges(mesh, view, from, to) {
+                let (p, q) = (on_paper(p), on_paper(q));
+                path.push_str(&format!("M{:.2} {:.2}L{:.2} {:.2}", p[0], p[1], q[0], q[1]));
+            }
+            out.push_str(&format!("<path d=\"{path}\" stroke-width=\"0.25\" stroke-linecap=\"round\"/>\n"));
+        }
         for outline in shadows.iter().flatten() {
             let mut path = String::new();
             for (i, p) in outline.iter().enumerate() {
@@ -275,7 +403,8 @@ fn sheet(bp: &Blueprint, name: &str, solid: Option<&Mesh>) -> String {
         }
         for i in bp.details_in(view) {
             let detail = &bp.details[i];
-            if detail.more.off {
+            // (With the solid, what can be seen is already drawn from it.)
+            if detail.more.off || (shadows.is_some() && detail.faces().0) {
                 continue;
             }
             // (Only on the far face: hidden from here, so dashed.)
@@ -394,7 +523,7 @@ fn sheet(bp: &Blueprint, name: &str, solid: Option<&Mesh>) -> String {
         2.4,
         false,
         if solid.is_some() {
-            "Thick lines: the part's own outline in each view. Thin lines: bumps and pockets as drawn."
+            "Lines: the part's outline and its edges in each view, from the solid. Dashed: shapes on the far side, as drawn."
         } else {
             "The outlines as drawn; sloped, tilted and rounded shapes show as their flat outline."
         },
