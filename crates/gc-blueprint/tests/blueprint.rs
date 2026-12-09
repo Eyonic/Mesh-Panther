@@ -506,6 +506,28 @@ fn a_hole_goes_through_a_bump_on_top_of_it() {
 }
 
 #[test]
+fn a_part_is_made_bigger_without_stretching_its_holes() {
+    use gc_blueprint::tidy;
+    let mut bp = Blueprint {
+        width: 40.0,
+        depth: 30.0,
+        height: 20.0,
+        ..Default::default()
+    };
+    let size = bp.view_size(View::Top);
+    bp.top.loops.push(tidy::circle_at([10.0, 10.0], 4.0, size));
+    // Wider to the right, deeper at the low side.
+    bp.resize_view(View::Top, [60.0, 40.0], [false, true]);
+    assert_eq!((bp.width, bp.depth, bp.height), (60.0, 40.0, 20.0));
+    let (c, r) = tidy::as_circle(&bp.top.loops[1], bp.view_size(View::Top)).expect("still a circle");
+    assert!((r - 4.0).abs() < 0.01);
+    assert!((c[0] - 10.0).abs() < 0.01 && (c[1] - 20.0).abs() < 0.01, "{c:?}");
+    // The outside still fills the drawing.
+    let (lo, hi) = tidy::box_mm(&bp.top.loops[0], bp.view_size(View::Top));
+    assert!(lo[0].abs() < 0.01 && (hi[0] - 60.0).abs() < 0.01 && (hi[1] - 40.0).abs() < 0.01);
+}
+
+#[test]
 fn a_pocket_can_begin_inside_the_part() {
     let mut bp = Blueprint {
         width: 40.0,

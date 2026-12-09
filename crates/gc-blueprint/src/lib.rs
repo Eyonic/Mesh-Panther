@@ -311,6 +311,67 @@ impl Blueprint {
         }
     }
 
+    /// Make a view `new` mm wide and high. Unlike typing a size, nothing
+    /// is stretched: holes, bumps and pockets keep their own size and
+    /// place, and the outside keeps its corners as round as they were.
+    /// `from_low` says, per direction, that the part grows at its left or
+    /// bottom side (what is drawn then stays put against the other side).
+    pub fn resize_view(&mut self, view: View, new: [f32; 2], from_low: [bool; 2]) {
+        // Which of width, depth and height each direction of a view is.
+        let dims = |v: View| match v {
+            View::Front => [0, 2],
+            View::Top => [0, 1],
+            View::Side => [1, 2],
+        };
+        let old = [self.width, self.depth, self.height];
+        let mut now = old;
+        let mut low = [false; 3];
+        for a in 0..2 {
+            now[dims(view)[a]] = new[a].clamp(1.0, 1000.0);
+            low[dims(view)[a]] = from_low[a];
+        }
+        let moved = |p: Point, v: View| -> Point {
+            let d = dims(v);
+            let mut q = p;
+            for a in 0..2 {
+                let shift = if low[d[a]] { now[d[a]] - old[d[a]] } else { 0.0 };
+                q[a] = ((p[a] * old[d[a]] + shift) / now[d[a]]).clamp(0.0, 1.0);
+            }
+            q
+        };
+        for v in [View::Front, View::Top, View::Side] {
+            let d = dims(v);
+            let (was, will) = ([old[d[0]], old[d[1]]], [now[d[0]], now[d[1]]]);
+            if was == will {
+                continue;
+            }
+            let shape = self.shape_mut(v);
+            for (l, outline) in shape.loops.iter_mut().enumerate() {
+                if l == 0 {
+                    // The outside grows with the part, corner by corner.
+                    let mut nodes = corners::nodes(outline, was);
+                    for node in &mut nodes {
+                        for a in 0..2 {
+                            node.at[a] *= will[a] / was[a];
+                        }
+                    }
+                    *outline = corners::outline(&nodes, will);
+                } else {
+                    for p in outline.iter_mut() {
+                        *p = moved(*p, v);
+                    }
+                }
+            }
+        }
+        for i in 0..self.details.len() {
+            let v = self.face_of(&self.details[i]);
+            for p in self.details[i].outline.iter_mut() {
+                *p = moved(*p, v);
+            }
+        }
+        (self.width, self.depth, self.height) = (now[0], now[1], now[2]);
+    }
+
     /// Keep sizes and drawings within what can be built.
     pub fn sanitize(&mut self) {
         for size in [&mut self.width, &mut self.depth, &mut self.height] {

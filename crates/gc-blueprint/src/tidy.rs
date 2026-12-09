@@ -280,17 +280,7 @@ pub fn basic(kind: Basic, lo: Point, hi: Point, size: [f32; 2]) -> Vec<Point> {
         Basic::Gear => {
             // Teeth about 2.5 mm apart on the rim, at least eight of them;
             // each is narrower at its tip than at its root.
-            let r = half[0].min(half[1]);
-            let teeth = ((r * std::f32::consts::TAU / 5.0).round() as usize).clamp(8, 60);
-            let deep = (r * 0.22).min(2.6).max(r * 0.08);
-            let mut unit = Vec::new();
-            for t in 0..teeth {
-                for (part, radius) in [(-0.27, r - deep), (-0.13, r), (0.13, r), (0.27, r - deep)] {
-                    let a = (t as f32 + part) / teeth as f32 * std::f32::consts::TAU;
-                    unit.push([a.cos() * radius, a.sin() * radius]);
-                }
-            }
-            fill(unit)
+            fill(gear(half[0].min(half[1])))
         }
         Basic::Star => fill(around(10, quarter, &|i| if i % 2 == 0 { 1.0 } else { 0.45 })),
     };
@@ -302,6 +292,52 @@ pub fn basic(kind: Basic, lo: Point, hi: Point, size: [f32; 2]) -> Vec<Point> {
             ]
         })
         .collect()
+}
+
+/// A gear wheel `outer` mm in radius, around the origin. The teeth are
+/// real gear teeth (involute, 20 degrees) of about module 2, so two of
+/// these roll on each other; a small wheel gets finer teeth, never fewer
+/// than ten.
+pub fn gear(outer: f32) -> Vec<Point> {
+    let teeth = ((outer - 2.0).round() as usize).clamp(10, 90) as f32;
+    // The tips stand one module outside the pitch circle.
+    let pitch = outer / (1.0 + 2.0 / teeth);
+    let module = 2.0 * pitch / teeth;
+    let base = pitch * 20.0f32.to_radians().cos();
+    let root = (pitch - 1.25 * module).max(outer * 0.3);
+    let involute = |radius: f32| {
+        let a = (base / radius).clamp(-1.0, 1.0).acos();
+        a.tan() - a
+    };
+    // Half the tooth's angle at a radius: it gets thinner outwards.
+    let half_at = |radius: f32| {
+        std::f32::consts::PI / (2.0 * teeth) + involute(pitch) - involute(radius.max(base))
+    };
+    let from = base.max(root);
+    let flank: Vec<(f32, f32)> = (0..=5)
+        .map(|i| from + (outer - from) * i as f32 / 5.0)
+        .map(|radius| (radius, half_at(radius).max(0.0)))
+        .collect();
+    let mut points = Vec::new();
+    for t in 0..teeth as usize {
+        let middle = t as f32 / teeth * std::f32::consts::TAU;
+        let mut add = |radius: f32, angle: f32| {
+            points.push([(middle + angle).cos() * radius, (middle + angle).sin() * radius]);
+        };
+        if root < from {
+            add(root, -flank[0].1);
+        }
+        for &(radius, half) in &flank {
+            add(radius, -half);
+        }
+        for &(radius, half) in flank.iter().rev() {
+            add(radius, half);
+        }
+        if root < from {
+            add(root, flank[0].1);
+        }
+    }
+    points
 }
 
 /// Whether the outline is an oval: every point lies on the ellipse that

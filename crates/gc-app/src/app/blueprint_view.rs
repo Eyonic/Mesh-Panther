@@ -94,7 +94,16 @@ struct Shaping {
     together: Vec<usize>,
     lo: [f32; 2],
     hi: [f32; 2],
+    /// Where on screen the pull began and how many pixels a mm was then.
+    press: egui::Pos2,
+    scale: f32,
+    /// The whole part as it was, when its outside is being resized.
+    before: Option<Box<Blueprint>>,
 }
+
+/// Which side of a box each of its eight handles moves, across and up:
+/// -1 the low one, 1 the high one, 0 neither.
+const BOX_SIDES: [[i8; 2]; 8] = [[-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0]];
 
 impl Shaping {
     fn begin(
@@ -137,6 +146,9 @@ impl Shaping {
             together,
             lo,
             hi,
+            press: egui::Pos2::ZERO,
+            scale: 1.0,
+            before: None,
         })
     }
 
@@ -175,9 +187,7 @@ impl Shaping {
 /// The box `lo`..`hi` after handle `k` is pulled to `to` (all in mm).
 /// `even` keeps its proportions.
 fn pulled_box(lo: [f32; 2], hi: [f32; 2], k: usize, to: [f32; 2], even: bool) -> ([f32; 2], [f32; 2]) {
-    // Which side each handle moves: -1 the low one, 1 the high one.
-    const SIDES: [[i8; 2]; 8] = [[-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0]];
-    let side = SIDES[k % 8];
+    let side = BOX_SIDES[k % 8];
     let (mut new_lo, mut new_hi) = (lo, hi);
     for a in 0..2 {
         match side[a] {
@@ -265,6 +275,10 @@ pub struct Session {
     undo: Vec<Blueprint>,
     redo: Vec<Blueprint>,
     drag: Option<PointRef>,
+    /// Points that follow the dragged one, and how much: the ones between
+    /// it and the next handle on each side, so a traced line bends
+    /// smoothly.
+    soft: Vec<(usize, f32)>,
     shaping: Option<Shaping>,
     selected: Option<PointRef>,
     /// Several points selected together (with a box or Shift-click).
@@ -339,6 +353,7 @@ impl Session {
             undo: Vec::new(),
             redo: Vec::new(),
             drag: None,
+            soft: Vec::new(),
             shaping: None,
             selected: None,
             outline: None,
@@ -3631,7 +3646,7 @@ impl App {
         };
         // The eight resize handles around the selected hole or detail.
         let box_handles = |l: usize, outline: &[[f32; 2]], active: Option<usize>| -> Option<[egui::Pos2; 8]> {
-            if l == 0 || active != Some(l) {
+            if active != Some(l) {
                 return None;
             }
             let (lo, hi) = gc_blueprint::tidy::box_mm(outline, size);
@@ -3648,6 +3663,48 @@ impl App {
                 );
                 at + out * BOX_GAP
             }))
+        };
+        // Which points of an outline are shown as handles. A line traced
+        // from a photo has hundreds of points; only its corners and one
+        // point every so often are held, and the rest follow.
+        let handle_flags = |outline: &[[f32; 2]]| -> Vec<bool> {
+            let n = outline.len();
+            if n <= 8 {
+                return vec![true; n];
+            }
+            let at: Vec<egui::Pos2> = outline.iter().map(|p| to_screen(*p)).collect();
+            let sharp = |i: usize| {
+                let (a, b) = (at[i] - at[(i + n - 1) % n], at[(i + 1) % n] - at[i]);
+                (a.x * b.y - a.y * b.x).atan2(a.dot(b)).abs() > 0.44
+            };
+            let first = (0..n).find(|&i| sharp(i)).unwrap_or(0);
+            let mut flags = vec![false; n];
+            flags[first] = true;
+            let mut since = 0.0;
+            for step in 1..n {
+                let i = (first + step) % n;
+                since += at[i].distance(at[(i + n - 1) % n]);
+                if (sharp(i) && since >= 18.0) || since >= 44.0 {
+                    flags[i] = true;
+                    since = 0.0;
+                }
+            }
+            flags
+        };
+        // The points that follow point `i` when it is dragged.
+        let followers = |outline: &[[f32; 2]], i: usize| -> Vec<(usize, f32)> {
+            let n = outline.len();
+            let flags = handle_flags(outline);
+            let mut soft = Vec::new();
+            for way in [1, n - 1] {
+                let reach = (1..n / 2)
+                    .find(|&s| flags[(i + s * way) % n])
+                    .unwrap_or(1);
+                for s in 1..reach {
+                    soft.push(((i + s * way) % n, 1.0 - s as f32 / reach as f32));
+                }
+            }
+            soft
         };
         let nearest_handle = |shape: &Shape, at: egui::Pos2| -> Option<(usize, usize)> {
             let mut best = (HANDLE_REACH, None);
@@ -3679,9 +3736,10 @@ impl App {
                         }
                     }
                 } else {
+                    let flags = handle_flags(outline);
                     for (i, p) in outline.iter().enumerate() {
                         let d = to_screen(*p).distance(at);
-                        if d < best.0 {
+                        if flags[i] && d < best.0 {
                             best = (d, Some((l, i)));
                         }
                     }
@@ -3785,6 +3843,12 @@ impl App {
                         let alone = ui.input(|i| i.modifiers.alt);
                         session.shaping =
                             Shaping::begin(view, l, i, nodes, &shape_now.loops[l], size, alone);
+                        let whole = (l == 0 && i >= BOX).then(|| Box::new(session.bp.clone()));
+                        if let (Some(shaping), Some(at)) = (session.shaping.as_mut(), pointer) {
+                            shaping.press = at;
+                            shaping.scale = scale;
+                            shaping.before = whole;
+                        }
                     }
                 }
             } else if let Some((l, i)) = hover_handle {
@@ -3810,6 +3874,11 @@ impl App {
                     if response.drag_started() {
                         session.checkpoint();
                         session.drag = Some(me);
+                        session.soft = if i < CORNER {
+                            followers(&shape_now.loops[l], i)
+                        } else {
+                            Vec::new()
+                        };
                     }
                     session.multi.clear();
                 }
@@ -3850,6 +3919,9 @@ impl App {
                 session.outline = Some((view, l));
                 if response.drag_started() {
                     session.drag = Some((view, l, i));
+                    session.soft = loop_mut(&mut session.bp, view, l)
+                        .map(|points| followers(points, i))
+                        .unwrap_or_default();
                 }
             } else if let (Some(l), Some(at)) = (hover_inside, pointer) {
                 // Inside a hole or detail: select it, and move it when dragged.
@@ -3955,17 +4027,54 @@ impl App {
                             };
                         }
                     }
-                } else if let Some(p) =
-                    loop_mut(&mut session.bp, view, l).and_then(|o| o.get_mut(i))
-                {
-                    *p = from_screen(at);
+                } else {
+                    let soft = session.soft.clone();
+                    if let Some(points) = loop_mut(&mut session.bp, view, l) {
+                        if let Some(old) = points.get(i).copied() {
+                            let new = from_screen(at);
+                            points[i] = new;
+                            for (j, weight) in soft {
+                                if let Some(q) = points.get_mut(j) {
+                                    for a in 0..2 {
+                                        q[a] = (q[a] + (new[a] - old[a]) * weight).clamp(0.0, 1.0);
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
         if let (Some(shaping), Some(at)) = (session.shaping.clone(), response.interact_pointer_pos()) {
-            if shaping.view == view && response.dragged() {
+            let even = ui.input(|i| i.modifiers.shift);
+            if let (true, true, Some(before)) =
+                (shaping.view == view, response.dragged(), shaping.before.as_ref())
+            {
+                // The outside: the part itself gets bigger or smaller, and
+                // what is drawn in it keeps its size and place.
+                let k = shaping.handle - BOX;
+                let side = BOX_SIDES[k % 8];
+                let mut to = [0.0; 2];
+                for a in 0..2 {
+                    let held = match side[a] {
+                        -1 => shaping.lo[a],
+                        1 => shaping.hi[a],
+                        _ => (shaping.lo[a] + shaping.hi[a]) / 2.0,
+                    };
+                    let pulled = if a == 0 { at.x - shaping.press.x } else { shaping.press.y - at.y };
+                    to[a] = held + pulled / shaping.scale;
+                }
+                let (lo, hi) = pulled_box(shaping.lo, shaping.hi, k, to, even);
+                let was = before.view_size(view);
+                let mut bp = (**before).clone();
+                let new = [0, 1].map(|a| {
+                    let grow = (hi[a] - lo[a]) / (shaping.hi[a] - shaping.lo[a]).max(1e-3);
+                    ((was[a] * grow) * 2.0).round() / 2.0
+                });
+                bp.resize_view(view, new, [side[0] == -1, side[1] == -1]);
+                session.bp = bp;
+            } else if shaping.view == view && response.dragged() {
                 let u = from_screen(at);
-                let even = ui.input(|i| i.modifiers.shift);
                 let new = shaping.pulled(
                     [u[0] * size[0], u[1] * size[1]],
                     even,
@@ -4208,6 +4317,7 @@ impl App {
                 stroke
             };
             painter.add(egui::Shape::closed_line(points.clone(), stroke));
+            let mut shown_handles: Vec<bool> = Vec::new();
             let nodes_here = gc_blueprint::corners::nodes(outline, size);
             let round_here = gc_blueprint::corners::any_round(&nodes_here);
             let now_active = session.outline.filter(|o| o.0 == view).map(|o| o.1);
@@ -4237,16 +4347,16 @@ impl App {
                 let selected =
                     session.selected == Some((view, l, i)) || session.multi.contains(&(view, l, i));
                 let hot = selected || (hover_handle == Some((l, i)) && response.hovered());
-                // Points packed closely (a rounded corner) are shown as
-                // small dots, so the corner stays readable.
-                let n = points.len();
-                let crowded = n > 2
-                    && at.distance(points[(i + 1) % n]) < 11.0
-                    && at.distance(points[(i + n - 1) % n]) < 11.0;
+                // Of a line with very many points only some are held; the
+                // others follow (see `handle_flags`).
+                if i == 0 {
+                    shown_handles = handle_flags(outline);
+                }
+                if !selected && !shown_handles.get(i).copied().unwrap_or(true) {
+                    continue;
+                }
                 let radius = if hot {
                     7.0
-                } else if crowded {
-                    1.6
                 } else if chosen || l < own_loops {
                     4.5
                 } else {
@@ -4304,6 +4414,7 @@ impl App {
                     );
                 }
                 let (lo, hi) = gc_blueprint::tidy::box_mm(outline, size);
+                if l > 0 {
                 painter.text(
                     handles[5] - egui::vec2(0.0, 8.0),
                     egui::Align2::CENTER_BOTTOM,
@@ -4311,6 +4422,7 @@ impl App {
                     egui::FontId::proportional(12.0),
                     visuals.strong_text_color(),
                 );
+                }
             }
             if l >= own_loops {
                 // Number it, to match the list in the panel.
