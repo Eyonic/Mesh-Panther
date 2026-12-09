@@ -191,11 +191,22 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                 match kind {
                     Kind::OuterWall => s.outer_wall_speed,
                     Kind::Wall | Kind::Skirt => s.wall_speed,
-                    Kind::Solid | Kind::Infill | Kind::Support => s.infill_speed,
+                    Kind::Infill => s.infill_speed,
+                    Kind::Solid => if s.solid_speed > 0.0 { s.solid_speed } else { s.infill_speed },
+                    Kind::Support => if s.support_speed > 0.0 { s.support_speed } else { s.infill_speed },
                     Kind::Top => s.top_speed,
                     Kind::Bridge => s.bridge_speed,
-                    Kind::Thin | Kind::Iron => s.outer_wall_speed,
+                    Kind::Thin => if s.thin_speed > 0.0 { s.thin_speed } else { s.outer_wall_speed },
+                    Kind::Iron => s.outer_wall_speed,
                 }
+            };
+            // (A small round of wall, like that of a screw hole, is
+            // printed slower: it comes out rounder.)
+            let speed = if n > 0 && s.small_speed > 0.0 && path.closed && matches!(kind, Kind::Wall | Kind::OuterWall) {
+                let round: f64 = points.windows(2).map(|w| away(w[0], w[1])).sum();
+                if round < 41.0 { speed.min(s.small_speed) } else { speed }
+            } else {
+                speed
             };
             // (A small layer is printed slower, to give it time to cool.)
             let speed = if kind == Kind::Bridge { s.bridge_speed } else { (speed * cool).max(speed.min(10.0)) };

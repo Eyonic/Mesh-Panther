@@ -497,3 +497,46 @@ fn the_file_can_carry_a_picture_and_tell_how_far_the_print_is() {
     // And otherwise the same print.
     assert_eq!(plain.filament_mm, sliced.filament_mm);
 }
+
+#[test]
+fn a_small_round_of_wall_is_printed_slower() {
+    // A plate with a hole 4 mm across.
+    let mut part = Vec::new();
+    let ring = |r: f32| -> Vec<[f32; 2]> { (0..32).map(|k| (k as f32 * std::f32::consts::TAU / 32.0).sin_cos()).map(|(s, c)| [15.0 + r * c, 15.0 + r * s]).collect() };
+    let (hole, far) = (ring(2.0), ring(30.0));
+    for k in 0..32 {
+        let n = (k + 1) % 32;
+        // The wall of the hole, and the plate around it as a fan of
+        // quads out to a round edge.
+        // (the wall of a hole looks inward: the other way round)
+        for (a, b) in [(hole[n], hole[k])] {
+            part.push([[a[0], a[1], 0.0], [b[0], b[1], 0.0], [b[0], b[1], 2.0]]);
+            part.push([[a[0], a[1], 0.0], [b[0], b[1], 2.0], [a[0], a[1], 2.0]]);
+        }
+        for z in [0.0, 2.0] {
+            part.push([[hole[k][0], hole[k][1], z], [far[k][0], far[k][1], z], [far[n][0], far[n][1], z]]);
+            part.push([[hole[k][0], hole[k][1], z], [far[n][0], far[n][1], z], [hole[n][0], hole[n][1], z]]);
+        }
+        part.push([[far[k][0], far[k][1], 0.0], [far[n][0], far[n][1], 0.0], [far[n][0], far[n][1], 2.0]]);
+        part.push([[far[k][0], far[k][1], 0.0], [far[n][0], far[n][1], 2.0], [far[k][0], far[k][1], 2.0]]);
+    }
+    let sliced = slice(&part, &Settings { small_speed: 12.0, layer_seconds: 0.0, ..Settings::default() }).unwrap();
+    // In a layer: the speed each wall line is printed at, with how far it
+    // is from the middle of the hole.
+    let (mut speed, mut on, mut found) = (0.0, false, Vec::new());
+    for line in layer_of(&sliced.gcode, 5).lines() {
+        if let Some(name) = line.strip_prefix(";TYPE:") {
+            on = name.contains("erimeter");
+        } else if let Some(f) = line.strip_prefix("G1 F") {
+            speed = f.parse::<f64>().unwrap() / 60.0;
+        } else if on && line.starts_with("G1 X") && line.contains(" E") {
+            let num = |tag: char| line.split_whitespace().find_map(|w| w.strip_prefix(tag)).and_then(|n| n.parse::<f64>().ok()).unwrap();
+            found.push(((num('X') - 110.0).hypot(num('Y') - 110.0), speed));
+        }
+    }
+    let near: Vec<f64> = found.iter().map(|(r, _)| (*r * 10.0).round() / 10.0).collect();
+    assert!(found.iter().any(|(r, _)| *r < 4.0) && found.iter().any(|(r, _)| *r > 20.0), "{near:?}");
+    for (r, speed) in found {
+        assert!(if r < 4.0 { speed <= 12.0 } else { speed >= 30.0 }, "{speed} mm/s at {r:.1} mm from the hole");
+    }
+}

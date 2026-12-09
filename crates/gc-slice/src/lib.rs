@@ -94,6 +94,13 @@ pub struct Settings {
     pub wall_speed: f64,
     pub outer_wall_speed: f64,
     pub infill_speed: f64,
+    /// Closed layers inside, supports, thin lines and small rounds of
+    /// wall (under 13 mm across), in mm/s; 0: as the kind they are most
+    /// like.
+    pub solid_speed: f64,
+    pub support_speed: f64,
+    pub thin_speed: f64,
+    pub small_speed: f64,
     /// The top that shows, in mm/s.
     pub top_speed: f64,
     pub first_speed: f64,
@@ -159,6 +166,10 @@ impl Default for Settings {
             wall_speed: 60.0,
             outer_wall_speed: 30.0,
             infill_speed: 60.0,
+            solid_speed: 0.0,
+            support_speed: 0.0,
+            thin_speed: 0.0,
+            small_speed: 0.0,
             top_speed: 30.0,
             first_speed: 20.0,
             first_shrink: 0.0,
