@@ -479,3 +479,21 @@ fn the_first_layer_is_made_a_little_smaller_on_request() {
     let sliced = slice(&part, &Settings { first_shrink: 0.1, ..Settings::default() }).unwrap();
     assert!((wide(&sliced.gcode, 1) - wide(&sliced.gcode, 0) - 0.2).abs() < 0.01, "{} {}", wide(&sliced.gcode, 0), wide(&sliced.gcode, 1));
 }
+
+#[test]
+fn the_file_can_carry_a_picture_and_tell_how_far_the_print_is() {
+    let part = block([0.0; 3], [20.0, 20.0, 4.0]);
+    let plain = slice(&part, &Settings::default()).unwrap();
+    assert!(!plain.gcode.contains("thumbnail") && !plain.gcode.contains("M73"));
+    let sliced = slice(&part, &Settings { picture: true, progress: true, ..Settings::default() }).unwrap();
+    // Two pictures, before any move.
+    let first_move = sliced.gcode.find("\nG").unwrap();
+    assert_eq!(sliced.gcode[..first_move].matches("; thumbnail begin").count(), 2);
+    assert_eq!(sliced.gcode.matches("; thumbnail end").count(), 2);
+    // Further at every layer, from nothing to all of it.
+    let far: Vec<f64> = sliced.gcode.lines().filter_map(|l| l.strip_prefix("M73 P")).filter_map(|l| l.split(' ').next()?.parse().ok()).collect();
+    assert_eq!(far.len(), 21);
+    assert!(far[0] == 0.0 && far[20] == 100.0 && far.windows(2).all(|w| w[1] >= w[0]) && far[10] > 30.0 && far[10] < 70.0, "{far:?}");
+    // And otherwise the same print.
+    assert_eq!(plain.filament_mm, sliced.filament_mm);
+}

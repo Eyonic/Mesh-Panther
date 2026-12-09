@@ -355,6 +355,8 @@ pub fn slice_own(stl: &[u8], out: &Path, s: SliceSettings, bed: Bed, tail: &str)
         retract_speed: number("retract_speed", base.retract_speed).clamp(5.0, 200.0),
         flow: number("extrusion_multiplier", 1.0).clamp(0.5, 1.5),
         centre: [centre[0] as f64, centre[1] as f64],
+        picture: true,
+        progress: true,
         ..base
     };
     // The start and end G-code of the profile, filled in for this print.

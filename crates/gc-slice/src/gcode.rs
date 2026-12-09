@@ -34,8 +34,12 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
     let mut at: Option<P> = None;
     let (mut filament, mut seconds, mut travel) = (0.0f64, 0.0f64, 0.0f64);
     let mut pulled_back = false;
+    // Where each layer begins in the text, and how long the print has
+    // taken by then: for telling the printer how far it is.
+    let mut marks: Vec<(usize, f64)> = Vec::new();
     for (n, layer) in layers.iter().enumerate() {
         let _ = writeln!(g, ";LAYER_CHANGE\n;Z:{:.3}\n;HEIGHT:{:.3}", layer.z, layer.height);
+        marks.push((g.len(), seconds));
         let _ = writeln!(g, "G1 Z{:.3} F600", layer.z);
         if n == 1 {
             g.push_str("M106 S255\n");
@@ -226,6 +230,20 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
     }
     if s.retract > 0.0 {
         let _ = writeln!(g, "G1 E-{:.3} F{:.0}", s.retract, s.retract_speed * 60.0);
+    }
+    if s.progress && seconds > 0.0 {
+        // (Now the whole time is known: how far, and how many minutes to
+        // go, written in at every layer.)
+        let mut told = String::with_capacity(g.len() + marks.len() * 16 + 16);
+        let mut from = 0;
+        for (at, so_far) in &marks {
+            told.push_str(&g[from..*at]);
+            let _ = writeln!(told, "M73 P{:.0} R{:.0}", (so_far / seconds * 100.0).floor(), ((seconds - so_far) / 60.0).ceil());
+            from = *at;
+        }
+        told.push_str(&g[from..]);
+        told.push_str("M73 P100 R0\n");
+        g = told;
     }
     if s.end.trim().is_empty() {
         let top = layers.last().map_or(0.0, |l| l.z);

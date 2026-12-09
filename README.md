@@ -608,6 +608,9 @@ What it does:
 - the top that shows is filled from one side to the other, never from
   two sides at once, so it shines evenly without ridges, and at the
   speed for tops in your profile;
+- a small picture of the part in the file, which the screen of the
+  printer shows beside its name, and at every layer how far the print
+  is and how many minutes are left (M73);
 - never more plastic a second than your profile says the hot end melts:
   lines that would ask more are printed slower;
 - the first layer a little smaller all round if your profile asks for it

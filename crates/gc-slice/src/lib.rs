@@ -9,6 +9,7 @@
 mod fill;
 mod gcode;
 mod layers;
+mod picture;
 pub mod template;
 mod thin;
 
@@ -111,6 +112,11 @@ pub struct Settings {
     pub bed: f64,
     /// More or less plastic than worked out (1 = as worked out).
     pub flow: f64,
+    /// A small picture of the part in the file, for the screen of the
+    /// printer.
+    pub picture: bool,
+    /// How far the print is, told to the printer at every layer (M73).
+    pub progress: bool,
     /// Where the middle of the part goes on the bed, in mm.
     pub centre: P,
     /// G-code before and after the print; empty: a plain, safe one.
@@ -163,6 +169,8 @@ impl Default for Settings {
             nozzle: 210.0,
             bed: 60.0,
             flow: 1.0,
+            picture: false,
+            progress: false,
             centre: [110.0, 110.0],
             start: String::new(),
             end: String::new(),
@@ -248,7 +256,14 @@ pub fn slice(triangles: &[Triangle], settings: &Settings) -> Result<Sliced, Stri
     if layers.is_empty() {
         return Err("The part is thinner than one layer.".to_string());
     }
-    Ok(gcode::write(&layers, settings))
+    let mut sliced = gcode::write(&layers, settings);
+    if settings.picture {
+        // (Before everything else: that is where screens look for it.)
+        let pictures = picture::as_comment(triangles, 32) + &picture::as_comment(triangles, 300);
+        let after = sliced.gcode.find('\n').map_or(0, |n| n + 1);
+        sliced.gcode.insert_str(after, &pictures);
+    }
+    Ok(sliced)
 }
 
 /// How high the last layer of a solid ends, and how many layers it has:

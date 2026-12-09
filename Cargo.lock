@@ -1269,7 +1269,9 @@ dependencies = [
 name = "gc-slice"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "i_overlay",
+ "png 0.18.1",
 ]
 
 [[package]]
