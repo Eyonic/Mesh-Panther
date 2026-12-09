@@ -5649,7 +5649,7 @@ impl App {
                                 ui,
                                 matches!(session.tool, Tool::Shape(_)),
                                 icons::for_label(last.label()).unwrap_or("box"),
-                                "Shapes: press to choose one, then drag on the drawing to draw it or click to place one. Shift keeps it even, Alt draws from the middle.",
+                                "Shapes: press to choose one, then drag on the drawing to draw it or click to place one. Shift keeps it even, Alt draws from the middle. It lands on half millimetres; Ctrl: exactly where the mouse is.",
                             )
                         })
                         .inner;
@@ -6345,6 +6345,23 @@ impl App {
         };
         if let Some(kind) = placing {
             let (even, from_middle) = ui.input(|i| (i.modifiers.shift, i.modifiers.alt));
+            // What is drawn lands on round numbers: half millimetres, or
+            // tenths when zoomed in far (Ctrl: exactly where the mouse is).
+            let step = if ui.input(|i| i.modifiers.command) {
+                0.0
+            } else if scale > 14.0 {
+                0.1
+            } else {
+                0.5
+            };
+            let from_screen = |at: egui::Pos2| {
+                let p = from_screen(at);
+                if step > 0.0 {
+                    [(p[0] * size[0] / step).round() * step / size[0], (p[1] * size[1] / step).round() * step / size[1]]
+                } else {
+                    p
+                }
+            };
             if response.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
             }
@@ -7238,7 +7255,21 @@ impl App {
                                 }
                             }
                             let reach = 6.0 / (scale * size[a]);
-                            if let Some((pull, line)) = caught(mine, &lines, reach) {
+                            let guide = caught(mine, &lines, reach);
+                            if guide.is_none() && !ui.input(|i| i.modifiers.command) {
+                                // No guide near: its lower left corner
+                                // lands on half millimetres (tenths when
+                                // zoomed in far; Ctrl: anywhere).
+                                let step = if scale > 14.0 { 0.1 } else { 0.5 } / size[a];
+                                let pull = (mine[0] / step).round() * step - mine[0];
+                                session.snapped[a] = pull;
+                                if a == 0 {
+                                    dx += pull;
+                                } else {
+                                    dy += pull;
+                                }
+                            }
+                            if let Some((pull, line)) = guide {
                                 session.snapped[a] = pull;
                                 if a == 0 {
                                     dx += pull;
