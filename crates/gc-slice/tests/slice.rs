@@ -41,7 +41,7 @@ fn a_hollow_block_has_closed_layers_and_open_ones() {
     let kinds_of = |layer: usize| {
         let text: Vec<&str> = sliced.gcode.split(";LAYER_CHANGE").collect();
         let l = text[layer + 1];
-        (l.contains(";TYPE:Solid infill"), l.contains(";TYPE:Internal infill"), l.contains(";TYPE:Skirt"))
+        (l.contains(";TYPE:Solid infill") || l.contains(";TYPE:Top solid infill"), l.contains(";TYPE:Internal infill"), l.contains(";TYPE:Skirt"))
     };
     assert_eq!(kinds_of(0), (true, false, true));
     assert_eq!(kinds_of(3), (true, false, false));
@@ -194,7 +194,7 @@ fn every_infill_pattern_takes_about_the_same_plastic() {
         printed(&sliced.gcode, "Internal infill").iter().map(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1])).sum::<f64>()
     };
     let lines = used(Pattern::Lines);
-    for pattern in [Pattern::Grid, Pattern::Triangles, Pattern::Gyroid] {
+    for pattern in [Pattern::Grid, Pattern::Triangles, Pattern::Gyroid, Pattern::Cubic] {
         let this = used(pattern);
         assert!((this / lines - 1.0).abs() < 0.15, "{pattern:?}: {this:.0} mm against {lines:.0} mm of lines");
     }
@@ -378,4 +378,104 @@ fn a_raft_lies_under_the_part_with_a_little_air_between() {
     // The part begins a tenth of a mm above the raft, and is whole.
     assert!(layer_of(&sliced.gcode, 3).contains(";Z:0.900"), "{}", &layer_of(&sliced.gcode, 3)[..40]);
     assert_eq!(sliced.gcode.matches(";LAYER_CHANGE").count(), plain.gcode.matches(";LAYER_CHANGE").count() + 3);
+}
+
+#[test]
+fn a_small_part_gets_more_loops_of_skirt_until_the_plastic_flows() {
+    let small = block([0.0, 0.0, 0.0], [4.0, 4.0, 1.0]);
+    let long = |min: f64| {
+        let sliced = slice(&small, &Settings { skirt_min: min, ..Settings::default() }).unwrap();
+        printed(layer_of(&sliced.gcode, 0), "Skirt/Brim").iter().map(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1])).sum::<f64>()
+    };
+    let (one, more) = (long(0.0), long(4.0));
+    // 4 mm of filament is about 120 mm of line; one loop is some 50.
+    assert!(one < 60.0 && more > 110.0 && more < 250.0, "{one:.0} mm of skirt without, {more:.0} mm with");
+}
+
+#[test]
+fn no_line_asks_more_plastic_a_second_than_the_hot_end_melts() {
+    // A line of 0.44 x 0.2 mm at 200 mm/s would be some 16 mm³/s.
+    let fast = Settings { wall_speed: 200.0, infill_speed: 200.0, outer_wall_speed: 200.0, layer_seconds: 0.0, ..Settings::default() };
+    let free = slice(&block([0.0, 0.0, 0.0], [40.0, 40.0, 2.0]), &fast).unwrap();
+    let held = slice(&block([0.0, 0.0, 0.0], [40.0, 40.0, 2.0]), &Settings { most_flow: 8.0, ..fast }).unwrap();
+    let fastest = |gcode: &str| {
+        layer_of(gcode, 3).lines().filter_map(|l| l.strip_prefix("G1 F")).filter_map(|f| f.parse::<f64>().ok()).fold(0.0, f64::max) / 60.0
+    };
+    assert!(fastest(&free.gcode) > 190.0, "{}", fastest(&free.gcode));
+    let top = fastest(&held.gcode);
+    // (A line is a strip with round sides: 0.0794 mm² across.)
+    assert!(top > 80.0 && top * 0.0794 <= 8.01, "{top} mm/s");
+}
+
+#[test]
+fn cubes_step_aside_as_they_rise() {
+    let part = block([0.0; 3], [40.0, 40.0, 6.0]);
+    let settings = Settings { pattern: Pattern::Cubic, infill: 20.0, top: 0, bottom: 0, skirt: false, ..Settings::default() };
+    let sliced = slice(&part, &settings).unwrap();
+    // The lines that run along x: at which y they lie in a layer.
+    let level = |layer: usize| -> Vec<f64> {
+        let mut ys: Vec<f64> = printed(layer_of(&sliced.gcode, layer), "Internal infill")
+            .iter()
+            .filter(|(a, b)| (a[1] - b[1]).abs() < 1e-6 && (a[0] - b[0]).abs() > 5.0)
+            .map(|(a, _)| a[1])
+            .collect();
+        ys.sort_by(f64::total_cmp);
+        ys.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+        ys
+    };
+    let (low, high) = (level(5), level(15));
+    assert!(low.len() >= 4 && high.len() >= 4, "{low:?} {high:?}");
+    // Ten layers of 0.2 mm up: 2 mm x 0.707 = 1.41 mm aside.
+    let stepped = high.iter().filter(|y| low.iter().any(|l| (*y - l - 1.4142).abs() < 0.02)).count();
+    assert!(stepped >= 4 && stepped + 1 >= high.len(), "{low:?} {high:?}");
+}
+
+#[test]
+fn the_top_that_shows_is_filled_from_one_side_to_the_other() {
+    // An L: filled any old way, one arm would be begun before the corner
+    // was done.
+    let mut part = block([0.0, 0.0, 0.0], [30.0, 10.0, 2.0]);
+    part.extend(block([0.0, 10.0, 0.0], [10.0, 30.0, 2.0]));
+    let sliced = slice(&part, &Settings::default()).unwrap();
+    let top = printed(layer_of(&sliced.gcode, 9), "Top solid infill");
+    assert!(top.len() > 50, "{} lines of top", top.len());
+    assert!(printed(layer_of(&sliced.gcode, 5), "Top solid infill").is_empty());
+    // Along the way the filling goes (at 135 degrees in this layer), a
+    // line never lies more than a row back from one laid earlier there.
+    let across = |p: [f64; 2]| (p[1] - p[0]) * std::f64::consts::FRAC_1_SQRT_2;
+    let along = |p: [f64; 2]| (p[0] + p[1]) * std::f64::consts::FRAC_1_SQRT_2;
+    let long: Vec<_> = top.iter().filter(|(a, b)| (across(*a) - across(*b)).abs() < 1e-3).collect();
+    for (n, (a, b)) in long.iter().enumerate() {
+        for (c, d) in &long[..n] {
+            let overlap = along(*a).min(along(*b)) < along(*c).max(along(*d)) - 0.5 && along(*a).max(along(*b)) > along(*c).min(along(*d)) + 0.5;
+            let step = across(*a) - across(*c);
+            assert!(!overlap || step.abs() > 0.6 || step > -1e-3 || step < 1e-3, "line {n}");
+        }
+    }
+    // One way only: the rows of lines that overlap each other never go
+    // back.
+    let mut seen: Vec<(f64, f64, f64)> = Vec::new();
+    let mut way = 0.0;
+    for (a, b) in &long {
+        let (row, lo, hi) = (across(*a), along(*a).min(along(*b)), along(*a).max(along(*b)));
+        for (r, l, h) in &seen {
+            if lo < h - 0.5 && hi > l + 0.5 && (row - r).abs() > 0.1 {
+                let this = (row - r).signum();
+                assert!(way == 0.0 || this == way, "the filling turns back at row {row:.2}");
+                way = this;
+            }
+        }
+        seen.push((row, lo, hi));
+    }
+}
+
+#[test]
+fn the_first_layer_is_made_a_little_smaller_on_request() {
+    let part = block([0.0; 3], [20.0, 20.0, 2.0]);
+    let wide = |gcode: &str, layer: usize| {
+        let walls = printed(layer_of(gcode, layer), "External perimeter");
+        walls.iter().map(|(a, _)| a[0]).fold(f64::MIN, f64::max) - walls.iter().map(|(a, _)| a[0]).fold(f64::MAX, f64::min)
+    };
+    let sliced = slice(&part, &Settings { first_shrink: 0.1, ..Settings::default() }).unwrap();
+    assert!((wide(&sliced.gcode, 1) - wide(&sliced.gcode, 0) - 0.2).abs() < 0.01, "{} {}", wide(&sliced.gcode, 0), wide(&sliced.gcode, 1));
 }

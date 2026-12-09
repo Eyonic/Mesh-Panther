@@ -33,7 +33,7 @@ USAGE:
         [--color MODE] [--layers N] [--light] [--seams] [--tab info|edit|code]
         [--do 'EDIT...'] [--undo N] [--redo N] [--save-as FILE] [--line N]
         with a photo instead of G-code: [--turned] [--flat] [--width MM] [--thickness MM] [--stl OUT.stl] [--save-as OUT.gcode]
-    gcode-cad --slice PART.stl OUT.gcode [20%] [supports] [raft] [smooth] [fine] [lines|squares|triangles|gyroid]
+    gcode-cad --slice PART.stl OUT.gcode [20%] [supports] [raft] [smooth] [fine] [lines|squares|triangles|gyroid|cubes]
                                         slice with gcode-cad's own slicer and your printer profile
     gcode-cad --printer-profile FILE.gcode take the printer settings (start and end G-code,
                                            speeds, retraction) from a file PrusaSlicer made;

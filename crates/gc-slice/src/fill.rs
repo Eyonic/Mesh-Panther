@@ -5,16 +5,30 @@ use crate::{Shapes, P};
 /// Lines `room` mm apart at an angle, cut off at the edge of the shape,
 /// joined end to end where the next one begins right beside the last.
 pub fn lines(shapes: &Shapes, room: f64, angle: f64) -> Vec<Vec<P>> {
-    laid(shapes, room, angle, room * 2.0)
+    laid(shapes, room, angle, room * 2.0, false, 0.0)
+}
+
+/// The same, for a top that shows: in the order given, no line is laid
+/// before the ones beside it on the side the filling came from. Every
+/// line then presses against its neighbour from the same side, and the
+/// top shines evenly, with no ridge where two fillings would have met.
+pub fn monotonic(shapes: &Shapes, room: f64, angle: f64) -> Vec<Vec<P>> {
+    laid(shapes, room, angle, room * 2.0, true, 0.0)
+}
+
+/// Lines each on their own, moved `shift` mm sideways: for patterns that
+/// step aside as they rise.
+pub fn shifted(shapes: &Shapes, room: f64, angle: f64, shift: f64) -> Vec<Vec<P>> {
+    laid(shapes, room, angle, 0.0, false, shift.rem_euclid(room))
 }
 
 /// The same lines, each on its own: for lines far apart that cross
 /// others, where the joins along the wall would be plastic for nothing.
 pub fn apart(shapes: &Shapes, room: f64, angle: f64) -> Vec<Vec<P>> {
-    laid(shapes, room, angle, 0.0)
+    laid(shapes, room, angle, 0.0, false, 0.0)
 }
 
-fn laid(shapes: &Shapes, room: f64, angle: f64, reach: f64) -> Vec<Vec<P>> {
+fn laid(shapes: &Shapes, room: f64, angle: f64, reach: f64, in_turn: bool, shift: f64) -> Vec<Vec<P>> {
     if shapes.is_empty() || room <= 0.0 {
         return Vec::new();
     }
@@ -38,8 +52,8 @@ fn laid(shapes: &Shapes, room: f64, angle: f64, reach: f64) -> Vec<Vec<P>> {
     let hi = edges.iter().map(|e| e.1[1]).fold(f64::MIN, f64::max);
     // (Rows at whole steps from zero, so the lines of the layers above
     // lie right over these.)
-    let first = (lo / room).ceil() as i64;
-    let last = (hi / room).floor() as i64;
+    let first = ((lo - shift) / room).ceil() as i64;
+    let last = ((hi - shift) / room).floor() as i64;
     edges.sort_by(|a, b| a.0[1].total_cmp(&b.0[1]));
     // Whether a place lies in the shape, or so close to its edge that a
     // line there still lies on the wall around it.
@@ -61,7 +75,7 @@ fn laid(shapes: &Shapes, room: f64, angle: f64, reach: f64) -> Vec<Vec<P>> {
     let mut from = 0;
     let mut live: Vec<(P, P)> = Vec::new();
     for row in first..=last {
-        let y = row as f64 * room + room * 1e-4;
+        let y = row as f64 * room + shift + room * 1e-4;
         while from < edges.len() && edges[from].0[1] <= y {
             live.push(edges[from]);
             from += 1;
@@ -81,7 +95,7 @@ fn laid(shapes: &Shapes, room: f64, angle: f64, reach: f64) -> Vec<Vec<P>> {
             }
             rows[start][piece].2 = true;
             let (a, b, _) = rows[start][piece];
-            let y = |row: usize| (first + row as i64) as f64 * room;
+            let y = |row: usize| (first + row as i64) as f64 * room + shift;
             let mut run = vec![[a, y(start)], [b, y(start)]];
             let (mut row, mut x) = (start, b);
             while row + 1 < rows.len() {
@@ -94,6 +108,12 @@ fn laid(shapes: &Shapes, room: f64, angle: f64, reach: f64) -> Vec<Vec<P>> {
                 let Some((n, _)) = near.filter(|n| n.1 <= reach) else {
                     break;
                 };
+                // (In turn: not on to a line that still has an unlaid one
+                // beside it in this row.)
+                let next = rows[row + 1][n];
+                if in_turn && rows[row].iter().any(|q| !q.2 && q.0 < next.1 && q.1 > next.0) {
+                    break;
+                }
                 let p = &mut rows[row + 1][n];
                 let (near_end, far_end) = if (p.0 - x).abs() <= (p.1 - x).abs() { (p.0, p.1) } else { (p.1, p.0) };
                 // (Never on through the air to the next piece of the part.)

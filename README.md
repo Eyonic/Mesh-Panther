@@ -585,7 +585,8 @@ What it does:
 - walls, each layer's begin at the same corner at the back, slower where
   a wall hangs out over the layer below;
 - one line down the middle where the part, or the room between two
-  walls, is too thin for a wall on each side;
+  walls, is too thin for a wall on each side: as wide as the part is
+  there, also when it forks, runs round or changes in width;
 - a closed ring inside the walls where the outside slopes, so the skin
   of the part is nowhere thin
 - crossing infill (squares, triangles) joined along the walls, small
@@ -602,7 +603,15 @@ What it does:
 - closed layers on top and below, and the top smoothed once more on
   request (ironing);
 - small layers printed slower, so they have time to cool;
-- infill as lines, squares, triangles or gyroid waves;
+- infill as lines, squares, triangles, gyroid waves or cubes (cubes
+  standing on a corner: strong every way, also upward);
+- the top that shows is filled from one side to the other, never from
+  two sides at once, so it shines evenly without ridges, and at the
+  speed for tops in your profile;
+- never more plastic a second than your profile says the hot end melts:
+  lines that would ask more are printed slower;
+- the first layer a little smaller all round if your profile asks for it
+  (against the "elephant foot" of a squashed first layer);
 - bridges: slow round lines from side to side over open air;
 - supports under what hangs in the air or slopes flatter than the angle
   in your printer profile: a little wider than what they carry so they
@@ -610,19 +619,19 @@ What it does:
   layer of air above them; what a bridge can carry gets none;
 - a raft on request: throwaway layers under the part, a little wider,
   with a tenth of a mm of air so the part comes off;
-- a skirt or a brim; retraction on longer hops;
+- a skirt (with more loops around a small part, until the plastic
+  flows) or a brim; retraction on longer hops;
 - speeds and line width from your printer profile, and its start and end
   G-code with the `{sums}` and `{if}`s filled in (a plain one when there
   is no profile, or when it cannot be read: the file then says so in its
   first line).
 
-What it does not do yet: thin walls of changing width (a thin wall gets
-one line of one width), tree supports,
+What it does not do yet: tree supports,
 more than one material, short ways round instead of across the part. It has not
 been proven on a real print yet, so PrusaSlicer stays the standard.
 
 From a terminal, with your printer profile: `gcode-cad --slice part.stl
-part.gcode [20%] [supports] [raft] [smooth] [fine] [lines|squares|triangles|gyroid]`.
+part.gcode [20%] [supports] [raft] [smooth] [fine] [lines|squares|triangles|gyroid|cubes]`.
 
 Two tools to judge what it makes, both in `crates/gc-slice/examples`:
 

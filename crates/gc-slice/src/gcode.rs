@@ -61,6 +61,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                         Kind::OuterWall | Kind::Thin | Kind::Iron => s.outer_wall_speed,
                         Kind::Wall | Kind::Skirt => s.wall_speed,
                         Kind::Bridge => s.bridge_speed,
+                        Kind::Top => s.top_speed,
                         _ => s.infill_speed,
                     }
                 })
@@ -84,6 +85,9 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
             // inside begin wherever is nearest.)
             let walls = kind == Kind::OuterWall;
             let (pick, begin) = match at {
+                // (The top that shows keeps the order and the way it was
+                // laid out in.)
+                _ if kind == Kind::Top => (0, 0),
                 // A wall begins at its seam: the corner furthest to the
                 // back, so the seams of all layers lie in one line there.
                 Some(here) if walls => left[..same]
@@ -167,6 +171,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                     Kind::Wall => "Perimeter",
                     Kind::OuterWall => "External perimeter",
                     Kind::Solid => "Solid infill",
+                    Kind::Top => "Top solid infill",
                     Kind::Infill => "Internal infill",
                     Kind::Bridge => "Bridge infill",
                     Kind::Thin => "Gap fill",
@@ -183,6 +188,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                     Kind::OuterWall => s.outer_wall_speed,
                     Kind::Wall | Kind::Skirt => s.wall_speed,
                     Kind::Solid | Kind::Infill | Kind::Support => s.infill_speed,
+                    Kind::Top => s.top_speed,
                     Kind::Bridge => s.bridge_speed,
                     Kind::Thin | Kind::Iron => s.outer_wall_speed,
                 }
@@ -196,6 +202,8 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                 _ if path.width > 0.0 => ((path.width - h).max(0.0) * h + std::f64::consts::PI * (h / 2.0).powi(2)) / thread * s.flow,
                 _ => per_mm,
             };
+            // (Never more plastic a second than the hot end can melt.)
+            let speed = if s.most_flow > 0.0 && per_mm > 0.0 { speed.min(s.most_flow / (per_mm * thread)) } else { speed };
             let mut speed_now = 0.0;
             for (k, pair) in points.windows(2).enumerate() {
                 let long = away(pair[0], pair[1]);

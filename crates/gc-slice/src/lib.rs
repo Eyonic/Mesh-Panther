@@ -10,6 +10,7 @@ mod fill;
 mod gcode;
 mod layers;
 pub mod template;
+mod thin;
 
 pub use gcode::write;
 pub use layers::{cut, Layer};
@@ -21,7 +22,6 @@ pub type Shapes = Vec<Vec<Vec<P>>>;
 
 /// What this slicer leaves out for now, in plain words.
 pub const NOT_YET: &[&str] = &[
-    "walls of changing thickness (a thin wall gets one line of one width)",
     "tree supports",
     "more than one material",
 ];
@@ -49,6 +49,9 @@ pub struct Settings {
     pub skirt_distance: f64,
     /// On how many layers the skirt is drawn.
     pub skirt_layers: usize,
+    /// The skirt takes at least this many mm of filament, in more loops
+    /// if one is too short: enough to get the plastic flowing.
+    pub skirt_min: f64,
     /// Where the wall that shows begins: at the back (one neat line up
     /// the part), or at the corner nearest to where the nozzle is (less
     /// moving about).
@@ -90,8 +93,16 @@ pub struct Settings {
     pub wall_speed: f64,
     pub outer_wall_speed: f64,
     pub infill_speed: f64,
+    /// The top that shows, in mm/s.
+    pub top_speed: f64,
     pub first_speed: f64,
+    /// The first layer is made this much smaller all round, in mm: it
+    /// is squashed onto the bed and would stand out otherwise.
+    pub first_shrink: f64,
     pub travel_speed: f64,
+    /// The most plastic the hot end melts, in mm³ a second (0: no
+    /// limit): lines that would take more are printed slower.
+    pub most_flow: f64,
     /// Retraction in mm and mm/s.
     pub retract: f64,
     pub retract_speed: f64,
@@ -123,6 +134,7 @@ impl Default for Settings {
             skirt: true,
             skirt_distance: 6.0,
             skirt_layers: 1,
+            skirt_min: 0.0,
             seam_nearest: false,
             brim: 0.0,
             supports: false,
@@ -141,8 +153,11 @@ impl Default for Settings {
             wall_speed: 60.0,
             outer_wall_speed: 30.0,
             infill_speed: 60.0,
+            top_speed: 30.0,
             first_speed: 20.0,
+            first_shrink: 0.0,
             travel_speed: 150.0,
+            most_flow: 0.0,
             retract: 5.0,
             retract_speed: 60.0,
             nozzle: 210.0,
@@ -166,6 +181,9 @@ pub enum Pattern {
     Triangles,
     /// Waves that turn as they rise: equally strong every way.
     Gyroid,
+    /// Cubes standing on a corner: three ways in every layer, stepping
+    /// aside as they rise. Strong every way, also upward.
+    Cubic,
 }
 
 /// What a line is part of.
@@ -175,6 +193,8 @@ pub enum Kind {
     Wall,
     OuterWall,
     Solid,
+    /// A closed layer with nothing above it: the top that shows.
+    Top,
     Infill,
     /// Over open air, from one side to the other.
     Bridge,

@@ -19,7 +19,7 @@ pub struct SliceSettings {
     /// Sliced by gcode-cad's own slicer, not by PrusaSlicer.
     pub own: bool,
     /// The infill of its own slicer: 0 lines, 1 squares, 2 triangles,
-    /// 3 gyroid waves.
+    /// 3 gyroid waves, 4 cubes.
     pub pattern: u8,
     /// Its own slicer smooths the top.
     pub iron: bool,
@@ -179,7 +179,8 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         own: false,
         pattern: match profile_value(ini, "fill_pattern") {
             Some("grid") => 1,
-            Some("triangles") | Some("stars") | Some("cubic") => 2,
+            Some("triangles") | Some("stars") => 2,
+            Some("cubic") | Some("adaptivecubic") | Some("supportcubic") => 4,
             Some("gyroid") => 3,
             _ => 0,
         },
@@ -312,8 +313,8 @@ pub fn slice_own(stl: &[u8], out: &Path, s: SliceSettings, bed: Bed, tail: &str)
         adaptive: s.fine,
         solid_below: number("solid_infill_below_area", base.solid_below).clamp(0.0, 1000.0),
         layer_seconds: number("slowdown_below_layer_time", base.layer_seconds).clamp(0.0, 60.0),
-        pattern: [gc_slice::Pattern::Lines, gc_slice::Pattern::Grid, gc_slice::Pattern::Triangles, gc_slice::Pattern::Gyroid]
-            [(s.pattern as usize).min(3)],
+        pattern: [gc_slice::Pattern::Lines, gc_slice::Pattern::Grid, gc_slice::Pattern::Triangles, gc_slice::Pattern::Gyroid, gc_slice::Pattern::Cubic]
+            [(s.pattern as usize).min(4)],
         nozzle_hole: number("nozzle_diameter", base.nozzle_hole).clamp(0.1, 1.5),
         bridge_speed: number("bridge_speed", base.bridge_speed).clamp(5.0, 200.0),
         brim: number("brim_width", 0.0).clamp(0.0, 30.0),
@@ -328,6 +329,11 @@ pub fn slice_own(stl: &[u8], out: &Path, s: SliceSettings, bed: Bed, tail: &str)
         skirt_distance: number("skirt_distance", base.skirt_distance).clamp(0.0, 50.0),
         skirt_layers: number("skirt_height", 1.0).clamp(1.0, 20.0) as usize,
         seam_nearest: profile_value(&ini, "seam_position") == Some("nearest"),
+        most_flow: match (number("filament_max_volumetric_speed", 0.0), number("max_volumetric_speed", 0.0)) {
+            (a, b) if a > 0.0 && b > 0.0 => a.min(b),
+            (a, b) => a.max(b),
+        },
+        skirt_min: number("min_skirt_length", 0.0).clamp(0.0, 50.0),
         bridge_span: if profile_value(&ini, "dont_support_bridges") == Some("1") { 1000.0 } else { base.bridge_span },
         support_angle: match number("support_material_threshold", 0.0) {
             angle if angle >= 5.0 => angle.min(85.0),
@@ -342,6 +348,8 @@ pub fn slice_own(stl: &[u8], out: &Path, s: SliceSettings, bed: Bed, tail: &str)
         outer_wall_speed: number("external_perimeter_speed", base.outer_wall_speed).clamp(5.0, 500.0),
         infill_speed: number("infill_speed", base.infill_speed).clamp(5.0, 500.0),
         first_speed: number("first_layer_speed", base.first_speed).clamp(5.0, 200.0),
+        top_speed: number("top_solid_infill_speed", base.top_speed).clamp(5.0, 500.0),
+        first_shrink: number("elefant_foot_compensation", 0.0).clamp(0.0, 0.5),
         travel_speed: number("travel_speed", base.travel_speed).clamp(10.0, 1000.0),
         retract: number("retract_length", base.retract).clamp(0.0, 10.0),
         retract_speed: number("retract_speed", base.retract_speed).clamp(5.0, 200.0),
@@ -380,9 +388,10 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "squares" => s.pattern = 1,
             "triangles" => s.pattern = 2,
             "gyroid" => s.pattern = 3,
+            "cubes" => s.pattern = 4,
             other => match other.strip_suffix('%').and_then(|n| n.parse::<f32>().ok()) {
                 Some(infill) => s.infill = infill.clamp(0.0, 100.0),
-                None => return Err(format!("\"{other}\" is not one of: supports, raft, smooth, fine, lines, squares, triangles, gyroid, or an infill like 20%")),
+                None => return Err(format!("\"{other}\" is not one of: supports, raft, smooth, fine, lines, squares, triangles, gyroid, cubes, or an infill like 20%")),
             },
         }
     }
@@ -538,10 +547,10 @@ pub fn settings_ui(
         "Slices inside gcode-cad, without PrusaSlicer. New and not yet proven on a real print: walls (also thin ones), closed top and bottom, infill, bridges, supports, a skirt or brim. It uses the start and end G-code of your printer profile.",
     );
     if s.own {
-        const NAMES: [&str; 4] = ["Lines", "Squares", "Triangles", "Gyroid waves"];
+        const NAMES: [&str; 5] = ["Lines", "Squares", "Triangles", "Gyroid waves", "Cubes"];
         ui.horizontal(|ui| {
             ui.label("Infill shape");
-            egui::ComboBox::from_id_salt("own-infill-shape").selected_text(NAMES[(s.pattern as usize).min(3)]).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("own-infill-shape").selected_text(NAMES[(s.pattern as usize).min(4)]).show_ui(ui, |ui| {
                 for (n, name) in NAMES.iter().enumerate() {
                     ui.selectable_value(&mut s.pattern, n as u8, *name);
                 }

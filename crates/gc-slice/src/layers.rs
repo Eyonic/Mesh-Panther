@@ -252,7 +252,15 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
     let _ = tall;
     // (Triangles sorted by where they begin, so a layer only looks at
     // those near it.)
-    let outlines: Vec<Shapes> = heights.iter().map(|(z, h)| cut(&placed, (z - h / 2.0) as f32)).collect();
+    let mut outlines: Vec<Shapes> = heights.iter().map(|(z, h)| cut(&placed, (z - h / 2.0) as f32)).collect();
+    if s.first_shrink > 0.0 {
+        if let Some(first) = outlines.first_mut() {
+            let smaller = grown(first, -s.first_shrink.min(0.5));
+            if !smaller.is_empty() {
+                *first = smaller;
+            }
+        }
+    }
 
     let w = s.width;
     // Lines lie a little closer than they are wide, so their round sides
@@ -313,11 +321,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         let mut paths = Vec::new();
         let sp = room_of(heights[i].1);
         if i < s.skirt_layers.max(1) && s.skirt && s.raft_layers == 0 {
-            for shape in grown(&either(&outlines[0], &supports[0]), s.skirt_distance + s.width / 2.0 + s.brim) {
-                if let Some(outside) = shape.first() {
-                    paths.push(Path { kind: Kind::Skirt, points: outside.clone(), closed: true, slow: Vec::new(), width: 0.0 });
-                }
-            }
+            paths.extend(skirt(&either(&outlines[0], &supports[0]), s.skirt_distance + s.width / 2.0 + s.brim, s, i == 0));
         }
         if i == 0 && s.brim > 0.0 && s.raft_layers == 0 {
             // Rings against the outside of the part, the outermost first.
@@ -353,6 +357,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         }
         let mut by_island: Vec<(Shapes, Vec<Path>)> = Vec::new();
         let mut fills: Vec<Path> = Vec::new();
+        let mut tops: Vec<Path> = Vec::new();
         // One island of the layer after the other, each time the nearest:
         // all the walls of one before the nozzle goes to the next.
         let mut islands: Vec<&Vec<Vec<P>>> = outlines[i].iter().filter(|shape| shape.first().is_some_and(|c| !c.is_empty())).collect();
@@ -399,7 +404,11 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             for k in 0..s.walls {
                 let room = if k == 0 { island.clone() } else { grown(&island, -(w / 2.0 + (k as f64 - 0.5) * sp)) };
                 let walled = grown(&grown(&island, -(w * 0.95 + k as f64 * sp)), w * 0.95 + 0.02);
-                for (points, closed, width) in middles(&opened(&without(&room, &walled), 0.08)) {
+                let thin = opened(&without(&room, &walled), 0.08);
+                for (points, closed, width) in crate::thin::spines(&thin).unwrap_or_else(|| middles(&thin)) {
+                    if width < 0.15 {
+                        continue;
+                    }
                     mine.push(Path { kind: Kind::Thin, points, closed, slow: Vec::new(), width: width.clamp(0.2, w * 1.7) });
                 }
             }
@@ -551,8 +560,17 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                 left = grown(&wide, -sp);
             }
         }
-        for points in fill::lines(&broad, sp, angle) {
+        // A patch that shows from above is filled in turn, from one side
+        // to the other; the rest any way that is quickest.
+        let (shows, hidden): (Shapes, Shapes) = broad.into_iter().partition(|patch| {
+            let patch = vec![patch.clone()];
+            outlines.get(i + 1).is_none_or(|above| area(&without(&patch, above)) > area(&patch) * 0.3)
+        });
+        for points in fill::lines(&hidden, sp, angle) {
             fills.push(Path { kind: Kind::Solid, points, closed: false, slow: Vec::new(), width: 0.0 });
+        }
+        for points in fill::monotonic(&shows, sp, angle) {
+            tops.push(Path { kind: Kind::Top, points, closed: false, slow: Vec::new(), width: 0.0 });
         }
         if s.infill > 0.5 {
             let room = sp / (s.infill / 100.0).min(1.0);
@@ -561,6 +579,14 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                 Pattern::Grid => crossed(&open, room * 2.0, &[45.0, 135.0]),
                 Pattern::Triangles => crossed(&open, room * 3.0, &[0.0, 60.0, 120.0]),
                 Pattern::Gyroid => fill::gyroid(&open, room, heights[i].0),
+                Pattern::Cubic => {
+                    // (The faces of the cubes lean 35 degrees off upright:
+                    // each of the three ways steps aside as it rises.)
+                    let step = heights[i].0 * std::f64::consts::FRAC_1_SQRT_2;
+                    let pieces: Vec<Vec<P>> =
+                        [0.0f64, 60.0, 120.0].iter().flat_map(|a| fill::shifted(&open, room * 3.0, a.to_radians(), step)).collect();
+                    fill::chained(&open, pieces, room * 3.0 * 1.5)
+                }
             };
             for points in runs {
                 fills.push(Path { kind: Kind::Infill, points, closed: false, slow: Vec::new(), width: 0.0 });
@@ -572,8 +598,13 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             let (here, rest): (Vec<Path>, Vec<Path>) = fills.into_iter().partition(|f| fill::inside(&island, f.points[0]));
             paths.extend(here);
             fills = rest;
+            // (The top that shows last, in the order it was laid out.)
+            let (here, rest): (Vec<Path>, Vec<Path>) = tops.into_iter().partition(|f| fill::inside(&island, f.points[0]));
+            paths.extend(here);
+            tops = rest;
         }
         paths.extend(fills);
+        paths.extend(tops);
         last_at = paths.last().and_then(|p| p.points.last().copied()).or(last_at);
         // The top of the part, gone over once more.
         if s.iron {
@@ -600,11 +631,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             let mut paths = Vec::new();
             let here = if k == 0 { grown(&foot, 1.5) } else { foot.clone() };
             if k < s.skirt_layers.max(1) && s.skirt {
-                for shape in grown(&grown(&foot, 1.5), s.skirt_distance + w / 2.0) {
-                    if let Some(outside) = shape.first() {
-                        paths.push(Path { kind: Kind::Skirt, points: outside.clone(), closed: true, slow: Vec::new(), width: 0.0 });
-                    }
-                }
+                paths.extend(skirt(&grown(&foot, 1.5), s.skirt_distance + w / 2.0, s, k == 0));
             }
             for shape in grown(&here, -w / 2.0) {
                 for ring in shape {
@@ -627,6 +654,29 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         return raft;
     }
     layers
+}
+
+/// The skirt: a line around the part at a distance, and more of them
+/// outside it on the first layer for as long as it takes to get the
+/// plastic flowing.
+fn skirt(around: &Shapes, away: f64, s: &Settings, first_layer: bool) -> Vec<Path> {
+    let h = s.first_layer;
+    let sp = s.width - h * (1.0 - std::f64::consts::FRAC_PI_4);
+    let per_mm = ((s.width - h) * h + std::f64::consts::PI * (h / 2.0).powi(2)) / (std::f64::consts::PI * (s.filament / 2.0).powi(2));
+    let round = |shapes: &Shapes| -> f64 {
+        shapes.iter().filter_map(|shape| shape.first()).map(|c| (0..c.len()).map(|i| dist(c[i], c[(i + 1) % c.len()])).sum::<f64>()).sum()
+    };
+    let first = round(&grown(around, away));
+    let loops = if first > 0.0 && first_layer { ((s.skirt_min / (first * per_mm)).ceil() as usize).clamp(1, 12) } else { 1 };
+    let mut paths = Vec::new();
+    for k in (0..loops).rev() {
+        for shape in grown(around, away + k as f64 * sp) {
+            if let Some(outside) = shape.first() {
+                paths.push(Path { kind: Kind::Skirt, points: outside.clone(), closed: true, slow: Vec::new(), width: 0.0 });
+            }
+        }
+    }
+    paths
 }
 
 /// The lines down the middle of thin strips, each with whether it runs
