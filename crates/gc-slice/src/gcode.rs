@@ -32,7 +32,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
 
     let thread = std::f64::consts::PI * (s.filament / 2.0).powi(2);
     let mut at: Option<P> = None;
-    let (mut filament, mut seconds) = (0.0f64, 0.0f64);
+    let (mut filament, mut seconds, mut travel) = (0.0f64, 0.0f64, 0.0f64);
     let mut pulled_back = false;
     for (n, layer) in layers.iter().enumerate() {
         let _ = writeln!(g, ";LAYER_CHANGE\n;Z:{:.3}\n;HEIGHT:{:.3}", layer.z, layer.height);
@@ -73,7 +73,9 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
         while !left.is_empty() {
             let kind = left[0].kind;
             let same = left.iter().take_while(|p| p.kind == kind).count();
-            let walls = matches!(kind, Kind::Wall | Kind::OuterWall);
+            // (Only the wall that shows has a seam to keep in line; the ones
+            // inside begin wherever is nearest.)
+            let walls = kind == Kind::OuterWall;
             let (pick, begin) = match at {
                 // A wall begins at its seam: the corner furthest to the
                 // back, so the seams of all layers lie in one line there.
@@ -127,6 +129,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                 let _ = writeln!(g, "G1 X{:.3} Y{:.3} F{:.0}", points[0][0], points[0][1], s.travel_speed * 60.0);
                 if gap < f64::MAX {
                     seconds += gap / s.travel_speed;
+                    travel += gap;
                 }
             }
             if pulled_back {
@@ -200,5 +203,5 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
     }
     let _ = writeln!(g, "; filament used [mm] = {filament:.1}");
     let _ = writeln!(g, "; estimated printing time (moves only) = {:.0}s", seconds);
-    Sliced { gcode: g, layers: layers.len(), filament_mm: filament, seconds }
+    Sliced { gcode: g, layers: layers.len(), filament_mm: filament, seconds, travel_mm: travel }
 }

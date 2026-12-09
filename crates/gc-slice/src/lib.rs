@@ -168,6 +168,8 @@ pub struct Sliced {
     /// speeding up or slowing down counted).
     pub filament_mm: f64,
     pub seconds: f64,
+    /// How far the nozzle goes without printing, in mm.
+    pub travel_mm: f64,
 }
 
 /// The triangles of a solid, each three corners in mm.

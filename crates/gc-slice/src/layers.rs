@@ -235,6 +235,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         }
     }
     let mut layers = Vec::with_capacity(n);
+    let mut last_at: Option<P> = None;
     for i in 0..n {
         let mut paths = Vec::new();
         let sp = room_of(heights[i].1);
@@ -267,41 +268,55 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         for points in fill::lines(&roof, sp * 2.0, std::f64::consts::FRAC_PI_2) {
             paths.push(Path { kind: Kind::Support, points, closed: false, slow: Vec::new(), width: 0.0 });
         }
-        // Walls, the inner ones first and the one that shows last.
-        for k in (0..s.walls).rev() {
-            let kind = if k == 0 { Kind::OuterWall } else { Kind::Wall };
-            // (Only where there is room for the line on both sides of a strip:
-            // two lines on top of each other are worse than none.)
-            for contour in grown_sharp(&grown(&outlines[i], -(w * 0.95 + k as f64 * sp)), w * 0.45).into_iter().flatten() {
-                if contour.len() >= 3 {
-                    // Where more than half the line has nothing under it,
-                    // it is printed slowly.
-                    let mut slow = Vec::new();
-                    if i > 0 {
-                        slow = (0..contour.len())
-                            .map(|a| {
-                                let (p, q) = (contour[a], contour[(a + 1) % contour.len()]);
-                                !fill::inside(&outlines[i - 1], [(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0])
-                            })
-                            .collect();
-                        if !slow.contains(&true) {
-                            slow.clear();
+        // One island of the layer after the other, each time the nearest:
+        // all the walls of one before the nozzle goes to the next.
+        let mut islands: Vec<&Vec<Vec<P>>> = outlines[i].iter().filter(|shape| shape.first().is_some_and(|c| !c.is_empty())).collect();
+        while !islands.is_empty() {
+            let near = (0..islands.len())
+                .min_by(|&a, &b| {
+                    let away = |n: usize| last_at.map_or(0.0, |at: P| islands[n][0].iter().map(|p| (p[0] - at[0]).hypot(p[1] - at[1])).fold(f64::MAX, f64::min));
+                    away(a).total_cmp(&away(b))
+                })
+                .unwrap_or(0);
+            let island: Shapes = vec![islands.swap_remove(near).clone()];
+            // (On from the back corner of this one: where its walls begin.)
+            last_at = island[0][0].iter().copied().max_by(|a, b| (a[1], a[0]).partial_cmp(&(b[1], b[0])).unwrap());
+            // Walls, the inner ones first and the one that shows last.
+            for k in (0..s.walls).rev() {
+                let kind = if k == 0 { Kind::OuterWall } else { Kind::Wall };
+                // (Only where there is room for the line on both sides of a strip:
+                // two lines on top of each other are worse than none.)
+                for contour in grown_sharp(&grown(&island, -(w * 0.95 + k as f64 * sp)), w * 0.45).into_iter().flatten() {
+                    if contour.len() >= 3 {
+                        // Where more than half the line has nothing under it,
+                        // it is printed slowly.
+                        let mut slow = Vec::new();
+                        if i > 0 {
+                            slow = (0..contour.len())
+                                .map(|a| {
+                                    let (p, q) = (contour[a], contour[(a + 1) % contour.len()]);
+                                    !fill::inside(&outlines[i - 1], [(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0])
+                                })
+                                .collect();
+                            if !slow.contains(&true) {
+                                slow.clear();
+                            }
                         }
+                        paths.push(Path { kind, points: contour, closed: true, slow, width: 0.0 });
                     }
-                    paths.push(Path { kind, points: contour, closed: true, slow, width: 0.0 });
                 }
             }
-        }
-        // Where the part is too thin for a wall on each side: one line
-        // down the middle, as wide as the part is there.
-        // The same between walls: where the next wall inward does not fit,
-        // the strip that is left gets its one line.
-        for k in 0..s.walls {
-            let room = if k == 0 { outlines[i].clone() } else { grown(&outlines[i], -(w / 2.0 + (k as f64 - 0.5) * sp)) };
-            let walled = grown(&grown(&outlines[i], -(w * 0.95 + k as f64 * sp)), w * 0.95 + 0.02);
-            for thin in opened(&without(&room, &walled), 0.08) {
-                if let Some((points, width)) = middle_of(&vec![thin]) {
-                    paths.push(Path { kind: Kind::Thin, points, closed: false, slow: Vec::new(), width: width.clamp(0.2, w * 1.7) });
+            // Where the part is too thin for a wall on each side: one line
+            // down the middle, as wide as the part is there.
+            // The same between walls: where the next wall inward does not fit,
+            // the strip that is left gets its one line.
+            for k in 0..s.walls {
+                let room = if k == 0 { island.clone() } else { grown(&island, -(w / 2.0 + (k as f64 - 0.5) * sp)) };
+                let walled = grown(&grown(&island, -(w * 0.95 + k as f64 * sp)), w * 0.95 + 0.02);
+                for thin in opened(&without(&room, &walled), 0.08) {
+                    if let Some((points, width)) = middle_of(&vec![thin]) {
+                        paths.push(Path { kind: Kind::Thin, points, closed: false, slow: Vec::new(), width: width.clamp(0.2, w * 1.7) });
+                    }
                 }
             }
         }

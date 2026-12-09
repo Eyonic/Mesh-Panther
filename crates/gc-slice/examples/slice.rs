@@ -21,7 +21,7 @@ fn main() {
     let sliced = gc_slice::slice(&triangles, &settings).expect("sliced");
     std::fs::write(&args[2], &sliced.gcode).expect("write the G-code");
     println!(
-        "{} triangles, {} layers, {:.0} mm filament, {:.0} min of moves, sliced in {:.2} s",
-        triangles.len(), sliced.layers, sliced.filament_mm, sliced.seconds / 60.0, began.elapsed().as_secs_f32()
+        "{} triangles, {} layers, {:.0} mm filament, {:.1} m of travel, {:.0} min of moves, sliced in {:.2} s",
+        triangles.len(), sliced.layers, sliced.filament_mm, sliced.travel_mm / 1000.0, sliced.seconds / 60.0, began.elapsed().as_secs_f32()
     );
 }
