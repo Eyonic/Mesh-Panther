@@ -291,6 +291,8 @@ pub fn slice_own(stl: &[u8], out: &Path, s: SliceSettings, bed: Bed, tail: &str)
         walls: number("perimeters", 3.0).clamp(1.0, 10.0) as usize,
         top: number("top_solid_layers", 5.0).clamp(0.0, 30.0) as usize,
         bottom: number("bottom_solid_layers", 4.0).clamp(0.0, 30.0) as usize,
+        skirt_distance: number("skirt_distance", base.skirt_distance).clamp(0.0, 50.0),
+        skirt: number("skirts", 1.0) >= 1.0,
         wall_speed: number("perimeter_speed", base.wall_speed).clamp(5.0, 500.0),
         outer_wall_speed: number("external_perimeter_speed", base.outer_wall_speed).clamp(5.0, 500.0),
         infill_speed: number("infill_speed", base.infill_speed).clamp(5.0, 500.0),
@@ -315,6 +317,45 @@ pub fn slice_own(stl: &[u8], out: &Path, s: SliceSettings, bed: Bed, tail: &str)
     gcode.push_str(tail);
     crate::document::write_atomically(out, gcode.as_bytes()).map_err(|e| format!("Could not save {}: {e}", out.display()))?;
     Ok(out.to_path_buf())
+}
+
+/// Slice an STL file with gcode-cad's own slicer and the printer profile
+/// on this computer; says in a line what came of it.
+pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, String> {
+    let bytes = std::fs::read(stl).map_err(|e| format!("Could not read {}: {e}", stl.display()))?;
+    let ini = profile().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+    let mut s = SliceSettings { own: true, supports: false, ..settings_from_profile(&ini) };
+    for word in words {
+        match word.as_str() {
+            "supports" => s.supports = true,
+            "smooth" => s.iron = true,
+            "lines" => s.pattern = 0,
+            "squares" => s.pattern = 1,
+            "triangles" => s.pattern = 2,
+            "gyroid" => s.pattern = 3,
+            other => match other.strip_suffix('%').and_then(|n| n.parse::<f32>().ok()) {
+                Some(infill) => s.infill = infill.clamp(0.0, 100.0),
+                None => return Err(format!("\"{other}\" is not one of: supports, smooth, lines, squares, triangles, gyroid, or an infill like 20%")),
+            },
+        }
+    }
+    let mut bed = Bed::default();
+    if let Some(shape) = profile_value(&ini, "bed_shape") {
+        let corners: Vec<[f32; 2]> = shape
+            .split(',')
+            .filter_map(|c| c.split_once('x'))
+            .filter_map(|(x, y)| Some([x.trim().parse().ok()?, y.trim().parse().ok()?]))
+            .collect();
+        if corners.len() >= 3 {
+            bed.min = [0, 1].map(|a| corners.iter().map(|c| c[a]).fold(f32::MAX, f32::min));
+            bed.max = [0, 1].map(|a| corners.iter().map(|c| c[a]).fold(f32::MIN, f32::max));
+        }
+    }
+    if let Some(high) = profile_value(&ini, "max_print_height").and_then(first_number) {
+        bed.height = high;
+    }
+    slice_own(&bytes, out, s, bed, "")?;
+    Ok(format!("Sliced {} to {} with gcode-cad's own slicer", stl.display(), out.display()))
 }
 
 /// The start and end G-code of a profile filled in for a print, and a

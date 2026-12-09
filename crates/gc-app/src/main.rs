@@ -33,6 +33,8 @@ USAGE:
         [--color MODE] [--layers N] [--light] [--seams] [--tab info|edit|code]
         [--do 'EDIT...'] [--undo N] [--redo N] [--save-as FILE] [--line N]
         with a photo instead of G-code: [--turned] [--flat] [--width MM] [--thickness MM] [--stl OUT.stl] [--save-as OUT.gcode]
+    gcode-cad --slice PART.stl OUT.gcode [20%] [supports] [smooth] [lines|squares|triangles|gyroid]
+                                        slice with gcode-cad's own slicer and your printer profile
     gcode-cad --printer-profile FILE.gcode take the printer settings (start and end G-code,
                                            speeds, retraction) from a file PrusaSlicer made;
                                            parts designed here are then sliced the same way
@@ -69,6 +71,10 @@ fn main() -> ExitCode {
                 println!("New parts are now sliced with the settings of {name}");
             })),
             None => usage_error("--printer-profile needs a G-code file sliced by PrusaSlicer"),
+        },
+        Some("--slice") => match (args.get(1), args.get(2)) {
+            (Some(stl), Some(out)) => report(app::slice_file(&PathBuf::from(stl), &PathBuf::from(out), &args[3..]).map(|done| println!("{done}"))),
+            _ => usage_error("--slice needs an STL file and a name for the G-code"),
         },
         Some("--render") => match headless::RenderArgs::parse(&args[1..]) {
             Ok(render) => report(headless::render(&render)),

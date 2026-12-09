@@ -47,7 +47,9 @@ fn a_hollow_block_has_closed_layers_and_open_ones() {
     assert_eq!(kinds_of(3), (true, false, false));
     assert_eq!(kinds_of(4), (false, true, false));
     assert_eq!(kinds_of(44), (false, true, false));
-    assert_eq!(kinds_of(45), (true, false, false));
+    // The first closed layer over the infill is laid as a bridge.
+    assert!(layer_of(&sliced.gcode, 45).contains(";TYPE:Bridge infill"));
+    assert_eq!(kinds_of(46), (true, false, false));
     assert_eq!(kinds_of(49), (true, false, false));
     // Every printed move stays inside the block (set down in the middle
     // of the bed) and pushes plastic out, never in.
@@ -280,4 +282,36 @@ fn a_small_layer_is_given_time_to_cool() {
     assert!(cooled > fast * 1.5, "{cooled} s with cooling, {fast} s without");
     // No slower than 10 mm/s, so not quite 6 s for each of its 19 layers.
     assert!(cooled > 19.0 * 4.0 && cooled < 19.0 * 8.0, "{cooled} s");
+}
+
+#[test]
+fn layers_are_thin_on_a_slope_and_thick_on_a_wall() {
+    // A block 10 high with a low roof on it: a ridge 4 above its top.
+    let mut part = block([0.0; 3], [20.0, 20.0, 10.0]);
+    let (a, b, c, d) = ([0.0, 0.0, 10.0], [20.0, 0.0, 10.0], [20.0, 20.0, 10.0], [0.0, 20.0, 10.0]);
+    let (r, t) = ([10.0, 0.0, 14.0], [10.0, 20.0, 14.0]);
+    part.extend([[a, r, t], [a, t, d], [b, c, t], [b, t, r], [a, b, r], [c, d, t], [a, d, c], [a, c, b]]);
+    let plain = slice(&part, &Settings::default()).unwrap();
+    assert_eq!(plain.layers, 70);
+    let sliced = slice(&part, &Settings { adaptive: true, ..Settings::default() }).unwrap();
+    let heights: Vec<(f64, f64)> = sliced
+        .gcode
+        .split(";LAYER_CHANGE")
+        .skip(1)
+        .map(|l| {
+            let num = |tag: &str| l.lines().find_map(|line| line.strip_prefix(tag)).and_then(|n| n.parse::<f64>().ok()).unwrap();
+            (num(";Z:"), num(";HEIGHT:"))
+        })
+        .collect();
+    // Every layer begins where the one below ends.
+    for pair in heights.windows(2) {
+        assert!((pair[1].0 - pair[1].1 - pair[0].0).abs() < 1e-6, "{pair:?}");
+    }
+    let of = |z: f64| heights.iter().find(|h| h.0 >= z).unwrap().1;
+    assert_eq!((of(5.0), of(12.0)), (0.28, 0.11));
+    // The whole part is still printed, with as much plastic.
+    assert!((heights.last().unwrap().0 - 14.0).abs() < 0.15);
+    assert!((sliced.filament_mm / plain.filament_mm - 1.0).abs() < 0.15, "{} against {}", sliced.filament_mm, plain.filament_mm);
+    let (top, count) = gc_slice::top_of(&part, &Settings { adaptive: true, ..Settings::default() });
+    assert!((top - heights.last().unwrap().0).abs() < 1e-3 && count == heights.len());
 }

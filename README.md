@@ -604,5 +604,19 @@ one line of one width), tree supports, a raft, variable layer height,
 more than one material, short ways round instead of across the part. It has not
 been proven on a real print yet, so PrusaSlicer stays the standard.
 
+From a terminal, with your printer profile: `gcode-cad --slice part.stl
+part.gcode [20%] [supports] [smooth] [lines|squares|triangles|gyroid]`.
+
+Two tools to judge what it makes, both in `crates/gc-slice/examples`:
+
+- `cargo run --release -p gc-slice --example compare A.gcode B.gcode`
+  lays two sliced files of the same part side by side (PrusaSlicer's and
+  its own, say): per kind of line how far is printed and how much plastic
+  goes in, the travel, the retractions, the layers that differ most.
+- `cargo run --release -p gc-slice --example check FILE.gcode 220 220 280`
+  tests whether a file is safe and sane to send: homed and hot before any
+  plastic, every move on the bed, no blobs, sensible speeds and flow,
+  everything switched off at the end.
+
 Try it from a terminal: `cargo run --release -p gc-slice --example slice
 part.stl part.gcode [infill%] [supports|-] [lines|grid|triangles|gyroid]`.

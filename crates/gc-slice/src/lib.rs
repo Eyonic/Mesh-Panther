@@ -24,7 +24,7 @@ pub const NOT_YET: &[&str] = &[
     "walls of changing thickness (a thin wall gets one line of one width)",
     "tree supports",
     "a raft",
-    "variable layer height, more than one material",
+    "more than one material",
 ];
 
 /// How to print.
@@ -44,6 +44,8 @@ pub struct Settings {
     pub infill: f64,
     pub pattern: Pattern,
     pub skirt: bool,
+    /// How far the skirt lies from the part, in mm.
+    pub skirt_distance: f64,
     /// A brim this many mm wide around the first layer (0: none).
     pub brim: f64,
     /// Supports under what hangs in the air.
@@ -55,6 +57,9 @@ pub struct Settings {
     /// The top is gone over once more with a hot nozzle and a trickle of
     /// plastic, to make it smooth.
     pub iron: bool,
+    /// Thin layers where the outside slopes, thick ones where it stands
+    /// upright (between half and 1.4 times the layer height).
+    pub adaptive: bool,
     /// A layer takes at least this many seconds, so it can cool before
     /// the next one comes: small layers are printed slower.
     pub layer_seconds: f64,
@@ -92,11 +97,13 @@ impl Default for Settings {
             infill: 15.0,
             pattern: Pattern::Lines,
             skirt: true,
+            skirt_distance: 6.0,
             brim: 0.0,
             supports: false,
             nozzle_hole: 0.4,
             bridge_speed: 25.0,
             iron: false,
+            adaptive: false,
             layer_seconds: 6.0,
             wall_speed: 60.0,
             outer_wall_speed: 30.0,
@@ -195,15 +202,9 @@ pub fn slice(triangles: &[Triangle], settings: &Settings) -> Result<Sliced, Stri
 /// known before slicing, for the start G-code.
 pub fn top_of(triangles: &[Triangle], settings: &Settings) -> (f64, usize) {
     let lo = triangles.iter().flatten().map(|p| p[2]).fold(f32::MAX, f32::min);
-    let hi = triangles.iter().flatten().map(|p| p[2]).fold(f32::MIN, f32::max);
-    let tall = (hi - lo).max(0.0) as f64;
-    let (mut z, mut h, mut top, mut n) = (settings.first_layer, settings.first_layer, 0.0, 0);
-    while z <= tall + h * 0.5 {
-        (top, n) = (z, n + 1);
-        h = settings.layer;
-        z += h;
-    }
-    (top, n)
+    let placed: Vec<Triangle> = triangles.iter().map(|t| t.map(|p| [p[0], p[1], p[2] - lo])).collect();
+    let heights = layers::heights_of(&placed, settings);
+    (heights.last().map_or(0.0, |h| h.0), heights.len())
 }
 
 /// The triangles of a binary or text STL file.

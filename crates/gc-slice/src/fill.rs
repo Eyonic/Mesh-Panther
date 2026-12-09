@@ -43,7 +43,7 @@ pub fn lines(shapes: &Shapes, room: f64, angle: f64) -> Vec<Vec<P>> {
         live.retain(|e| e.1[1] > y);
         let mut xs: Vec<f64> = live.iter().map(|(a, b)| a[0] + (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1])).collect();
         xs.sort_by(f64::total_cmp);
-        rows.push(xs.chunks_exact(2).filter(|x| x[1] - x[0] > room * 0.3).map(|x| (x[0], x[1], false)).collect());
+        rows.push(xs.chunks_exact(2).filter(|x| x[1] - x[0] > (room * 0.3).min(0.15)).map(|x| (x[0], x[1], false)).collect());
     }
     // Walk the rows back and forth: from the end of a line to the nearest
     // end in the next row, as long as that is right beside it.

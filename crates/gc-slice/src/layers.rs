@@ -179,6 +179,50 @@ fn area(shapes: &Shapes) -> f64 {
         .abs()
 }
 
+/// Where each layer of a solid ends and how thick it is; the solid
+/// stands with its underside at zero.
+///
+/// With `adaptive` on, a layer is thin where the outside of the part
+/// slopes (so the steps do not show) and thick where it stands upright.
+pub fn heights_of(placed: &[Triangle], s: &Settings) -> Vec<(f64, f64)> {
+    let tall = placed.iter().flatten().map(|p| p[2]).fold(0.0f32, f32::max) as f64;
+    // Per tenth of a mm of height: how flat the flattest face is there
+    // (0 upright, 1 level). Level faces themselves have no height.
+    let bins = (tall / 0.1).ceil() as usize + 1;
+    let mut flat = vec![0.0f64; bins];
+    if s.adaptive {
+        for t in placed {
+            let (lo, hi) = (t[0][2].min(t[1][2]).min(t[2][2]) as f64, t[0][2].max(t[1][2]).max(t[2][2]) as f64);
+            if hi - lo < 1e-4 {
+                continue;
+            }
+            let (u, v) = ([0, 1, 2].map(|a| (t[1][a] - t[0][a]) as f64), [0, 1, 2].map(|a| (t[2][a] - t[0][a]) as f64));
+            let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+            let level = n[2].abs() / (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-12);
+            for bin in &mut flat[(lo / 0.1) as usize..=((hi / 0.1) as usize).min(bins - 1)] {
+                *bin = bin.max(level);
+            }
+        }
+    }
+    let mut heights = Vec::new();
+    let (mut from, mut h) = (0.0, s.first_layer);
+    while from + h <= tall + h * 0.5 {
+        heights.push((from + h, h));
+        from += h;
+        h = s.layer;
+        if s.adaptive {
+            // The step that shows on a slope is the layer height times how
+            // level the slope is: kept under half a normal layer.
+            let (thin, thick) = (s.layer * 0.5, (s.layer * 1.4).min(s.nozzle_hole * 0.75).max(s.layer));
+            let ahead = &flat[((from / 0.1) as usize).min(bins - 1)..=(((from + thick) / 0.1) as usize).min(bins - 1)];
+            let level = ahead.iter().copied().fold(0.0, f64::max);
+            h = if level < 1e-6 { thick } else { (s.layer * 0.5 / level).clamp(thin, thick) };
+            h = (h * 100.0).round() / 100.0;
+        }
+    }
+    heights
+}
+
 /// Every layer of a solid with its lines.
 pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
     // Underside on the bed, middle at the asked place.
@@ -197,13 +241,8 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
     let placed: Vec<Triangle> = triangles.iter().map(|t| t.map(|p| [p[0] + shift[0], p[1] + shift[1], p[2] + shift[2]])).collect();
     let tall = (hi[2] - lo[2]) as f64;
 
-    let mut heights = Vec::new();
-    let (mut z, mut h) = (s.first_layer, s.first_layer);
-    while z <= tall + h * 0.5 {
-        heights.push((z, h));
-        h = s.layer;
-        z += h;
-    }
+    let heights = heights_of(&placed, s);
+    let _ = tall;
     // (Triangles sorted by where they begin, so a layer only looks at
     // those near it.)
     let outlines: Vec<Shapes> = heights.iter().map(|(z, h)| cut(&placed, (z - h / 2.0) as f32)).collect();
@@ -236,11 +275,12 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
     }
     let mut layers = Vec::with_capacity(n);
     let mut last_at: Option<P> = None;
+    let mut open_below = Shapes::new();
     for i in 0..n {
         let mut paths = Vec::new();
         let sp = room_of(heights[i].1);
         if i == 0 && s.skirt {
-            for shape in grown(&either(&outlines[0], &supports[0]), 6.0 + s.brim) {
+            for shape in grown(&either(&outlines[0], &supports[0]), s.skirt_distance + s.width / 2.0 + s.brim) {
                 if let Some(outside) = shape.first() {
                     paths.push(Path { kind: Kind::Skirt, points: outside.clone(), closed: true, slow: Vec::new(), width: 0.0 });
                 }
@@ -268,6 +308,8 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         for points in fill::lines(&roof, sp * 2.0, std::f64::consts::FRAC_PI_2) {
             paths.push(Path { kind: Kind::Support, points, closed: false, slow: Vec::new(), width: 0.0 });
         }
+        let mut by_island: Vec<(Shapes, Vec<Path>)> = Vec::new();
+        let mut fills: Vec<Path> = Vec::new();
         // One island of the layer after the other, each time the nearest:
         // all the walls of one before the nozzle goes to the next.
         let mut islands: Vec<&Vec<Vec<P>>> = outlines[i].iter().filter(|shape| shape.first().is_some_and(|c| !c.is_empty())).collect();
@@ -279,6 +321,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                 })
                 .unwrap_or(0);
             let island: Shapes = vec![islands.swap_remove(near).clone()];
+            let mut mine: Vec<Path> = Vec::new();
             // (On from the back corner of this one: where its walls begin.)
             last_at = island[0][0].iter().copied().max_by(|a, b| (a[1], a[0]).partial_cmp(&(b[1], b[0])).unwrap());
             // Walls, the inner ones first and the one that shows last.
@@ -302,7 +345,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                                 slow.clear();
                             }
                         }
-                        paths.push(Path { kind, points: contour, closed: true, slow, width: 0.0 });
+                        mine.push(Path { kind, points: contour, closed: true, slow, width: 0.0 });
                     }
                 }
             }
@@ -315,20 +358,26 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                 let walled = grown(&grown(&island, -(w * 0.95 + k as f64 * sp)), w * 0.95 + 0.02);
                 for thin in opened(&without(&room, &walled), 0.08) {
                     if let Some((points, width)) = middle_of(&vec![thin]) {
-                        paths.push(Path { kind: Kind::Thin, points, closed: false, slow: Vec::new(), width: width.clamp(0.2, w * 1.7) });
+                        mine.push(Path { kind: Kind::Thin, points, closed: false, slow: Vec::new(), width: width.clamp(0.2, w * 1.7) });
                     }
                 }
             }
+            by_island.push((island, mine));
         }
         // What has part above and below for enough layers stays open
         // inside; the rest is closed.
         let mut open = inner[i].clone();
-        for j in i.saturating_sub(s.bottom)..=(i + s.top).min(n - 1) {
-            if j != i {
+        // (Counted in mm, as so many layers of the usual height: thin
+        // layers need more of them for a roof as thick.)
+        let (z, slack) = (heights[i].0, 1e-6);
+        let (roof, floor) = (s.top as f64 * s.layer, s.bottom as f64 * s.layer);
+        for j in 0..n {
+            let near = if j < i { z - heights[j].0 <= floor + slack } else { heights[j].0 - z <= roof + slack };
+            if j != i && near {
                 open = both(&open, &outlines[j]);
             }
         }
-        if i < s.bottom || i + s.top >= n {
+        if z - heights[0].0 < floor - slack || heights[n - 1].0 - z < roof - slack {
             open.clear();
         }
         let mut solid = without(&inner[i], &open);
@@ -343,7 +392,10 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         // A closed patch with nothing under it is a bridge: lines the
         // short way across, resting on both sides.
         if i > 0 && !solid.is_empty() {
-            let in_air = opened(&without(&solid, &outlines[i - 1]), w * 0.5);
+            // (Thin infill below carries no closed layer either: the first
+            // one over it is laid as a bridge from wall to wall.)
+            let carried = if s.infill < 50.0 && heights[i].1 >= 0.15 { without(&outlines[i - 1], &open_below) } else { outlines[i - 1].clone() };
+            let in_air = opened(&without(&solid, &carried), w * 0.5);
             if area(&in_air) > 3.0 {
                 let bridge = both(&grown(&in_air, w * 3.0), &inner[i]);
                 solid = without(&solid, &bridge);
@@ -366,13 +418,14 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                 };
                 let across = (0..12).map(|k| (k as f64 * 15.0).to_radians()).max_by(|a, b| resting(*a).total_cmp(&resting(*b))).unwrap_or(0.0);
                 for points in fill::lines(&bridge, s.nozzle_hole + 0.05, across) {
-                    paths.push(Path { kind: Kind::Bridge, points, closed: false, slow: Vec::new(), width: 0.0 });
+                    fills.push(Path { kind: Kind::Bridge, points, closed: false, slow: Vec::new(), width: 0.0 });
                 }
             }
         }
+        open_below = open.clone();
         let angle = if i % 2 == 0 { 45.0f64 } else { 135.0 }.to_radians();
         for points in fill::lines(&solid, sp, angle) {
-            paths.push(Path { kind: Kind::Solid, points, closed: false, slow: Vec::new(), width: 0.0 });
+            fills.push(Path { kind: Kind::Solid, points, closed: false, slow: Vec::new(), width: 0.0 });
         }
         if s.infill > 0.5 {
             let room = sp / (s.infill / 100.0).min(1.0);
@@ -383,9 +436,18 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                 Pattern::Gyroid => fill::gyroid(&open, room, heights[i].0),
             };
             for points in runs {
-                paths.push(Path { kind: Kind::Infill, points, closed: false, slow: Vec::new(), width: 0.0 });
+                fills.push(Path { kind: Kind::Infill, points, closed: false, slow: Vec::new(), width: 0.0 });
             }
         }
+        // Of each island its walls, then what fills it, before the next.
+        for (island, mine) in by_island {
+            paths.extend(mine);
+            let (here, rest): (Vec<Path>, Vec<Path>) = fills.into_iter().partition(|f| fill::inside(&island, f.points[0]));
+            paths.extend(here);
+            fills = rest;
+        }
+        paths.extend(fills);
+        last_at = paths.last().and_then(|p| p.points.last().copied()).or(last_at);
         // The top of the part, gone over once more.
         if s.iron {
             let top = match outlines.get(i + 1) {
