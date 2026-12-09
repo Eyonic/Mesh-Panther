@@ -44,6 +44,8 @@ enum Tool {
     Pointer,
     /// Drag on the drawing to draw this shape.
     Shape(gc_blueprint::tidy::Basic),
+    /// Click two things, then type the distance between them.
+    Measure,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -147,6 +149,12 @@ pub struct Session {
     /// The print settings tab is shown in place of the drawing.
     pub print_tab: bool,
     tool: Tool,
+    /// The things clicked with the measure tool (at most two), what was
+    /// typed as their distance, and which distance: 0 straight, 1 across,
+    /// 2 up and down.
+    measure: Vec<Thing>,
+    measure_text: String,
+    measure_way: u8,
     /// A shape being drawn with the mouse: its view, its index in
     /// `all_loops` and where the mouse went down.
     drawing_new: Option<(View, usize, [f32; 2])>,
@@ -190,6 +198,9 @@ impl Session {
             add_bumps: false,
             print_tab: false,
             tool: Tool::Pointer,
+            measure: Vec::new(),
+            measure_text: String::new(),
+            measure_way: 0,
             drawing_new: None,
             drag_whole: None,
             multi: Vec::new(),
@@ -236,6 +247,52 @@ impl Session {
         self.selected = None;
         self.multi.clear();
         index
+    }
+
+    /// The distance between the two measured things, the way it is
+    /// measured now.
+    fn measured(&self) -> Option<f32> {
+        let [a, b] = self.measure[..] else {
+            return None;
+        };
+        let (a, b) = (thing_pos(&self.bp, a)?, thing_pos(&self.bp, b)?);
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        Some(match self.measure_way {
+            1 => dx.abs(),
+            2 => dy.abs(),
+            _ => (dx * dx + dy * dy).sqrt(),
+        })
+    }
+
+    /// Make the distance between the two measured things `wanted` mm:
+    /// the second one moves. False when that cannot be done.
+    fn set_measured(&mut self, wanted: f32) -> bool {
+        let [a, b] = self.measure[..] else {
+            return false;
+        };
+        let (Some(pa), Some(pb)) = (thing_pos(&self.bp, a), thing_pos(&self.bp, b)) else {
+            return false;
+        };
+        if !wanted.is_finite() || wanted < 0.0 {
+            return false;
+        }
+        let (dx, dy) = (pb[0] - pa[0], pb[1] - pa[1]);
+        let sign = |v: f32| if v < 0.0 { -1.0 } else { 1.0 };
+        let delta = match self.measure_way {
+            1 => [sign(dx) * wanted - dx, 0.0],
+            2 => [0.0, sign(dy) * wanted - dy],
+            _ => {
+                let d = (dx * dx + dy * dy).sqrt();
+                if d < 0.01 {
+                    return false;
+                }
+                let k = wanted / d - 1.0;
+                [dx * k, dy * k]
+            }
+        };
+        self.checkpoint();
+        move_thing(&mut self.bp, b, delta);
+        true
     }
 
     /// The box in mm a shape is drawn in, from where the mouse went down
@@ -502,6 +559,14 @@ impl Session {
 
     /// Open step `n` (1-based) of the guide.
     pub fn set_step(&mut self, n: usize) {
+        if n == 5 {
+            // For the self-test: the measure tool with the first hole and
+            // a corner of the outside picked.
+            self.tool = Tool::Measure;
+            self.measure = vec![Thing::Outline(self.shown, 1), Thing::Point(self.shown, 0, 0)];
+            self.measure_text = self.measured().map_or(String::new(), |d| format!("{d:.1}"));
+            return;
+        }
         // One past the last step: the print settings tab.
         self.print_tab = n > STEPS.len();
         self.step = n.clamp(1, STEPS.len()) - 1;
@@ -561,7 +626,9 @@ impl Session {
                 Thing::Point(v, l, i)
             }
         };
-        let things: Vec<Thing> = if let [a, b] = self.multi[..] {
+        let things: Vec<Thing> = if self.tool == Tool::Measure {
+            self.measure.clone()
+        } else if let [a, b] = self.multi[..] {
             vec![as_thing(a), as_thing(b)]
         } else if self.multi.len() > 2 {
             Vec::new()
@@ -1062,6 +1129,12 @@ impl App {
         }) {
             if let Some(session) = &mut self.blueprint {
                 session.tool = Tool::Pointer;
+            }
+        }
+        if ctx.input(|i| i.modifiers.is_none() && i.key_pressed(egui::Key::M)) {
+            if let Some(session) = &mut self.blueprint {
+                session.tool = Tool::Measure;
+                session.measure.clear();
             }
         }
         // Ctrl+C, Ctrl+X, Ctrl+V and Ctrl+D on the selected hole or detail.
@@ -2169,6 +2242,17 @@ impl App {
                             session.tool = Tool::Shape(kind);
                         }
                     }
+                    if icons::selectable_named(
+                        ui,
+                        session.tool == Tool::Measure,
+                        "measure",
+                        "Measure (M): click a point or shape, click a second one, then type the distance between them. The second one moves.",
+                    )
+                    .clicked()
+                    {
+                        session.tool = Tool::Measure;
+                        session.measure.clear();
+                    }
                     ui.separator();
                     let chosen = session.outline.is_some_and(|o| o.0 == session.shown);
                     let movable = session.outline.is_some_and(|o| o.0 == session.shown && o.1 > 0);
@@ -2686,7 +2770,12 @@ impl App {
             }
         }
         // While brushing or drawing a shape, the mouse does not touch the points.
-        let pointer = if brushing || placing.is_some() {
+        let measuring = session.tool == Tool::Measure && !brushing;
+        if !measuring {
+            session.measure.clear();
+        }
+        let raw_pointer = pointer;
+        let pointer = if brushing || placing.is_some() || measuring {
             None
         } else {
             pointer
@@ -2775,7 +2864,7 @@ impl App {
                     })
             });
         let adding = ui.input(|i| i.modifiers.shift || i.modifiers.command);
-        if placing.is_none() && (response.drag_started() || response.clicked()) {
+        if placing.is_none() && !measuring && (response.drag_started() || response.clicked()) {
             if let Some((l, i)) = hover_handle {
                 let me = (view, l, i);
                 let in_group = session.multi.len() > 1 && session.multi.contains(&me);
@@ -2968,6 +3057,90 @@ impl App {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
         }
 
+        // The measure tool: what is under the mouse, and picking it.
+        let mut measure_marks: Vec<egui::Pos2> = Vec::new();
+        if measuring {
+            let under = raw_pointer.filter(|_| response.hovered()).and_then(|at| {
+                // A point (of any outline) first, then the shape the mouse is in.
+                let mut best: (f32, Option<Thing>) = (HANDLE_REACH, None);
+                for (l, outline) in shape_now.loops.iter().enumerate() {
+                    if let Some((c, _)) = gc_blueprint::tidy::as_circle(outline, size) {
+                        let d = to_screen([c[0] / size[0], c[1] / size[1]]).distance(at);
+                        if d < best.0 && l > 0 {
+                            best = (d, Some(Thing::Outline(view, l)));
+                        }
+                        continue;
+                    }
+                    for (i, p) in outline.iter().enumerate() {
+                        let d = to_screen(*p).distance(at);
+                        if d < best.0 {
+                            best = (d, Some(Thing::Point(view, l, i)));
+                        }
+                    }
+                }
+                best.1.or_else(|| {
+                    let u = from_screen(at);
+                    (1..shape_now.loops.len())
+                        .filter(|&l| {
+                            Shape {
+                                loops: vec![shape_now.loops[l].clone()],
+                            }
+                            .contains(u)
+                        })
+                        .min_by(|&a, &b| {
+                            span(&shape_now.loops[a]).total_cmp(&span(&shape_now.loops[b]))
+                        })
+                        .map(|l| Thing::Outline(view, l))
+                })
+            });
+            if response.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+            }
+            if response.clicked() {
+                match under {
+                    Some(thing) => {
+                        if session.measure.len() >= 2
+                            || session.measure.first().is_some_and(|f| f.view() != view)
+                        {
+                            session.measure.clear();
+                        }
+                        if !session.measure.contains(&thing) {
+                            session.measure.push(thing);
+                        }
+                        if session.measure.len() == 2 {
+                            session.measure_text = session
+                                .measured()
+                                .map_or(String::new(), |d| format!("{d:.1}"));
+                        }
+                    }
+                    None => session.measure.clear(),
+                }
+            }
+            let mark = |t: &Thing| {
+                thing_pos(&session.bp, *t).map(|p| to_screen([p[0] / size[0], p[1] / size[1]]))
+            };
+            measure_marks.extend(under.iter().filter_map(mark));
+            measure_marks.extend(
+                session
+                    .measure
+                    .iter()
+                    .filter(|t| t.view() == view)
+                    .filter_map(mark),
+            );
+            let hint = match session.measure.len() {
+                0 => "Measure: click a point or a shape",
+                1 => "Now click the second point or shape",
+                _ => "Type the distance and press Enter; the second one moves",
+            };
+            painter.text(
+                rect.center_bottom() - egui::vec2(0.0, 10.0),
+                egui::Align2::CENTER_BOTTOM,
+                hint,
+                egui::FontId::proportional(13.0),
+                visuals.strong_text_color(),
+            );
+        }
+
         // The drawing itself.
         let line = egui::Stroke::new(2.0, visuals.selection.bg_fill);
         let hole_line = egui::Stroke::new(2.0, visuals.warn_fg_color);
@@ -3115,6 +3288,70 @@ impl App {
                 egui::Stroke::new(1.0, visuals.strong_text_color()),
             );
         }
+        for at in &measure_marks {
+            painter.circle_stroke(*at, 7.0, egui::Stroke::new(2.0, egui::Color32::from_rgb(255, 170, 40)));
+        }
+        // The distance to type, right on the line between the two.
+        let ends: Vec<egui::Pos2> = session
+            .measure
+            .iter()
+            .filter(|t| t.view() == view)
+            .filter_map(|t| thing_pos(&session.bp, *t))
+            .map(|p| to_screen([p[0] / size[0], p[1] / size[1]]))
+            .collect();
+        if let (true, [a, b]) = (measuring, &ends[..]) {
+            let middle = *a + (*b - *a) * 0.5;
+            let mut apply = false;
+            let mut cancel = false;
+            let before = session.measure_way;
+            egui::Area::new(egui::Id::unique("bp-measure-field"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(middle + egui::vec2(-70.0, 12.0))
+                .show(ui.ctx(), |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            let field = ui.add(
+                                egui::TextEdit::singleline(&mut session.measure_text)
+                                    .desired_width(56.0),
+                            );
+                            ui.label("mm");
+                            for (way, icon, tip) in [
+                                (0, "measure", "Straight from one to the other"),
+                                (1, "align-h", "Only across, left to right"),
+                                (2, "align-v", "Only up and down"),
+                            ] {
+                                if icons::selectable_named(ui, session.measure_way == way, icon, tip)
+                                    .clicked()
+                                {
+                                    session.measure_way = way;
+                                }
+                            }
+                            let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                            cancel = ui.input(|i| i.key_pressed(egui::Key::Escape));
+                            apply = enter && (field.lost_focus() || field.has_focus());
+                            if !field.has_focus() && !apply && !cancel && !ui.ctx().egui_wants_keyboard_input() {
+                                field.request_focus();
+                            }
+                        });
+                    });
+                });
+            if session.measure_way != before {
+                session.measure_text = session
+                    .measured()
+                    .map_or(String::new(), |d| format!("{d:.1}"));
+            }
+            if cancel {
+                session.measure.clear();
+            } else if apply {
+                match session.measure_text.trim().replace(',', ".").parse::<f32>() {
+                    Ok(wanted) if session.set_measured(wanted) => session.measure.clear(),
+                    _ => {
+                        session.pending_error =
+                            Some("Type the distance as a number, for example 12.5".into())
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -3149,6 +3386,35 @@ mod tests {
             Session::drawn_box(size, [0.5, 0.5], [0.6, 0.6], false, true),
             [40.0, 20.0, 60.0, 30.0],
         );
+    }
+
+    #[test]
+    fn the_measure_tool_sets_the_distance_between_two_holes() {
+        let mut bp = Blueprint {
+            width: 100.0,
+            depth: 10.0,
+            height: 60.0,
+            ..Blueprint::default()
+        };
+        let size = bp.view_size(View::Front);
+        for x in [20.0, 50.0] {
+            bp.shape_mut(View::Front)
+                .loops
+                .push(gc_blueprint::tidy::circle_at([x, 30.0], 4.0, size));
+        }
+        let mut s = Session::new(bp, "t".into());
+        s.tool = Tool::Measure;
+        s.measure = vec![Thing::Outline(View::Front, 1), Thing::Outline(View::Front, 2)];
+        assert!((s.measured().unwrap() - 30.0).abs() < 0.05);
+        assert!(s.set_measured(45.0));
+        // The second hole moved, the first one stayed.
+        let first = thing_pos(&s.bp, s.measure[0]).unwrap();
+        let second = thing_pos(&s.bp, s.measure[1]).unwrap();
+        assert!((first[0] - 20.0).abs() < 0.05, "{first:?}");
+        assert!((second[0] - 65.0).abs() < 0.05, "{second:?}");
+        assert!((second[1] - 30.0).abs() < 0.05);
+        s.undo();
+        assert!((s.measured().unwrap() - 30.0).abs() < 0.05);
     }
 
     #[test]

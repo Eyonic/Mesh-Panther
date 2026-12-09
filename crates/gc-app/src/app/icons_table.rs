@@ -55,6 +55,7 @@
     ("layers", include_bytes!("../../../../assets/icons/layers.svg") as &[u8]),
     ("look-inside", include_bytes!("../../../../assets/icons/look-inside.svg") as &[u8]),
     ("make-gcode", include_bytes!("../../../../assets/icons/make-gcode.svg") as &[u8]),
+    ("measure", include_bytes!("../../../../assets/icons/measure.svg") as &[u8]),
     ("mirror", include_bytes!("../../../../assets/icons/mirror.svg") as &[u8]),
     ("moon", include_bytes!("../../../../assets/icons/moon.svg") as &[u8]),
     ("move", include_bytes!("../../../../assets/icons/move.svg") as &[u8]),
