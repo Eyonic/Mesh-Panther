@@ -2319,6 +2319,36 @@ fn hit_of((hit, normal): (glam::Vec3, glam::Vec3)) -> Option<(glam::Vec3, View, 
     Some((hit, view, near, in_view(view, hit)))
 }
 
+/// The hole or detail of a drawing that a place (in mm) is in, or within
+/// 0.6 mm of the line of (the wall of a hole is on its line): the smallest.
+fn shape_under(bp: &Blueprint, view: View, at: [f32; 2]) -> Option<usize> {
+    let size = bp.view_size(view);
+    let p = [at[0] / size[0], at[1] / size[1]];
+    let on_line = |outline: &[[f32; 2]]| {
+        (0..outline.len()).any(|i| {
+            let (a, b) = (outline[i], outline[(i + 1) % outline.len()]);
+            let (a, b) = ([a[0] * size[0], a[1] * size[1]], [b[0] * size[0], b[1] * size[1]]);
+            let (d, w) = ([b[0] - a[0], b[1] - a[1]], [at[0] - a[0], at[1] - a[1]]);
+            let k = ((w[0] * d[0] + w[1] * d[1]) / (d[0] * d[0] + d[1] * d[1]).max(1e-9)).clamp(0.0, 1.0);
+            ((w[0] - d[0] * k).powi(2) + (w[1] - d[1] * k).powi(2)).sqrt() <= 0.6
+        })
+    };
+    let box_of = |o: &[[f32; 2]]| {
+        let (lo, hi) = o.iter().fold(([f32::MAX; 2], [f32::MIN; 2]), |(lo, hi), p| {
+            ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])])
+        });
+        (hi[0] - lo[0]) * (hi[1] - lo[1])
+    };
+    all_loops(bp, view)
+        .loops
+        .iter()
+        .enumerate()
+        .skip(1)
+        .filter(|(_, o)| o.len() >= 3 && (Shape { loops: vec![o.to_vec()] }.contains(p) || on_line(o)))
+        .min_by(|a, b| box_of(a.1).total_cmp(&box_of(b.1)))
+        .map(|(l, _)| l)
+}
+
 /// The points of a solid within `reach` mm of a place where its surface
 /// has a sharp edge, and whether three or more faces meet there (a corner).
 fn sharp_near(mesh: &gc_blueprint::Mesh, at: glam::Vec3, reach: f32) -> Vec<(glam::Vec3, bool)> {
@@ -3352,7 +3382,24 @@ impl App {
             return true;
         }
         let Some(i) = session.outline.and_then(|(view, l)| detail_at(&session.bp, view, l)) else {
-            return false;
+            // Nothing to put anywhere: the click selects the hole, bump or
+            // pocket it lands on, as a click in the drawing does.
+            if session.tool != Tool::Pointer {
+                return false;
+            }
+            let Some((hit, view, ..)) = hit_part(session, &bed, eye, toward) else {
+                return false;
+            };
+            let others = [View::Top, View::Front, View::Side].into_iter().filter(|v| *v != view);
+            let found = std::iter::once(view).chain(others).find_map(|v| shape_under(&session.bp, v, in_view(v, hit)).map(|l| (v, l)));
+            let Some((view, l)) = found else {
+                return false;
+            };
+            session.shown = view;
+            session.group.1.clear();
+            session.multi.clear();
+            (session.outline, session.second, session.selected) = (Some((view, l)), None, None);
+            return true;
         };
         let Some((_, view, near, at)) = hit_part(session, &bed, eye, toward) else {
             return false;
@@ -4343,6 +4390,8 @@ impl App {
                         ("M", "Measure: in the drawing, or two clicks on the 3D part"),
                         ("T", "Lettering"),
                         ("Click a shape", "Select it; drag to move it"),
+                        ("Click the 3D part", "Select the bump, pocket or hole there (nothing selected); else put the selected one there"),
+                        ("Drag the yellow knob on the part", "A bump higher, a pocket deeper"),
                         ("Shift-click", "A second shape (distance, join, cut, line up); a third makes a group"),
                         ("Drag over empty paper", "Select the shapes (or points) inside the box"),
                         ("Right-click a shape", "Copy, cut, paste, delete"),
@@ -8186,6 +8235,20 @@ mod tests {
         // And it is one step to undo.
         session.undo();
         assert!((middle(&session, first)[1] - 35.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn the_shape_under_a_place_is_found() {
+        let mut bp = Blueprint { width: 100.0, depth: 100.0, height: 5.0, ..Blueprint::default() };
+        let square = |x: f32, y: f32, s: f32| vec![[x, y], [x + s, y], [x + s, y + s], [x, y + s]];
+        // A big hole with a small one inside it.
+        bp.shape_mut(View::Top).loops.extend([square(0.2, 0.2, 0.4), square(0.3, 0.3, 0.1)]);
+        let first = bp.shape(View::Top).loops.len() - 2;
+        assert_eq!(shape_under(&bp, View::Top, [50.0, 50.0]), Some(first));
+        assert_eq!(shape_under(&bp, View::Top, [35.0, 35.0]), Some(first + 1));
+        // On the wall of the big hole (its line), just outside it.
+        assert_eq!(shape_under(&bp, View::Top, [19.6, 50.0]), Some(first));
+        assert_eq!(shape_under(&bp, View::Top, [10.0, 10.0]), None);
     }
 
     #[test]

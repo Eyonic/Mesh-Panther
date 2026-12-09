@@ -149,6 +149,13 @@ PrusaSlicer installed, and there is no STL import), the AI assistant,
 clicking faces and edges of the solid,
 the webcam and the files stored on the printer.
 
+### Selecting on the part
+
+With the pointer and nothing selected, a click on the 3D part selects the
+bump or pocket it lands on, or the hole whose wall it lands on, and shows
+the drawing it is in. (With a bump or pocket already selected, a click on
+the part puts it there, as before; press Esc first to select another.)
+
 ### Pulling a bump higher on the part
 
 A selected bump or pocket shows a yellow knob in its middle on the 3D
