@@ -443,3 +443,52 @@ fn painting_on_the_photo_changes_what_is_traced() {
     assert!((r - 3.0).abs() < 0.01 && (c[0] - 20.0).abs() < 0.01);
     assert!(tidy::as_circle(&Shape::rectangle().loops[0], size).is_none());
 }
+
+#[test]
+fn holes_that_overlap_stay_holes() {
+    // Two 20 mm square holes that share a 10 mm strip, in a 100 x 10 x 50 plate.
+    let hole = |x0: f32| vec![[x0, 0.3], [x0 + 0.2, 0.3], [x0 + 0.2, 0.7], [x0, 0.7]];
+    let mut bp = Blueprint {
+        width: 100.0,
+        depth: 10.0,
+        height: 50.0,
+        ..Default::default()
+    };
+    bp.front.loops.push(hole(0.3));
+    bp.front.loops.push(hole(0.4));
+    let mesh = build(&bp, 0.5);
+    assert!(is_closed(&mesh));
+    let expected = 100.0 * 10.0 * 50.0 - 30.0 * 20.0 * 10.0;
+    assert!(
+        (mesh.volume() - expected).abs() < expected * 0.02,
+        "{} vs {expected}",
+        mesh.volume()
+    );
+}
+
+#[test]
+fn a_hole_goes_through_a_bump_on_top_of_it() {
+    // A 40 x 40 x 10 block, a 20 mm square bump 5 high, a 10 mm square hole in the middle.
+    let square = |half: f32| vec![[0.5 - half, 0.5 - half], [0.5 + half, 0.5 - half], [0.5 + half, 0.5 + half], [0.5 - half, 0.5 + half]];
+    let mut bp = Blueprint {
+        width: 40.0,
+        depth: 40.0,
+        height: 10.0,
+        details: vec![Detail {
+            outline: square(0.25),
+            raise: 5.0,
+            both: false,
+        }],
+        detail_view: View::Top,
+        ..Default::default()
+    };
+    bp.top.loops.push(square(0.125));
+    let mesh = build(&bp, 0.5);
+    assert!(is_closed(&mesh));
+    let expected = 40.0 * 40.0 * 10.0 + 20.0 * 20.0 * 5.0 - 10.0 * 10.0 * 15.0;
+    assert!(
+        (mesh.volume() - expected).abs() < expected * 0.02,
+        "{} vs {expected}",
+        mesh.volume()
+    );
+}

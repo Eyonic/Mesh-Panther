@@ -204,3 +204,16 @@ one directly; `cargo run --release -p gc-kernel --example showcase -- DIR`
 builds them all and writes a `.gcode` design and an `.stl` for each.
 
 ![Ten example parts](docs/img/examples.png)
+
+## Drawing a part without a photo
+
+**New part → Drawing** starts from a plain block. The strip beside the
+drawing works like a drawing program: the pointer, one shape icon with all
+shapes behind it, the measure tool (click two things, type the distance),
+copies in rows and in a ring, a mirrored copy, extrude (a shape that
+sticks out, on one face or both) and hole depth (a hole that goes only
+part-way in). **New part → Drawn examples** has twenty parts made this
+way; `gcode-cad new:drawing:flange` opens one directly.
+
+![Twenty drawn parts](docs/img/drawn-examples.png)
+

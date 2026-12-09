@@ -320,6 +320,12 @@ impl App {
             return;
         }
         // "new:example" and "new:empty" start a design instead of a file.
+        // "new:drawing" starts an empty blueprint, "new:drawing:NAME" an example.
+        if let Some(kind) = path.to_str().and_then(|p| p.strip_prefix("new:drawing")) {
+            let name = kind.strip_prefix(':').map(|n| n.replace('-', " "));
+            self.new_blueprint(name.as_deref());
+            return;
+        }
         if let Some(kind) = path.to_str().and_then(|p| p.strip_prefix("new:")) {
             self.new_design((kind != "empty").then_some(kind));
             return;
@@ -932,6 +938,25 @@ impl App {
                     self.new_design(None);
                     ui.close();
                 }
+                if icons::with_text(ui, "Drawing")
+                    .on_hover_text("Start from a plain block and draw the part from above, the front and the side. No photo needed.")
+                    .clicked()
+                {
+                    self.new_blueprint(None);
+                    ui.close();
+                }
+                ui.menu_button("Drawn examples", |ui| {
+                    for name in blueprint_view::examples::NAMES {
+                        let mut label = name.to_string();
+                        if let Some(first) = label.get_mut(0..1) {
+                            first.make_ascii_uppercase();
+                        }
+                        if ui.button(label).clicked() {
+                            self.new_blueprint(Some(name));
+                            ui.close();
+                        }
+                    }
+                });
                 ui.separator();
                 ui.weak("Examples to learn from");
                 for model in gc_model::showcase::all() {

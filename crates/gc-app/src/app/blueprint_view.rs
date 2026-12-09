@@ -36,6 +36,9 @@ struct Photo {
     strokes: Vec<BrushStroke>,
 }
 
+#[path = "blueprint_examples.rs"]
+pub(super) mod examples;
+
 /// The tool of the strip that is in the hand, as in a drawing program:
 /// it stays chosen until another one is picked.
 #[derive(Clone, Copy, PartialEq)]
@@ -149,6 +152,9 @@ pub struct Session {
     /// The print settings tab is shown in place of the drawing.
     pub print_tab: bool,
     tool: Tool,
+    /// What the copies box holds: how many across and how far apart, how
+    /// many rows and how far apart, and how many in a ring.
+    copies: (usize, f32, usize, f32, usize),
     /// The shape the strip's one shape icon stands for: the last one used.
     last_shape: gc_blueprint::tidy::Basic,
     /// Open the list of shapes (the self-test does, to show it).
@@ -202,6 +208,7 @@ impl Session {
             add_bumps: false,
             print_tab: false,
             tool: Tool::Pointer,
+            copies: (3, 10.0, 1, 10.0, 6),
             last_shape: gc_blueprint::tidy::Basic::Box,
             open_shapes: false,
             measure: Vec::new(),
@@ -237,6 +244,10 @@ impl Session {
     /// Add an outline to a drawing as a hole (or a bump, when the strip
     /// says so) and select it. Gives its index in `all_loops`.
     fn add_outline(&mut self, view: View, points: Vec<[f32; 2]>) -> usize {
+        // The first bump decides which face the bumps are on.
+        if self.add_bumps && self.bp.details.is_empty() && view != View::Side {
+            self.bp.detail_view = view;
+        }
         let index = if self.add_bumps && view == self.bp.detail_view && self.bp.build == Build::Views
         {
             self.bp.details.push(Detail {
@@ -319,6 +330,54 @@ impl Session {
         self.bp.details.get_mut(l - own).map(|d| &mut d.both)
     }
 
+    /// The small box beside the extrude and hole-depth icons: how far,
+    /// one face or both, and back to a hole right through.
+    fn depth_box(&mut self, ui: &mut egui::Ui, sunk: bool) {
+        let Some(height) = self.extrusion() else {
+            ui.close();
+            return;
+        };
+        ui.horizontal(|ui| {
+            ui.label(if sunk { "Deep" } else { "Sticks out" });
+            let mut amount = height.abs().max(0.1);
+            let field = ui.add(
+                egui::DragValue::new(&mut amount)
+                    .speed(0.1)
+                    .range(0.1..=if sunk { 200.0 } else { 50.0 })
+                    .suffix(" mm")
+                    .max_decimals(1),
+            );
+            if field.drag_started() || field.gained_focus() {
+                self.checkpoint();
+            }
+            if field.changed() {
+                let _ = self.extrude_selected(if sunk { -amount } else { amount });
+            }
+            let opposite = if self.bp.detail_view == View::Front {
+                "back"
+            } else {
+                "underside"
+            };
+            let was = self.extrusion_both().is_some_and(|b| *b);
+            let mut both = was;
+            ui.selectable_value(&mut both, false, "one face")
+                .on_hover_text("Only on the face you are looking at");
+            ui.selectable_value(&mut both, true, "both faces")
+                .on_hover_text(format!("The same on the {opposite} of the part"));
+            if both != was {
+                self.checkpoint();
+                if let Some(b) = self.extrusion_both() {
+                    *b = both;
+                }
+            }
+            if icons::named(ui, "through-hole", "Make it a hole right through again").clicked() {
+                self.checkpoint();
+                self.make_hole_again();
+                ui.close();
+            }
+        });
+    }
+
     /// Turn the selected bump or pocket back into a hole right through.
     fn make_hole_again(&mut self) {
         let Some((view, l)) = self.outline else {
@@ -334,6 +393,114 @@ impl Session {
         self.outline = Some((view, loops.len() - 1));
         self.selected = None;
         self.multi.clear();
+    }
+
+    /// The selected hole, bump or pocket: its points in mm and, for a bump
+    /// or pocket, how far it is raised and whether on both faces.
+    #[allow(clippy::type_complexity)]
+    fn selected_shape(&self) -> Option<(View, Vec<[f32; 2]>, Option<(f32, bool)>)> {
+        let (view, l) = self.outline.filter(|o| o.1 > 0)?;
+        let size = self.bp.view_size(view);
+        let own = self.bp.shape(view).loops.len();
+        let points = all_loops(&self.bp, view).loops.get(l)?.clone();
+        let detail = (l >= own)
+            .then(|| self.bp.details.get(l - own).map(|d| (d.raise, d.both)))
+            .flatten();
+        let mm = points.iter().map(|p| [p[0] * size[0], p[1] * size[1]]).collect();
+        Some((view, mm, detail))
+    }
+
+    /// Add a shape given in mm, as a hole or as a bump or pocket like the
+    /// one it was copied from. False when it does not lie in the drawing.
+    fn add_copy(&mut self, view: View, mm: &[[f32; 2]], detail: Option<(f32, bool)>) -> bool {
+        let size = self.bp.view_size(view);
+        let fits = mm
+            .iter()
+            .all(|p| (-0.01..=size[0] + 0.01).contains(&p[0]) && (-0.01..=size[1] + 0.01).contains(&p[1]));
+        if !fits {
+            return false;
+        }
+        let outline: Vec<[f32; 2]> = mm
+            .iter()
+            .map(|p| [(p[0] / size[0]).clamp(0.0, 1.0), (p[1] / size[1]).clamp(0.0, 1.0)])
+            .collect();
+        match detail {
+            Some((raise, both)) => self.bp.details.push(Detail {
+                outline,
+                raise,
+                both,
+            }),
+            None => self.bp.shape_mut(view).loops.push(outline),
+        }
+        true
+    }
+
+    /// Copies of the selected shape in rows: `across` of them `step[0]` mm
+    /// apart, `up` rows `step[1]` mm apart (the selected one is the first).
+    /// Gives how many were added; copies that fall off the drawing are left out.
+    fn copies_grid(&mut self, across: usize, up: usize, step: [f32; 2]) -> usize {
+        let Some((view, mm, detail)) = self.selected_shape() else {
+            return 0;
+        };
+        self.checkpoint();
+        let mut added = 0;
+        for j in 0..up.max(1) {
+            for i in 0..across.max(1) {
+                if i == 0 && j == 0 {
+                    continue;
+                }
+                let shift = [i as f32 * step[0], j as f32 * step[1]];
+                let moved: Vec<[f32; 2]> =
+                    mm.iter().map(|p| [p[0] + shift[0], p[1] + shift[1]]).collect();
+                added += self.add_copy(view, &moved, detail) as usize;
+            }
+        }
+        added
+    }
+
+    /// Copies of the selected shape in a ring around `centre` (mm), `count`
+    /// in all with the selected one. Gives how many were added.
+    fn copies_ring(&mut self, count: usize, centre: [f32; 2]) -> usize {
+        let Some((view, mm, detail)) = self.selected_shape() else {
+            return 0;
+        };
+        self.checkpoint();
+        let mut added = 0;
+        for i in 1..count.max(1) {
+            let (sin, cos) = (i as f32 * std::f32::consts::TAU / count as f32).sin_cos();
+            let turned: Vec<[f32; 2]> = mm
+                .iter()
+                .map(|p| {
+                    let (x, y) = (p[0] - centre[0], p[1] - centre[1]);
+                    [centre[0] + x * cos - y * sin, centre[1] + x * sin + y * cos]
+                })
+                .collect();
+            added += self.add_copy(view, &turned, detail) as usize;
+        }
+        added
+    }
+
+    /// A mirrored copy of the selected shape on the other half of the
+    /// drawing: left to right when `across`, else top to bottom.
+    fn mirror_copy(&mut self, across: bool) -> bool {
+        let Some((view, mm, detail)) = self.selected_shape() else {
+            return false;
+        };
+        let size = self.bp.view_size(view);
+        self.checkpoint();
+        let mut flipped: Vec<[f32; 2]> = mm
+            .iter()
+            .map(|p| if across { [size[0] - p[0], p[1]] } else { [p[0], size[1] - p[1]] })
+            .collect();
+        flipped.reverse();
+        self.add_copy(view, &flipped, detail)
+    }
+
+    /// Make the outside of a drawing a plain shape that fills it.
+    fn set_outside(&mut self, view: View, kind: gc_blueprint::tidy::Basic) {
+        let size = self.bp.view_size(view);
+        self.checkpoint();
+        self.bp.shape_mut(view).loops[0] = gc_blueprint::tidy::basic(kind, [0.0, 0.0], size, size);
     }
 
     /// The distance between the two measured things, the way it is
@@ -1071,6 +1238,22 @@ impl App {
             }
             Err(e) => self.error = Some(e),
         }
+    }
+
+    /// Start a blueprint without a photo: a plain block to draw in, or
+    /// the example with that name.
+    pub(super) fn new_blueprint(&mut self, example: Option<&str>) {
+        let session = match example.and_then(examples::make) {
+            Some(session) => session,
+            None => {
+                let mut session = Session::new(Blueprint::default(), "part".into());
+                session.shown = View::Top;
+                session
+            }
+        };
+        self.error = None;
+        self.enter_blueprint(session);
+        self.say("Pick a shape in the strip and drag on the drawing. The sizes below and beside it can be typed.");
     }
 
     pub(super) fn enter_blueprint(&mut self, session: Session) {
@@ -2408,72 +2591,112 @@ impl App {
                             session.paste_outline();
                         }
                     });
-                    // Extrude: the selected hole becomes a shape that
-                    // sticks out; a small box beside it sets how far.
-                    let extrude = ui
-                        .add_enabled_ui(movable && !turned, |ui| {
-                            icons::selectable_named(
-                                ui,
-                                session.extrusion().is_some(),
-                                "extrude",
-                                "Extrude: make the selected hole stick out of the part instead (or sink it in as a pocket), and set how far",
-                            )
+                    // Copies in rows, copies in a ring, a mirrored copy.
+                    let rows = ui
+                        .add_enabled_ui(movable, |ui| {
+                            icons::named(ui, "pattern-row", "Copies in rows: the selected shape repeated across and up, a set distance apart")
                         })
                         .inner;
-                    if extrude.clicked() && session.extrusion().is_none() {
-                        session.checkpoint();
-                        if let Err(e) = session.extrude_selected(DETAIL_RAISE) {
-                            session.pending_error = Some(e);
-                        }
-                    }
-                    egui::Popup::menu(&extrude)
+                    egui::Popup::menu(&rows)
                         .align(egui::RectAlign::RIGHT_START)
                         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                         .show(|ui| {
-                            let Some(mut height) = session.extrusion() else {
+                            let (mut across, mut dx, mut up, mut dy, ring) = session.copies;
+                            egui::Grid::new("bp-copies").num_columns(4).show(ui, |ui| {
+                                ui.label("Across");
+                                ui.add(egui::DragValue::new(&mut across).range(1..=50));
+                                ui.label("every");
+                                ui.add(egui::DragValue::new(&mut dx).speed(0.1).suffix(" mm").max_decimals(1));
+                                ui.end_row();
+                                ui.label("Rows");
+                                ui.add(egui::DragValue::new(&mut up).range(1..=50));
+                                ui.label("every");
+                                ui.add(egui::DragValue::new(&mut dy).speed(0.1).suffix(" mm").max_decimals(1));
+                                ui.end_row();
+                            });
+                            session.copies = (across, dx, up, dy, ring);
+                            if ui.button(format!("Make {} copies", across * up - 1)).clicked() {
+                                let made = session.copies_grid(across, up, [dx, dy]);
+                                if made < across * up - 1 {
+                                    session.pending_error = Some(format!(
+                                        "{} of the copies fell outside the drawing and were left out",
+                                        across * up - 1 - made
+                                    ));
+                                }
                                 ui.close();
-                                return;
-                            };
+                            }
+                        });
+                    let ring = ui
+                        .add_enabled_ui(movable, |ui| {
+                            icons::named(ui, "pattern-ring", "Copies in a ring around the middle of the drawing")
+                        })
+                        .inner;
+                    egui::Popup::menu(&ring)
+                        .align(egui::RectAlign::RIGHT_START)
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                        .show(|ui| {
                             ui.horizontal(|ui| {
-                                ui.label("Sticks out");
-                                let field = ui.add(
-                                    egui::DragValue::new(&mut height)
-                                        .speed(0.1)
-                                        .range(-200.0..=200.0)
-                                        .suffix(" mm")
-                                        .max_decimals(1),
-                                );
-                                if field.drag_started() || field.gained_focus() {
-                                    session.checkpoint();
-                                }
-                                if field.changed() {
-                                    let _ = session.extrude_selected(height);
-                                }
-                                field.on_hover_text("Above zero it sticks out; below zero it is a pocket that deep");
-                                let opposite = if session.bp.detail_view == View::Front {
-                                    "back"
-                                } else {
-                                    "underside"
-                                };
-                                let was = session.extrusion_both().is_some_and(|b| *b);
-                                let mut both = was;
-                                ui.selectable_value(&mut both, false, "one face")
-                                    .on_hover_text("Only on the face you are looking at");
-                                ui.selectable_value(&mut both, true, "both faces")
-                                    .on_hover_text(format!("The same on the {opposite} of the part"));
-                                if both != was {
-                                    session.checkpoint();
-                                    if let Some(b) = session.extrusion_both() {
-                                        *b = both;
-                                    }
-                                }
-                                if icons::named(ui, "through-hole", "Make it a hole right through again").clicked() {
-                                    session.checkpoint();
-                                    session.make_hole_again();
+                                ui.label("In all");
+                                ui.add(egui::DragValue::new(&mut session.copies.4).range(2..=72));
+                                if ui.button("Make the ring").clicked() {
+                                    let size = session.bp.view_size(session.shown);
+                                    let count = session.copies.4;
+                                    session.copies_ring(count, [size[0] / 2.0, size[1] / 2.0]);
                                     ui.close();
                                 }
                             });
                         });
+                    let mirror = ui
+                        .add_enabled_ui(movable, |ui| {
+                            icons::named(ui, "mirror", "Mirrored copy on the other half of the drawing")
+                        })
+                        .inner;
+                    egui::Popup::menu(&mirror)
+                        .align(egui::RectAlign::RIGHT_START)
+                        .show(|ui| {
+                            ui.horizontal(|ui| {
+                                if icons::named(ui, "align-h", "To the other side, left to right").clicked() {
+                                    session.mirror_copy(true);
+                                    ui.close();
+                                }
+                                if icons::named(ui, "align-v", "To the other side, top to bottom").clicked() {
+                                    session.mirror_copy(false);
+                                    ui.close();
+                                }
+                            });
+                        });
+                    // Extrude: the selected hole becomes a shape that sticks
+                    // out. Hole depth: it goes only so deep, from one face
+                    // or from both. A small box beside the icon sets how far.
+                    for sunk in [false, true] {
+                        let now = session.extrusion();
+                        let on = now.is_some_and(|h| (h < 0.0) == sunk && h != 0.0);
+                        let (icon, tip) = if sunk {
+                            ("pocket", "Hole depth: the selected hole goes only part-way into the part. Type how deep, and choose one face or both.")
+                        } else {
+                            ("extrude", "Extrude: the selected hole sticks out of the part instead. Type how far, and choose one face or both.")
+                        };
+                        let button = ui
+                            .add_enabled_ui(movable && !turned, |ui| {
+                                icons::selectable_named(ui, on, icon, tip)
+                            })
+                            .inner;
+                        if button.clicked() && !on {
+                            session.checkpoint();
+                            let first = match now {
+                                Some(h) if h != 0.0 => -h,
+                                _ if sunk => -DETAIL_RAISE,
+                                _ => DETAIL_RAISE,
+                            };
+                            if let Err(e) = session.extrude_selected(first) {
+                                session.pending_error = Some(e);
+                            }
+                        }
+                        egui::Popup::menu(&button)
+                            .align(egui::RectAlign::RIGHT_START)
+                            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                            .show(|ui| session.depth_box(ui, sunk));
+                    }
                     ui.add_enabled_ui(movable, |ui| {
                         if icons::named(ui, "delete", "Delete it").clicked() {
                             session.checkpoint();

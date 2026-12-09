@@ -193,25 +193,45 @@ impl Field2 {
         nx: usize,
         ny: usize,
     ) -> Self {
-        let mut edges: Vec<([f32; 2], [f32; 2])> = Vec::new();
-        for outline in loops {
+        Self::of(loops, true, size, cell, origin, nx, ny)
+    }
+
+    /// With `outside` the first outline is the outside and the others are
+    /// holes in it; without, all outlines together are one area.
+    fn of(
+        loops: &[Vec<[f32; 2]>],
+        outside: bool,
+        size: [f32; 2],
+        cell: f32,
+        origin: [f32; 2],
+        nx: usize,
+        ny: usize,
+    ) -> Self {
+        // The first outline is the outside; every other one is a hole.
+        // Holes may overlap each other and may stick out over the outside:
+        // material is what is inside the outside and in no hole.
+        let mut edges: Vec<(usize, [f32; 2], [f32; 2])> = Vec::new();
+        for (l, outline) in loops.iter().enumerate() {
             let n = outline.len();
             for i in 0..n {
                 let (a, b) = (outline[i], outline[(i + 1) % n]);
                 edges.push((
+                    l,
                     [a[0] * size[0], a[1] * size[1]],
                     [b[0] * size[0], b[1] * size[1]],
                 ));
             }
         }
         let mut data = vec![0.0f32; nx * ny];
+        let mut inside = vec![false; loops.len()];
+        let mut nearest = vec![f32::MAX; loops.len()];
         for j in 0..ny {
             let y = origin[1] + j as f32 * cell;
             for i in 0..nx {
                 let x = origin[0] + i as f32 * cell;
-                let mut best = f32::MAX;
-                let mut inside = false;
-                for &(a, b) in &edges {
+                inside.fill(false);
+                nearest.fill(f32::MAX);
+                for &(l, a, b) in &edges {
                     let (ex, ey) = (b[0] - a[0], b[1] - a[1]);
                     let (px, py) = (x - a[0], y - a[1]);
                     let len2 = ex * ex + ey * ey;
@@ -221,13 +241,26 @@ impl Field2 {
                         0.0
                     };
                     let (dx, dy) = (px - ex * t, py - ey * t);
-                    best = best.min(dx * dx + dy * dy);
+                    nearest[l] = nearest[l].min(dx * dx + dy * dy);
                     if (a[1] > y) != (b[1] > y) && x < a[0] + (y - a[1]) / (b[1] - a[1]) * ex {
-                        inside = !inside;
+                        inside[l] = !inside[l];
                     }
                 }
-                let d = best.sqrt();
-                data[j * nx + i] = if inside { -d } else { d };
+                // Each outline as a distance (below zero inside), then the
+                // outside with every hole taken out of it.
+                let mut f = f32::MAX;
+                for l in 0..loops.len() {
+                    let d = nearest[l].sqrt();
+                    let d = if inside[l] { -d } else { d };
+                    f = if !outside {
+                        f.min(d)
+                    } else if l == 0 {
+                        d
+                    } else {
+                        f.max(-d)
+                    };
+                }
+                data[j * nx + i] = f;
             }
         }
         Field2 { nx, ny, data }
@@ -339,6 +372,15 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                     (field, d.raise, d.both)
                 })
                 .collect();
+            // The holes of the face with the bumps go through the bumps too.
+            let drawn = bp.shape(if on_front { View::Front } else { View::Top });
+            let drilled = (drawn.loops.len() > 1 && details.iter().any(|d| d.raise > 0.0)).then(|| {
+                if on_front {
+                    Field2::of(&drawn.loops[1..], false, bp.view_size(View::Front), cell, [ox, oz], nx, nz)
+                } else {
+                    Field2::of(&drawn.loops[1..], false, bp.view_size(View::Top), cell, [ox, oy], nx, ny)
+                }
+            });
             let mut field = Vec::with_capacity(nx * ny * nz);
             for k in 0..nz {
                 for j in 0..ny {
@@ -376,6 +418,9 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                                     }
                                 }
                             }
+                        }
+                        if let Some(holes) = &drilled {
+                            f = f.max(-if on_front { holes.at(i, k) } else { holes.at(i, j) });
                         }
                         field.push(f);
                     }
