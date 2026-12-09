@@ -21,6 +21,10 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
             nozzle = s.nozzle
         );
     } else {
+        // (A start that does not heat by itself is heated for.)
+        if !s.start.contains("M109") && !s.start.contains("M104") {
+            let _ = write!(g, "M140 S{bed}\nM104 S{nozzle}\nM190 S{bed}\nM109 S{nozzle}\n", bed = s.bed, nozzle = s.nozzle);
+        }
         g.push_str(s.start.trim_end());
         g.push('\n');
     }

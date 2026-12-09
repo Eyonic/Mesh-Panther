@@ -289,11 +289,59 @@ pub fn slice_own(stl: &[u8], out: &Path, s: SliceSettings, bed: Bed, tail: &str)
         centre: [centre[0] as f64, centre[1] as f64],
         ..base
     };
+    // The start and end G-code of the profile, filled in for this print.
+    // One that cannot be read is said so, and a plain one is used.
+    let (top, count) = gc_slice::top_of(&triangles, &settings);
+    let (start, end, note) = own_start_and_end(&ini, &settings, bed, top, count);
+    let settings = gc_slice::Settings { start, end, ..settings };
     let sliced = gc_slice::slice(&triangles, &settings)?;
     let mut gcode = sliced.gcode;
+    if let Some(note) = note {
+        gcode.insert_str(0, &format!("; {note}\n"));
+    }
     gcode.push_str(tail);
     crate::document::write_atomically(out, gcode.as_bytes()).map_err(|e| format!("Could not save {}: {e}", out.display()))?;
     Ok(out.to_path_buf())
+}
+
+/// The start and end G-code of a profile filled in for a print, and a
+/// note when they could not be read (both are empty then: the slicer
+/// writes plain ones).
+pub fn own_start_and_end(ini: &str, s: &gc_slice::Settings, bed: Bed, top: f64, layers: usize) -> (String, String, Option<String>) {
+    let text = |key: &str| profile_value(ini, key).unwrap_or("").replace("\\n", "\n");
+    let (start, end) = (text("start_gcode"), text("end_gcode"));
+    if start.trim().is_empty() && end.trim().is_empty() {
+        return (String::new(), String::new(), None);
+    }
+    let mut names = gc_slice::template::Names::default();
+    names.number("z_offset", 0.0);
+    names.number("max_print_height", bed.height as f64);
+    names.profile(ini);
+    for key in ["temperature", "first_layer_temperature"] {
+        names.number(key, s.nozzle);
+    }
+    for key in ["bed_temperature", "first_layer_bed_temperature"] {
+        names.number(key, s.bed);
+    }
+    names.number("layer_height", s.layer);
+    names.number("first_layer_height", s.first_layer);
+    names.number("max_layer_z", top);
+    names.number("layer_z", top);
+    names.number("total_layer_count", layers as f64);
+    for key in ["initial_extruder", "current_extruder", "initial_tool", "layer_num"] {
+        names.number(key, 0.0);
+    }
+    names.numbers("print_bed_min", &[bed.min[0] as f64, bed.min[1] as f64]);
+    names.numbers("print_bed_max", &[bed.max[0] as f64, bed.max[1] as f64]);
+    names.numbers("print_bed_size", &[(bed.max[0] - bed.min[0]) as f64, (bed.max[1] - bed.min[1]) as f64]);
+    match (gc_slice::template::filled(&start, &names), gc_slice::template::filled(&end, &names)) {
+        (Ok(start), Ok(end)) => (start, end, None),
+        (Err(why), _) | (_, Err(why)) => (
+            String::new(),
+            String::new(),
+            Some(format!("the start and end G-code of the printer profile could not be read ({why}); plain ones are used")),
+        ),
+    }
 }
 
 /// What the user asked for under the print settings.
@@ -386,7 +434,7 @@ pub fn settings_ui(
         });
     ui.checkbox(&mut s.supports, "Supports (for overhanging parts)");
     ui.checkbox(&mut s.own, "Use gcode-cad's own slicer (new)").on_hover_text(
-        "Slices inside gcode-cad, without PrusaSlicer. New and not yet proven on a real print: walls, closed top and bottom, infill, bridges, supports, a skirt or brim. It uses a plain start and end G-code of its own.",
+        "Slices inside gcode-cad, without PrusaSlicer. New and not yet proven on a real print: walls, closed top and bottom, infill, bridges, supports, a skirt or brim. It uses the start and end G-code of your printer profile.",
     );
     if overhang > 15.0 && !s.supports {
         ui.colored_label(
@@ -439,5 +487,18 @@ mod tests {
         let _ = std::fs::remove_file(&out);
         assert_eq!(text.matches(";LAYER_CHANGE").count(), 50);
         assert!(text.contains(";TYPE:External perimeter") && text.ends_with("; the design\n"));
+    }
+
+    /// With the profile on this computer, when there is one: its start
+    /// and end are read without a note. (Prints them with --nocapture.)
+    #[test]
+    fn the_profile_on_this_computer_is_read() {
+        let Some(ini) = profile().and_then(|p| std::fs::read_to_string(p).ok()) else {
+            return;
+        };
+        let (start, end, note) = own_start_and_end(&ini, &gc_slice::Settings::default(), Bed::default(), 14.0, 70);
+        println!("--- start\n{start}\n--- end\n{end}\n--- note {note:?}");
+        assert_eq!(note, None);
+        assert!(!start.contains('{') && !end.contains('{'));
     }
 }

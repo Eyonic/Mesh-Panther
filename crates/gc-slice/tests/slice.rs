@@ -157,3 +157,23 @@ fn the_walls_of_every_layer_begin_at_the_same_corner() {
         assert!((begin[0] - 119.78).abs() < 0.02 && (begin[1] - 119.78).abs() < 0.02, "layer {layer} begins at {begin:?}");
     }
 }
+
+#[test]
+fn the_start_of_a_profile_is_filled_in() {
+    use gc_slice::template::{filled, Names, Value};
+    let mut names = Names::default();
+    names.profile("travel_speed = 150\nfirst_layer_bed_temperature = 60\nfirst_layer_temperature = 215,215\nidle_temperature = nil\nfilament_type = PLA\nmax_print_height = 280");
+    names.number("max_layer_z", 14.0);
+    names.number("z_offset", 0.0);
+    names.numbers("print_bed_max", &[220.0, 220.0]);
+    let start = "M104 S{is_nil(idle_temperature[0]) ? 150 : idle_temperature[0]} ; warm\nM140 S{first_layer_bed_temperature[0]}\nM109 S[first_layer_temperature]\nPRINT_START BED=[first_layer_bed_temperature_0] [other]";
+    assert_eq!(filled(start, &names).unwrap(), "M104 S150 ; warm\nM140 S60\nM109 S215\nPRINT_START BED=60 [other]");
+    let end = "{if max_layer_z < max_print_height}G1 Z{z_offset+min(max_layer_z+2, max_print_height)} F600{endif}\nG1 X5 Y{print_bed_max[1]*0.85} F{travel_speed*60}\n{if max_layer_z < max_print_height-270}never{elsif filament_type == \"PLA\"}pla{else}other{endif}";
+    assert_eq!(filled(end, &names).unwrap(), "G1 Z16 F600\nG1 X5 Y187 F9000\npla");
+    names.0.insert("idle_temperature".to_string(), vec![Value::Number(170.0)]);
+    assert!(filled(start, &names).unwrap().starts_with("M104 S170"));
+    // What cannot be read is said, not guessed.
+    assert_eq!(filled("G1 Z{chamber_height}", &names).unwrap_err(), "\"chamber_height\" is not known");
+    assert!(filled("{if 1}G28", &names).is_err());
+    assert!(filled("G1 Z{1 +}", &names).is_err());
+}

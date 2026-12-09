@@ -585,11 +585,13 @@ closed layers on top and below, straight-line infill, bridges (slow round
 lines from side to side over open air), supports under what hangs in the
 air (lines 2.5 mm apart, a layer of air above them), a skirt or a brim,
 retraction on longer hops, speeds and line width from your printer
-profile, a plain start and end G-code of its own.
+profile, and the start and end G-code of your profile with its
+`{sums}` and `{if}`s filled in (a plain one when there is no profile, or
+when it cannot be read: the file then says so in its first line).
 
 What it does not do yet: walls thinner than one line, slower walls where
 they lean far out, tree supports and a closed roof on the supports, a
-raft, other infill patterns, ironing, the start G-code of your profile.
+raft, other infill patterns, ironing.
 It has not been proven on a real print yet, so PrusaSlicer stays the
 standard.
 

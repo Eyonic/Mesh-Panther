@@ -9,6 +9,7 @@
 mod fill;
 mod gcode;
 mod layers;
+pub mod template;
 
 pub use gcode::write;
 pub use layers::{cut, Layer};
@@ -154,6 +155,21 @@ pub fn slice(triangles: &[Triangle], settings: &Settings) -> Result<Sliced, Stri
         return Err("The part is thinner than one layer.".to_string());
     }
     Ok(gcode::write(&layers, settings))
+}
+
+/// How high the last layer of a solid ends, and how many layers it has:
+/// known before slicing, for the start G-code.
+pub fn top_of(triangles: &[Triangle], settings: &Settings) -> (f64, usize) {
+    let lo = triangles.iter().flatten().map(|p| p[2]).fold(f32::MAX, f32::min);
+    let hi = triangles.iter().flatten().map(|p| p[2]).fold(f32::MIN, f32::max);
+    let tall = (hi - lo).max(0.0) as f64;
+    let (mut z, mut h, mut top, mut n) = (settings.first_layer, settings.first_layer, 0.0, 0);
+    while z <= tall + h * 0.5 {
+        (top, n) = (z, n + 1);
+        h = settings.layer;
+        z += h;
+    }
+    (top, n)
 }
 
 /// The triangles of a binary or text STL file.
