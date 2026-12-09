@@ -149,6 +149,10 @@ pub struct Session {
     /// The print settings tab is shown in place of the drawing.
     pub print_tab: bool,
     tool: Tool,
+    /// The shape the strip's one shape icon stands for: the last one used.
+    last_shape: gc_blueprint::tidy::Basic,
+    /// Open the list of shapes (the self-test does, to show it).
+    open_shapes: bool,
     /// The things clicked with the measure tool (at most two), what was
     /// typed as their distance, and which distance: 0 straight, 1 across,
     /// 2 up and down.
@@ -198,6 +202,8 @@ impl Session {
             add_bumps: false,
             print_tab: false,
             tool: Tool::Pointer,
+            last_shape: gc_blueprint::tidy::Basic::Box,
+            open_shapes: false,
             measure: Vec::new(),
             measure_text: String::new(),
             measure_way: 0,
@@ -559,6 +565,10 @@ impl Session {
 
     /// Open step `n` (1-based) of the guide.
     pub fn set_step(&mut self, n: usize) {
+        if n == 6 {
+            self.open_shapes = true;
+            return;
+        }
         if n == 5 {
             // For the self-test: the measure tool with the first hole and
             // a corner of the outside picked.
@@ -2227,21 +2237,49 @@ impl App {
                     {
                         session.tool = Tool::Pointer;
                     }
-                    for kind in gc_blueprint::tidy::Basic::ALL {
-                        let icon = icons::for_label(kind.label()).unwrap_or("box");
-                        let tip = format!(
-                            "{}: drag on the drawing to draw one, or click to place one. Shift keeps it even, Alt draws from the middle. It stays chosen until you pick another tool.",
-                            kind.label()
-                        );
-                        let on = session.tool == Tool::Shape(kind);
-                        if ui
-                            .add_enabled_ui(!turned, |ui| icons::selectable_named(ui, on, icon, &tip))
-                            .inner
-                            .clicked()
-                        {
-                            session.tool = Tool::Shape(kind);
-                        }
+                    // One icon for all the shapes: it shows the last one
+                    // used, and pressing it lists them all beside it.
+                    let last = session.last_shape;
+                    let shapes = ui
+                        .add_enabled_ui(!turned, |ui| {
+                            icons::selectable_named(
+                                ui,
+                                matches!(session.tool, Tool::Shape(_)),
+                                icons::for_label(last.label()).unwrap_or("box"),
+                                "Shapes: press to choose one, then drag on the drawing to draw it or click to place one. Shift keeps it even, Alt draws from the middle.",
+                            )
+                        })
+                        .inner;
+                    if shapes.clicked() {
+                        session.tool = Tool::Shape(last);
                     }
+                    // A small corner mark: there is more behind this icon.
+                    let corner = shapes.rect.right_bottom() - egui::vec2(2.0, 2.0);
+                    ui.painter().add(egui::Shape::convex_polygon(
+                        vec![corner, corner - egui::vec2(5.0, 0.0), corner - egui::vec2(0.0, 5.0)],
+                        ui.visuals().text_color(),
+                        egui::Stroke::NONE,
+                    ));
+                    if std::mem::take(&mut session.open_shapes) {
+                        egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&shapes));
+                        session.tool = Tool::Shape(last);
+                    }
+                    egui::Popup::menu(&shapes)
+                        .align(egui::RectAlign::RIGHT_START)
+                        .show(|ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 3.0;
+                                for kind in gc_blueprint::tidy::Basic::ALL {
+                                    let icon = icons::for_label(kind.label()).unwrap_or("box");
+                                    let on = session.tool == Tool::Shape(kind);
+                                    if icons::selectable_named(ui, on, icon, kind.label()).clicked() {
+                                        session.tool = Tool::Shape(kind);
+                                        session.last_shape = kind;
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        });
                     if icons::selectable_named(
                         ui,
                         session.tool == Tool::Measure,
