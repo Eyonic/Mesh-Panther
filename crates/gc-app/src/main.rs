@@ -38,6 +38,7 @@ USAGE:
                                            parts designed here are then sliced the same way
     gcode-cad new:example | new:empty      start designing a part
     gcode-cad --screenshot OUT.png new:example [--do 'NAME=VALUE...'] [--line STEP] [--flat]
+        [--mouse 'X,Y X,Y>X2,Y2 =TEXT']    click, drag and type in the window first
                                            [--stl OUT.stl] [--save-as OUT.gcode]
         with --tab printer|send|print: show the printer window (and its send dialog; nothing is sent)
     gcode-cad --help | --version
@@ -103,6 +104,7 @@ fn main() -> ExitCode {
                         _ => None,
                     },
                     stl: r.stl,
+                    mouse: r.mouse,
                     turned: r.turned,
                     flat: r.flat,
                     width: r.width,

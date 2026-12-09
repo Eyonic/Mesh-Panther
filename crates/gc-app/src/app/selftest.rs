@@ -30,6 +30,8 @@ pub struct SelfTestOptions {
     pub printer: Option<u8>,
     /// In blueprint mode: save the solid here.
     pub stl: Option<PathBuf>,
+    /// Mouse actions played in the window before the picture is taken.
+    pub mouse: Vec<String>,
     pub turned: bool,
     /// In blueprint mode: the photo was taken from above.
     pub flat: bool,
@@ -50,6 +52,57 @@ pub struct SelfTest {
     /// Frames spent waiting for the printer to answer.
     waited: u32,
     image: Option<Receiver<Arc<egui::ColorImage>>>,
+    /// What the played mouse does, frame by frame.
+    script: Vec<Vec<egui::Event>>,
+}
+
+/// The events of the mouse actions, one list per frame: the same events a
+/// real mouse and keyboard give.
+fn script(actions: &[String]) -> Result<Vec<Vec<egui::Event>>, String> {
+    let point = |text: &str| -> Result<egui::Pos2, String> {
+        let (x, y) = text.split_once(',').ok_or(format!("--mouse: {text} is not X,Y"))?;
+        let number = |t: &str| t.parse::<f32>().map_err(|_| format!("--mouse: {text} is not X,Y"));
+        Ok(egui::pos2(number(x)?, number(y)?))
+    };
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let mut frames = Vec::new();
+    for action in actions {
+        if let Some(text) = action.strip_prefix('=') {
+            // Typed into whatever has the keyboard, then Enter.
+            frames.push(vec![egui::Event::Text(text.to_string())]);
+            for pressed in [true, false] {
+                frames.push(vec![egui::Event::Key {
+                    key: egui::Key::Enter,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }]);
+            }
+        } else {
+            let (from, to) = match action.split_once('>') {
+                Some((a, b)) => (point(a)?, point(b)?),
+                None => (point(action)?, point(action)?),
+            };
+            frames.push(vec![egui::Event::PointerMoved(from)]);
+            frames.push(Vec::new());
+            frames.push(vec![button(from, true)]);
+            if from != to {
+                for step in 1..=8 {
+                    frames.push(vec![egui::Event::PointerMoved(from + (to - from) * (step as f32 / 8.0))]);
+                }
+            }
+            frames.push(vec![button(to, false)]);
+        }
+        // A few quiet frames, for the window to settle.
+        frames.extend([Vec::new(), Vec::new(), Vec::new()]);
+    }
+    Ok(frames)
 }
 
 impl SelfTest {
@@ -63,6 +116,7 @@ impl SelfTest {
             frames: 0,
             waited: 0,
             image: None,
+            script: Vec::new(),
         }
     }
 }
@@ -74,6 +128,16 @@ impl App {
         }
         self.allow_close = true;
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+
+    /// The next frame of the played mouse, handed to the window as if it
+    /// came from the real one.
+    pub(super) fn play_mouse(&mut self, raw: &mut egui::RawInput) {
+        if let Some(test) = &mut self.selftest {
+            if !test.script.is_empty() {
+                raw.events.extend(test.script.remove(0));
+            }
+        }
     }
 
     pub(super) fn run_selftest(&mut self, ctx: &egui::Context) {
@@ -264,6 +328,22 @@ impl App {
         }
         let test = self.selftest.as_mut().unwrap();
         test.frames += 1;
+        // The played mouse comes once the window is arranged (frame 12)
+        // and everything after waits for it.
+        if test.frames == 12 && !test.opts.mouse.is_empty() {
+            match script(&std::mem::take(&mut test.opts.mouse)) {
+                Ok(frames) => test.script = frames,
+                Err(e) => {
+                    self.fail_selftest(ctx, e);
+                    return;
+                }
+            }
+        }
+        let test = self.selftest.as_mut().unwrap();
+        if test.frames > 12 && !test.script.is_empty() {
+            test.frames = 13;
+            return;
+        }
         let (frames, turned, stl, gcode) = (
             test.frames,
             test.opts.turned,

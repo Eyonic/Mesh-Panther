@@ -4832,13 +4832,31 @@ impl App {
         for outline in shape.loops.iter().take(if brushing { 0 } else { own_loops }).skip(1) {
             if let Some((c, r)) = gc_blueprint::tidy::as_circle(outline, size) {
                 painter.circle_filled(to_screen([c[0] / size[0], c[1] / size[1]]), r * scale, empty);
+            } else if {
+                // A shape without dents (a slot, a box) is filled in one go.
+                let on_screen: Vec<egui::Pos2> = outline.iter().map(|p| to_screen(*p)).collect();
+                let n = on_screen.len();
+                let turn = |i: usize| {
+                    let (a, b, c) = (on_screen[i], on_screen[(i + 1) % n], on_screen[(i + 2) % n]);
+                    (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x)
+                };
+                let convex = n >= 3
+                    && ((0..n).all(|i| turn(i) >= -0.01) || (0..n).all(|i| turn(i) <= 0.01));
+                if convex {
+                    painter.add(egui::Shape::convex_polygon(on_screen, empty, egui::Stroke::new(1.0, empty)));
+                }
+                convex
+            } {
             } else {
                 for triangle in gc_kernel::sketch::triangulate(outline) {
-                    painter.add(egui::Shape::convex_polygon(
-                        triangle.iter().map(|p| to_screen(*p)).collect(),
-                        empty,
-                        egui::Stroke::new(1.0, empty),
-                    ));
+                    let corners: Vec<egui::Pos2> = triangle.iter().map(|p| to_screen(*p)).collect();
+                    // (A triangle with no area would only leave a stray line.)
+                    let (a, b, c) = (corners[0], corners[1], corners[2]);
+                    let area = ((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)).abs() / 2.0;
+                    if area < 0.5 {
+                        continue;
+                    }
+                    painter.add(egui::Shape::convex_polygon(corners, empty, egui::Stroke::new(1.0, empty)));
                 }
             }
         }

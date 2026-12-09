@@ -149,6 +149,13 @@ PrusaSlicer installed, and there is no STL import), the AI assistant,
 clicking faces and edges of the solid, section view, measuring, autosave,
 the webcam and the files stored on the printer.
 
+## Checking the window without a person
+
+`gcode-cad --screenshot OUT.png FILE --mouse 'X,Y X,Y>X2,Y2 =TEXT'` plays
+mouse clicks, drags and typed text in the real window before the picture
+is taken. The events are the same ones a real mouse gives, so buttons,
+number boxes and the drawing are exercised the way a person would.
+
 ## Build and install
 
     ./install.sh          # builds, installs to ~/.local/bin, adds a menu entry

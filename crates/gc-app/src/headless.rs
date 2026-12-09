@@ -110,6 +110,9 @@ pub struct RenderArgs {
     pub line: Option<usize>,
     pub seams: bool,
     pub stl: Option<PathBuf>,
+    /// Mouse actions to play in the window: `X,Y` clicks there,
+    /// `X,Y>X2,Y2` drags from the one to the other, `=TEXT` types.
+    pub mouse: Vec<String>,
     pub turned: bool,
     pub flat: bool,
     pub width: Option<f32>,
@@ -136,6 +139,7 @@ impl RenderArgs {
             line: None,
             seams: false,
             stl: None,
+            mouse: Vec::new(),
             turned: false,
             flat: false,
             width: None,
@@ -202,6 +206,7 @@ impl RenderArgs {
                     )
                 }
                 "--stl" => r.stl = Some(PathBuf::from(value("--stl")?)),
+                "--mouse" => r.mouse = value("--mouse")?.split_whitespace().map(String::from).collect(),
                 "--tab" => r.tab = Some(value("--tab")?.to_string()),
                 "--do" => {
                     r.ops = value("--do")?
