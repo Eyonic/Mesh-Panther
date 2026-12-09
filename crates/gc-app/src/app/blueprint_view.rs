@@ -2036,6 +2036,7 @@ impl App {
         ui: &egui::Ui,
         response: &egui::Response,
         rays: impl Fn(egui::Pos2) -> (glam::Vec3, glam::Vec3),
+        on_screen: impl Fn(glam::Vec3) -> Option<egui::Pos2>,
     ) -> bool {
         let bed = self.bed.clone();
         let Some(session) = self.blueprint.as_mut() else {
@@ -2076,9 +2077,41 @@ impl App {
             Some(in_view(view, p))
         };
         if response.dragged_by(egui::PointerButton::Primary) {
-            if let Some(now) = now {
-                let stroke = egui::Stroke::new(1.5, ui.visuals().selection.bg_fill);
-                ui.painter().rect_stroke(egui::Rect::from_two_pos(from, now), 0.0, stroke, egui::StrokeKind::Middle);
+            // The shape as it will lie on the face, drawn on the part.
+            let _ = from;
+            if let Some(b) = now.and_then(|now| corner(now, session)) {
+                let a = in_view(view, hit);
+                let size = session.bp.view_size(view);
+                let lo = [0, 1].map(|k| a[k].min(b[k]).clamp(0.0, size[k]));
+                let hi = [0, 1].map(|k| a[k].max(b[k]).clamp(0.0, size[k]));
+                let offset = part_offset(session, &bed);
+                let points: Vec<egui::Pos2> = gc_blueprint::tidy::basic(kind, lo, hi, size)
+                    .iter()
+                    .filter_map(|p| {
+                        let (u, v) = (p[0] * size[0], p[1] * size[1]);
+                        on_screen(offset + match view {
+                            View::Top => glam::Vec3::new(u, v, hit.z),
+                            View::Front => glam::Vec3::new(u, hit.y, v),
+                            View::Side => glam::Vec3::new(hit.x, u, v),
+                        })
+                    })
+                    .collect();
+                let stroke = egui::Stroke::new(2.0, egui::Color32::from_rgb(90, 200, 120));
+                // (Above the picture of the part, which is painted later.)
+                let painter = ui
+                    .ctx()
+                    .layer_painter(egui::LayerId::new(egui::Order::Foreground, ui.id().with("draw on part")));
+                painter.add(egui::Shape::closed_line(points, stroke));
+                let text = format!("{:.1} × {:.1} mm", hi[0] - lo[0], hi[1] - lo[1]);
+                if let Some(now) = now {
+                    painter.text(
+                        now + egui::vec2(14.0, 14.0),
+                        egui::Align2::LEFT_TOP,
+                        text,
+                        egui::FontId::proportional(13.0),
+                        ui.visuals().strong_text_color(),
+                    );
+                }
             }
             return true;
         }

@@ -1459,6 +1459,14 @@ impl App {
                 let back = camera.view_proj(aspect).inverse();
                 let from = back.project_point3(ndc.extend(0.0));
                 (from, (back.project_point3(ndc.extend(1.0)) - from).normalize_or_zero())
+            }, |p| {
+                let c = camera.view_proj(aspect) * p.extend(1.0);
+                (c.w > 1e-4).then(|| {
+                    egui::pos2(
+                        rect.left() + (c.x / c.w * 0.5 + 0.5) * rect.width(),
+                        rect.top() + (0.5 - c.y / c.w * 0.5) * rect.height(),
+                    )
+                })
             });
 
         // Camera input.

@@ -151,7 +151,8 @@ the webcam and the files stored on the printer.
 
 ## Checking the window without a person
 
-`gcode-cad --screenshot OUT.png FILE --mouse 'X,Y X,Y>X2,Y2 =TEXT'` plays
+`gcode-cad --screenshot OUT.png FILE --mouse 'X,Y X,Y>X2,Y2 =TEXT'` (a drag
+ending in `!` keeps the button down) plays
 mouse clicks, drags and typed text in the real window before the picture
 is taken. The events are the same ones a real mouse gives, so buttons,
 number boxes and the drawing are exercised the way a person would.
@@ -299,7 +300,8 @@ shapes overlap the later one wins), and a "More" section:
   on the surface there. Undo takes it back.
 - **Draw on the part**: with a shape tool picked, drag from corner to
   corner on a face of the part in the 3D view. The new shape is made on
-  that face, as a bump standing square on it, and is selected so its
+  that face (its outline and size show on the part while you drag), as a
+  bump standing square on it, and is selected so its
   height or depth can be set. A drag that starts beside the part turns
   the view as usual.
 - **Changes into**: a second shape it changes into along its height or

@@ -85,6 +85,11 @@ fn script(actions: &[String]) -> Result<Vec<Vec<egui::Event>>, String> {
                 }]);
             }
         } else {
+            // (Ending in "!": the button is kept down, to see a drag midway.)
+            let (action, held) = match action.strip_suffix('!') {
+                Some(rest) => (rest, true),
+                None => (action.as_str(), false),
+            };
             let (from, to) = match action.split_once('>') {
                 Some((a, b)) => (point(a)?, point(b)?),
                 None => (point(action)?, point(action)?),
@@ -97,7 +102,9 @@ fn script(actions: &[String]) -> Result<Vec<Vec<egui::Event>>, String> {
                     frames.push(vec![egui::Event::PointerMoved(from + (to - from) * (step as f32 / 8.0))]);
                 }
             }
-            frames.push(vec![button(to, false)]);
+            if !held {
+                frames.push(vec![button(to, false)]);
+            }
         }
         // A few quiet frames, for the window to settle.
         frames.extend([Vec::new(), Vec::new(), Vec::new()]);
