@@ -4768,6 +4768,39 @@ impl App {
                                 how = Some(How::Common);
                             }
                         });
+                        // Or the second lined up with the first.
+                        if let Some(((view, a), (_, b))) = pair {
+                            let size = session.bp.view_size(view);
+                            let loops = all_loops(&session.bp, view).loops;
+                            if let (Some(first), Some(second)) = (loops.get(a), loops.get(b)) {
+                                let span = |o: &[[f32; 2]], k: usize| {
+                                    let (lo, hi) = o.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min(p[k]), hi.max(p[k])));
+                                    [lo * size[k], (lo + hi) / 2.0 * size[k], hi * size[k]]
+                                };
+                                ui.add_space(4.0);
+                                ui.strong("Line the second up with the first");
+                                let mut delta = None;
+                                ui.horizontal_wrapped(|ui| {
+                                    for (label, k, which, tip) in [
+                                        ("left", 0, 0, "Their left sides in one line"),
+                                        ("middle", 0, 1, "One above the other"),
+                                        ("right", 0, 2, "Their right sides in one line"),
+                                        ("bottom", 1, 0, "Their bottoms in one line"),
+                                        ("level", 1, 1, "Side by side at one height"),
+                                        ("top", 1, 2, "Their tops in one line"),
+                                    ] {
+                                        if ui.button(label).on_hover_text(tip).clicked() {
+                                            let by = span(first, k)[which] - span(second, k)[which];
+                                            delta = Some(if k == 0 { [by, 0.0] } else { [0.0, by] });
+                                        }
+                                    }
+                                });
+                                if let Some(delta) = delta {
+                                    session.checkpoint();
+                                    move_thing(&mut session.bp, things[1], delta);
+                                }
+                            }
+                        }
                         if let Some(how) = how {
                             if !session.combine(how) {
                                 ui.weak("Nothing would be left.");

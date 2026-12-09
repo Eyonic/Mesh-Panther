@@ -163,6 +163,10 @@ places where the sides crossed. A cut that splits a shape in two leaves both
 pieces, each a shape of its own. (The outside outline of the part itself
 cannot be combined this way.)
 
+With two shapes selected the panel also has **Line the second up with
+the first**: left, middle, right, bottom, level, top. The second shape
+you picked moves so that side (or its middle) is in line with the first.
+
 **Grow it** in the panel of a selected shape makes it wider all round by
 the millimetres you type (less than 0: narrower) and rounds its outer
 corners by as much: for a lid that fits around something, or a hole with
