@@ -374,7 +374,11 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn new(bp: Blueprint, name: String) -> Self {
+    pub fn new(mut bp: Blueprint, name: String) -> Self {
+        // A part made from an STL file: read that file again.
+        if let Some(body) = &mut bp.body {
+            body.load();
+        }
         Session {
             bp,
             name,
@@ -1653,6 +1657,31 @@ impl App {
         self.say("Pick a shape in the strip and drag on the drawing. The sizes below and beside it can be typed.");
     }
 
+    /// Open an STL file as the body of a new part: holes, bumps, pockets
+    /// and the finishes can then be added to it.
+    pub(super) fn blueprint_from_stl(&mut self, path: &std::path::Path) {
+        match gc_blueprint::import::Body::open(path) {
+            Ok(body) => {
+                let bp = Blueprint {
+                    width: body.size[0],
+                    depth: body.size[1],
+                    height: body.size[2],
+                    body: Some(body),
+                    ..Blueprint::default()
+                };
+                let name = path
+                    .file_stem()
+                    .map_or("part".into(), |n| n.to_string_lossy().into_owned());
+                let mut session = Session::new(bp, name);
+                session.shown = View::Top;
+                self.error = None;
+                self.enter_blueprint(session);
+                self.say("Opened the STL. Draw holes, bumps and pockets on it, or use the finishes in the Size step.");
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+
     pub(super) fn enter_blueprint(&mut self, session: Session) {
         self.playing = false;
         self.blueprint = Some(session);
@@ -2565,6 +2594,10 @@ impl App {
                                 .suffix(" mm")
                                 .max_decimals(1),
                         );
+                        ui.end_row();
+                        ui.label("");
+                        ui.checkbox(&mut bp.edge_flat, "cut flat instead")
+                            .on_hover_text("The edges are cut off flat (a chamfer) instead of rounded");
                         ui.end_row();
                         ui.label("Round the inside corners")
                             .on_hover_text("Every inside corner is filled with a round this big, which makes the part stronger there.");

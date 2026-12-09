@@ -9,6 +9,7 @@
 mod embed;
 mod solid;
 pub mod corners;
+pub mod import;
 pub mod tidy;
 mod trace;
 
@@ -216,11 +217,18 @@ pub struct Blueprint {
     pub details: Vec<Detail>,
     #[serde(default = "default_detail_view")]
     pub detail_view: View,
+    /// A body from an STL file, in place of the plain block.
+    #[serde(default)]
+    pub body: Option<import::Body>,
     /// Round every outer edge of the part by this many mm (0: sharp).
     /// The face it stands on stays flat, and walls too thin for it keep
     /// their sharp edges.
     #[serde(default)]
     pub edge: f32,
+    /// The edges are cut flat (a chamfer) instead of rounded. Upright
+    /// corners are still rounded.
+    #[serde(default)]
+    pub edge_flat: bool,
     /// Fill every inside corner with a round of this many mm (0: sharp),
     /// the way a milling cutter or a fillet weld leaves it. Stronger.
     #[serde(default)]
@@ -289,7 +297,9 @@ impl Default for Blueprint {
             build: Build::Views,
             details: Vec::new(),
             detail_view: View::Top,
+            body: None,
             edge: 0.0,
+            edge_flat: false,
             inner: 0.0,
             shell: 0.0,
             shell_open: false,

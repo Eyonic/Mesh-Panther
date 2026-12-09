@@ -548,6 +548,12 @@ fn edges_are_rounded_and_a_part_is_hollowed() {
     assert!((lost - expect).abs() < expect * 0.15, "{lost} {expect}");
     let (lo, hi) = round.bounds().unwrap();
     assert!(lo[2].abs() < 0.2 && (hi[2] - 20.0).abs() < 0.2 && (hi[0] - 40.0).abs() < 0.2);
+    // Cut flat instead: the four top edges lose a triangle of r^2 / 2.
+    let flat = build(&Blueprint { edge: 4.0, edge_flat: true, ..block.clone() }, 0.5);
+    assert!(is_closed(&flat));
+    let lost = plain - flat.volume() as f32;
+    let expect = 8.0 * (2.0 * 40.0 + 2.0 * 30.0) + (1.0 - std::f32::consts::FRAC_PI_4) * 16.0 * 4.0 * 20.0;
+    assert!((lost - expect).abs() < expect * 0.15, "{lost} {expect}");
     // Hollow with 2 mm walls, open on top: a box.
     let open = build(&Blueprint { shell: 2.0, shell_open: true, ..block.clone() }, 0.5);
     assert!(is_closed(&open));
@@ -627,6 +633,59 @@ fn slanted_sides_make_a_cone_and_a_countersink() {
     let expect = std::f64::consts::PI * 5.0 / 3.0 * (100.0 + 50.0 + 25.0);
     let got = plain - sunk.volume();
     assert!((got - expect).abs() < expect * 0.08, "{got} {expect}");
+}
+
+#[test]
+fn an_stl_is_brought_in_and_drilled() {
+    use gc_blueprint::import::{read_stl, Body};
+    use gc_blueprint::tidy;
+    // A ball of 15 mm radius, written as STL and read back.
+    let mut ball = gc_blueprint::Mesh::default();
+    let (rings, around) = (24, 48);
+    for r in 0..=rings {
+        let lat = std::f32::consts::PI * r as f32 / rings as f32;
+        for a in 0..around {
+            let lon = std::f32::consts::TAU * a as f32 / around as f32;
+            ball.vertices.push([
+                100.0 + 15.0 * lat.sin() * lon.cos(),
+                50.0 + 15.0 * lat.sin() * lon.sin(),
+                -15.0 * lat.cos(),
+            ]);
+        }
+    }
+    for r in 0..rings {
+        for a in 0..around {
+            let at = |r: usize, a: usize| (r * around + a % around) as u32;
+            ball.triangles.push([at(r, a), at(r + 1, a + 1), at(r + 1, a)]);
+            ball.triangles.push([at(r, a), at(r, a + 1), at(r + 1, a + 1)]);
+        }
+    }
+    let read = read_stl(&ball.to_stl([0.0; 3])).expect("an STL");
+    let body = Body::of(read, "ball.stl".into()).unwrap();
+    assert!(body.size.iter().all(|s| (s - 30.0).abs() < 0.2), "{:?}", body.size);
+    let mut bp = Blueprint {
+        width: 30.0,
+        depth: 30.0,
+        height: 30.0,
+        body: Some(body),
+        ..Default::default()
+    };
+    let mesh = build(&bp, 0.4);
+    assert!(is_closed(&mesh));
+    let expect = 4.0 / 3.0 * std::f64::consts::PI * 15.0f64.powi(3);
+    assert!((mesh.volume() - expect).abs() < expect * 0.04, "{} {expect}", mesh.volume());
+    // A 10 mm hole down through it, and hollow with 2 mm walls.
+    bp.top.loops.push(tidy::circle_at([15.0, 15.0], 5.0, bp.view_size(View::Top)));
+    // (Where the hole leaves the ball at a slant the mesh has a few
+    // edges shared by four triangles; a known limit of the mesher.)
+    let drilled = build(&bp, 0.4);
+    let gone = expect - drilled.volume();
+    assert!(gone > 0.9 * 78.5 * 28.0 && gone < 78.5 * 31.5, "{gone}");
+    bp.top.loops.pop();
+    bp.shell = 2.0;
+    let hollow = build(&bp, 0.4).volume();
+    let inner = 4.0 / 3.0 * std::f64::consts::PI * 13.0f64.powi(3);
+    assert!((hollow - (expect - inner)).abs() < (expect - inner) * 0.12, "{hollow} {}", expect - inner);
 }
 
 #[test]

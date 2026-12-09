@@ -399,7 +399,13 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
     let (ox, oy, oz) = (origin[0], origin[1], origin[2]);
 
     // (See below: when the body is rounded, its holes are cut afterwards.)
-    let rounding = (bp.edge > 0.0 || bp.inner > 0.0) && bp.build == Build::Views;
+    let imported = bp
+        .body
+        .as_ref()
+        .and_then(|b| b.mesh.clone().map(|m| (b, m)))
+        .filter(|_| bp.build == Build::Views);
+    let rounding =
+        (bp.edge > 0.0 || bp.inner > 0.0 || imported.is_some()) && bp.build == Build::Views;
     let body = |shape: &crate::Shape| -> Vec<Vec<[f32; 2]>> {
         if rounding {
             shape.loops.iter().take(1).cloned().collect()
@@ -460,18 +466,26 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
         }
     };
     let mut field = field;
+    if let Some((body, mesh)) = &imported {
+        // The imported body, inside what the three outlines leave of it.
+        let size = [bp.width, bp.depth, bp.height];
+        let solid = crate::import::field(body, mesh, size, origin, [nx, ny, nz], cell);
+        for (f, s) in field.iter_mut().zip(solid) {
+            *f = f.max(s);
+        }
+    }
     // The body is rounded first and the holes, bumps and pockets are made
     // in it afterwards, so those come out clean and are never mistaken for
     // something to round away.
     if bp.edge > 0.0 {
-        round_edges(&mut field, [nx, ny, nz], cell, bp.edge.min(20.0), Some(oz));
+        round_edges(&mut field, [nx, ny, nz], cell, bp.edge.min(20.0), Some(oz), bp.edge_flat);
     }
     if bp.inner > 0.0 {
         // The same, done to the space around the part.
         for f in field.iter_mut() {
             *f = -*f;
         }
-        round_edges(&mut field, [nx, ny, nz], cell, bp.inner.min(20.0), None);
+        round_edges(&mut field, [nx, ny, nz], cell, bp.inner.min(20.0), None, false);
         for f in field.iter_mut() {
             *f = -*f;
         }
@@ -683,7 +697,18 @@ fn hollow(field: &mut [f32], [nx, ny, nz]: [usize; 3], wall: f32, open: bool) {
 /// Round the outer edges by `r` mm: the part is shrunk by `r` and grown
 /// back round. What is too thin to shrink keeps its shape. The face at
 /// z = 0 stays flat when nothing reaches below it.
-fn round_edges(field: &mut [f32], [nx, ny, nz]: [usize; 3], cell: f32, r: f32, oz: Option<f32>) {
+/// `flat` cuts the edges between an upright face and a level one flat
+/// instead (a chamfer): there the distance is counted across plus up.
+fn round_edges(
+    field: &mut [f32],
+    [nx, ny, nz]: [usize; 3],
+    cell: f32,
+    r: f32,
+    oz: Option<f32>,
+    flat: bool,
+) {
+    // The furthest a taken-away spot can be: the corner of three faces.
+    let corner = if flat { 2.45 } else { 1.8 };
     // Near the floor the shrunk part is carried straight down, as if the
     // part went on below it: the edges of the face it is printed on are
     // then no edges, and stay sharp.
@@ -700,7 +725,7 @@ fn round_edges(field: &mut [f32], [nx, ny, nz]: [usize; 3], cell: f32, r: f32, o
     };
     // How far each node near the shrunk part is from it.
     // (A corner of three faces is the furthest a rounded spot can be.)
-    let reach = r * 1.9 + 1.5 * cell;
+    let reach = r * (corner + 0.1) + 1.5 * cell;
     let span = (reach / cell).ceil() as isize;
     let mut far = vec![f32::MAX; field.len()];
     // Each seed is a spot on the shrunk part's surface with the way the
@@ -728,6 +753,8 @@ fn round_edges(field: &mut [f32], [nx, ny, nz]: [usize; 3], cell: f32, r: f32, o
                     let up = v[0] * n[0] + v[1] * n[1] + v[2] * n[2];
                     let d = if up > 0.0 && square - up * up <= 0.6 {
                         up * cell
+                    } else if flat {
+                        ((v[0] * v[0] + v[1] * v[1]).sqrt() + v[2].abs()) * cell
                     } else {
                         square.sqrt() * cell
                     };
@@ -804,7 +831,7 @@ fn round_edges(field: &mut [f32], [nx, ny, nz]: [usize; 3], cell: f32, r: f32, o
         while next < piece.len() {
             let at = piece[next];
             next += 1;
-            thin |= far[at] > r * 1.8;
+            thin |= far[at] > r * corner;
             let (i, j, k) = (at % nx, at / nx % ny, at / (nx * ny));
             let mut visit = |ok: bool, to: usize| {
                 if ok && !seen[to] {

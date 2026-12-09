@@ -209,8 +209,8 @@ impl App {
         }
         let renderer = Renderer::new(&render_state.device, &render_state.queue);
         let mut file_dialog = FileDialog::new()
-            .add_file_filter_extensions("G-code", vec!["gcode", "gco", "g", "gc", "nc"])
-            .default_file_filter("G-code");
+            .add_file_filter_extensions("G-code and STL", vec!["gcode", "gco", "g", "gc", "nc", "stl"])
+            .default_file_filter("G-code and STL");
         if let Some(dir) = settings.last_dir.clone().filter(|d| d.is_dir()) {
             file_dialog = file_dialog.initial_directory(dir);
         }
@@ -317,6 +317,10 @@ impl App {
     fn open(&mut self, path: &Path, ctx: &egui::Context) {
         if blueprint_view::is_picture(path) {
             self.blueprint_from_photo(path);
+            return;
+        }
+        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("stl")) {
+            self.blueprint_from_stl(path);
             return;
         }
         // "new:example" and "new:empty" start a design instead of a file.

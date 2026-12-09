@@ -255,6 +255,17 @@ pocket a casting lets go of.
 
 ![Countersunk holes and a pyramid](docs/img/slant.png)
 
+The edges can also be cut flat (a chamfer) instead of rounded.
+
+### Starting from an STL file
+
+Open an STL file (File, Open, or as the program's argument) and it
+becomes the body of a new part: draw holes, bumps and pockets on it, round
+or hollow it, and slice it like any other part. The saved part remembers
+where the STL file is; it does not copy it.
+
+![An STL file opened as a part](docs/img/stl-import.png)
+
 ### Resizing and round corners
 
 Select a shape and drag the squares around it to resize it (Shift keeps
