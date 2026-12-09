@@ -12,6 +12,7 @@ pub mod corners;
 pub mod fit;
 pub mod import;
 pub mod sheet;
+pub mod text;
 pub mod tidy;
 mod trace;
 

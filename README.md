@@ -149,6 +149,16 @@ PrusaSlicer installed, and there is no STL import), the AI assistant,
 clicking faces and edges of the solid, section view, measuring, autosave,
 the webcam and the files stored on the printer.
 
+### Lettering
+
+The **T** tool (key T) puts text on a part: click in a drawing where it
+should begin, type it, set how high the capitals are, and choose raised
+or sunk in. The whole line becomes one shape (the letters and the holes
+inside them are joined by cuts of no width), so it moves, turns and
+resizes like any other bump or pocket, and its height or depth is set
+the same way. It uses a bold font of the computer when there is one.
+Letters under about 5 mm high print poorly.
+
 ### Parts that go together
 
 **Fits with…** shows other parts with the one you are drawing, in

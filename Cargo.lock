@@ -1193,6 +1193,7 @@ version = "0.1.0"
 dependencies = [
  "eframe",
  "egui-file-dialog",
+ "epaint_default_fonts",
  "gc-blueprint",
  "gc-edit",
  "gc-gcode",
@@ -1213,9 +1214,11 @@ dependencies = [
 name = "gc-blueprint"
 version = "0.1.0"
 dependencies = [
+ "epaint_default_fonts",
  "ruststep",
  "serde",
  "serde_json",
+ "skrifa",
  "truck-meshalgo",
  "truck-stepio",
 ]

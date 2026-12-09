@@ -101,6 +101,7 @@
     ("step-print", include_bytes!("../../../../assets/icons/step-print.svg") as &[u8]),
     ("step-shape", include_bytes!("../../../../assets/icons/step-shape.svg") as &[u8]),
     ("step-size", include_bytes!("../../../../assets/icons/step-size.svg") as &[u8]),
+    ("text", include_bytes!("../../../../assets/icons/text.svg") as &[u8]),
     ("stl", include_bytes!("../../../../assets/icons/stl.svg") as &[u8]),
     ("stop", include_bytes!("../../../../assets/icons/stop.svg") as &[u8]),
     ("sun", include_bytes!("../../../../assets/icons/sun.svg") as &[u8]),

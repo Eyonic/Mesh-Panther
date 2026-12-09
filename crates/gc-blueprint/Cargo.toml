@@ -12,3 +12,8 @@ serde_json = "1"
 truck-stepio = "0.3"
 truck-meshalgo = { version = "0.4", default-features = false, features = ["tessellation", "filters"] }
 ruststep = "0.4"
+# Letter shapes from a font file (pure Rust).
+skrifa = "0.49"
+
+[dev-dependencies]
+epaint_default_fonts = "0.38"

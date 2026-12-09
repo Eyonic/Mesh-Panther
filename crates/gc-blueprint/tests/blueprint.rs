@@ -732,6 +732,22 @@ fn another_part_is_placed_and_what_runs_into_this_one_is_measured() {
 }
 
 #[test]
+fn lettering_is_one_outline_with_the_holes_of_its_letters_open() {
+    let font = epaint_default_fonts::UBUNTU_LIGHT;
+    let (letters, room) = gc_blueprint::text::outline("Oo", font).expect("the letters");
+    // Two letters wide, one capital high.
+    assert!(room[0] > 1.0 && room[0] < 2.2 && (room[1] - 1.0).abs() < 0.1, "{room:?}");
+    // The middle of the O is open; its stroke is not.
+    let shape = Shape { loops: vec![letters.iter().map(|p| [p[0] / room[0], p[1] / room[1]]).collect()] };
+    let (_, capital) = gc_blueprint::text::outline("O", font).unwrap();
+    let middle = capital[0] / 2.0 / room[0];
+    assert!(!shape.contains([middle, 0.5]), "the middle of the O");
+    assert!(shape.contains([middle, 0.02]) || shape.contains([middle, 0.04]), "the foot of the O");
+    // Nothing to draw: nothing made.
+    assert!(gc_blueprint::text::outline("   ", font).is_none());
+}
+
+#[test]
 fn a_drawing_sheet_shows_the_sizes_and_the_round_holes() {
     let mut bp = Blueprint { width: 80.0, depth: 50.0, height: 4.0, ..Default::default() };
     bp.top.loops.push(gc_blueprint::tidy::circle_at([20.0, 12.5], 2.5, [80.0, 50.0]));

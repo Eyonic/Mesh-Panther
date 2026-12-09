@@ -51,6 +51,8 @@ enum Tool {
     Measure,
     /// Click corner after corner to draw a free outline.
     Pen,
+    /// Click where a line of lettering should begin.
+    Text,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -398,6 +400,10 @@ pub struct Session {
     raised: f32,
     /// The window that lists them is open.
     pub fit_open: bool,
+    /// Lettering being typed: the drawing and the place it begins.
+    text_at: Option<(View, [f32; 2])>,
+    /// What is typed, how high its capitals are (mm), and sunk or raised.
+    text_draft: (String, f32, bool),
     /// A corner (0) or handle end (1, -1) of a pen-drawn shape being pulled.
     curve_drag: Option<(usize, i8)>,
     /// The pen began on a face of the part in the 3D view: its near face?
@@ -468,6 +474,8 @@ impl Session {
             draw_on_part: None,
             pen: (View::Top, Vec::new()),
             pen_face: None,
+            text_at: None,
+            text_draft: (String::new(), 8.0, false),
             others: Vec::new(),
             clash: Vec::new(),
             touch: None,
@@ -1738,6 +1746,22 @@ fn curve_fit(nodes: &[[f32; 4]], outline: &[[f32; 2]], closed: bool) -> Option<V
         .then_some(nodes)
 }
 
+/// The font lettering is made from: a bold one of the computer's when
+/// there is one (thick strokes print well), else the app's own.
+fn lettering_font() -> Vec<u8> {
+    [
+        "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/noto/NotoSans-Bold.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
+        "/usr/share/fonts/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+    ]
+    .iter()
+    .find_map(|path| std::fs::read(path).ok())
+    .unwrap_or_else(|| epaint_default_fonts::UBUNTU_LIGHT.to_vec())
+}
+
 /// The round holes and bosses of the top drawing: middle and radius, mm.
 fn top_rounds(bp: &Blueprint) -> Vec<([f32; 2], f32)> {
     let size = bp.view_size(View::Top);
@@ -2350,6 +2374,81 @@ impl App {
                 session.fit_open = true;
             }
             Err(e) => self.error = Some(format!("Could not show {}: {e}", path.display())),
+        }
+    }
+
+    /// The small window in which lettering is typed.
+    fn text_window(&mut self, ctx: &egui::Context) {
+        let Some(session) = &mut self.blueprint else {
+            return;
+        };
+        let Some((view, at)) = session.text_at else {
+            return;
+        };
+        let (mut add, mut open) = (false, true);
+        egui::Window::new("Lettering").open(&mut open).resizable(false).collapsible(false).show(ctx, |ui| {
+            let typed = ui.add(egui::TextEdit::singleline(&mut session.text_draft.0).hint_text("Type the text").desired_width(240.0));
+            if !typed.has_focus() && session.text_draft.0.is_empty() {
+                typed.request_focus();
+            }
+            add |= typed.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            ui.horizontal(|ui| {
+                ui.add(egui::DragValue::new(&mut session.text_draft.1).speed(0.1).range(1.0..=500.0).suffix(" mm").prefix("capitals "))
+                    .on_hover_text("How high a capital letter is");
+                ui.selectable_value(&mut session.text_draft.2, false, "raised");
+                ui.selectable_value(&mut session.text_draft.2, true, "sunk in");
+            });
+            ui.horizontal(|ui| {
+                add |= ui.add_enabled(!session.text_draft.0.trim().is_empty(), egui::Button::new("Add")).clicked();
+                ui.label("Letters under about 5 mm high print poorly.");
+            });
+        });
+        if !open {
+            session.text_at = None;
+            session.tool = Tool::Pointer;
+            return;
+        }
+        if !add {
+            return;
+        }
+        let (words, high, sunk) = session.text_draft.clone();
+        let made = gc_blueprint::text::outline(words.trim(), &lettering_font());
+        let Some((letters, room)) = made else {
+            self.error = Some("These letters could not be drawn.".into());
+            return;
+        };
+        let size = session.bp.view_size(view);
+        // As high as asked, or as big as fits the drawing; inside it.
+        let scale = high.min(size[0] * 0.98 / room[0].max(1e-6)).min(size[1] * 0.98 / room[1].max(1e-6));
+        let from = [0, 1].map(|k| (at[k] * size[k]).min(size[k] - room[k] * scale).max(0.0));
+        let mut points: Vec<[f32; 2]> =
+            letters.iter().map(|p| [(from[0] + p[0] * scale) / size[0], (from[1] + p[1] * scale) / size[1]]).collect();
+        // Wound the same way round as the plain shapes are.
+        let area = |p: &[[f32; 2]]| -> f32 {
+            (0..p.len()).map(|i| p[i][0] * p[(i + 1) % p.len()][1] - p[(i + 1) % p.len()][0] * p[i][1]).sum()
+        };
+        let like = gc_blueprint::tidy::basic(gc_blueprint::tidy::Basic::Box, [0.0, 0.0], size, size);
+        if (area(&points) > 0.0) != (area(&like) > 0.0) {
+            points.reverse();
+        }
+        session.checkpoint();
+        session.bp.details.push(Detail {
+            outline: points,
+            raise: if sunk { -1.0 } else { 1.0 },
+            both: false,
+            far: false,
+            pin: false,
+            start: 0.0,
+            slant: 0.0,
+            more: Default::default(),
+            view: Some(view),
+        });
+        session.outline = loop_of_detail(&session.bp, session.bp.details.len() - 1);
+        session.selected = None;
+        session.text_at = None;
+        session.tool = Tool::Pointer;
+        if scale < high * 0.999 {
+            self.say(format!("Made smaller to fit the drawing: capitals {:.1} mm high.", scale));
         }
     }
 
@@ -3197,6 +3296,11 @@ impl App {
                 session.pen.1.clear();
             }
         }
+        if ctx.input(|i| i.modifiers.is_none() && i.key_pressed(egui::Key::T)) && !ctx.egui_wants_keyboard_input() {
+            if let Some(session) = &mut self.blueprint {
+                session.tool = Tool::Text;
+            }
+        }
         if ctx.input(|i| i.modifiers.is_none() && i.key_pressed(egui::Key::M)) {
             if let Some(session) = &mut self.blueprint {
                 session.tool = Tool::Measure;
@@ -3436,6 +3540,7 @@ impl App {
             self.camera.pitch = -self.camera.pitch;
         }
         self.fit_window(&ctx);
+        self.text_window(&ctx);
         let name = self
             .blueprint
             .as_ref()
@@ -4816,6 +4921,16 @@ impl App {
                         session.tool = Tool::Pen;
                         session.pen.1.clear();
                     }
+                    if icons::selectable_named(
+                        ui,
+                        session.tool == Tool::Text,
+                        "text",
+                        "Lettering (T): click in the drawing where the text should begin, type it and set how high the letters are. It becomes one shape, raised or sunk, that you can move, turn and resize.",
+                    )
+                    .clicked()
+                    {
+                        session.tool = Tool::Text;
+                    }
                     ui.separator();
                     let chosen = session.outline.is_some_and(|o| o.0 == session.shown);
                     let movable = session.outline.is_some_and(|o| o.0 == session.shown && o.1 > 0);
@@ -5529,6 +5644,18 @@ impl App {
                 above.add(egui::Shape::line(line, stroke));
             }
         }
+        // Lettering: a click says where it begins; the rest is typed.
+        let texting = session.tool == Tool::Text && !brushing;
+        if texting {
+            if response.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
+            }
+            if response.clicked() {
+                if let Some(at) = response.interact_pointer_pos() {
+                    session.text_at = Some((view, from_screen(at).map(|c| c.clamp(0.0, 1.0))));
+                }
+            }
+        }
         // A shape drawn with the pen, selected: its corners and curve
         // handles can be pulled again.
         let mut curving = false;
@@ -5640,7 +5767,7 @@ impl App {
             session.measure.clear();
         }
         let raw_pointer = pointer;
-        let pointer = if brushing || placing.is_some() || measuring || penning || curving {
+        let pointer = if brushing || placing.is_some() || measuring || penning || curving || texting {
             None
         } else if response.drag_started() {
             // A drag takes hold of what was under the mouse when it was
@@ -5902,7 +6029,7 @@ impl App {
                     })
             });
         let adding = ui.input(|i| i.modifiers.shift || i.modifiers.command);
-        if placing.is_none() && !measuring && !penning && !curving && (response.drag_started() || response.clicked()) {
+        if placing.is_none() && !measuring && !penning && !curving && !texting && (response.drag_started() || response.clicked()) {
             if let Some((l, i)) = hover_handle.filter(|h| (CORNER..CENTRE).contains(&h.1)) {
                 // A corner, a roundness ring or a resize handle.
                 session.multi.clear();
