@@ -2459,6 +2459,7 @@ fn shape_under(bp: &Blueprint, view: View, at: [f32; 2]) -> Option<usize> {
         .iter()
         .enumerate()
         .skip(1)
+        .filter(|(l, _)| !is_locked(bp, view, *l))
         .filter(|(_, o)| o.len() >= 3 && (Shape { loops: vec![o.to_vec()] }.contains(p) || on_line(o)))
         .min_by(|a, b| box_of(a.1).total_cmp(&box_of(b.1)))
         .map(|(l, _)| l)
