@@ -49,6 +49,8 @@ enum Tool {
     Shape(gc_blueprint::tidy::Basic),
     /// Click two things, then type the distance between them.
     Measure,
+    /// Click corner after corner to draw a free outline.
+    Pen,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -374,6 +376,8 @@ pub struct Session {
     /// the 3D view (none: all of them), and what the view was built with.
     upto: Option<usize>,
     built_upto: Option<usize>,
+    /// The corners clicked so far with the pen, and in which drawing.
+    pen: (View, Vec<[f32; 2]>),
     /// A shape being drawn on the part in the 3D view: where on the
     /// screen and on the part the drag began, and on which face.
     draw_on_part: Option<(egui::Pos2, glam::Vec3, View, bool)>,
@@ -438,6 +442,7 @@ impl Session {
             upto: None,
             built_upto: None,
             draw_on_part: None,
+            pen: (View::Top, Vec::new()),
             mesh: Mesh::default(),
             slicing: None,
             slicer: find_slicer(),
@@ -2282,6 +2287,12 @@ impl App {
                 session.tool = Tool::Pointer;
             }
         }
+        if ctx.input(|i| i.modifiers.is_none() && i.key_pressed(egui::Key::P)) {
+            if let Some(session) = &mut self.blueprint {
+                session.tool = Tool::Pen;
+                session.pen.1.clear();
+            }
+        }
         if ctx.input(|i| i.modifiers.is_none() && i.key_pressed(egui::Key::M)) {
             if let Some(session) = &mut self.blueprint {
                 session.tool = Tool::Measure;
@@ -3021,7 +3032,7 @@ impl App {
                                         ui.add(
                                             egui::DragValue::new(&mut more.sweep)
                                                 .speed(0.1)
-                                                .range(0.0..=50.0)
+                                                .range(0.0..=500.0)
                                                 .suffix(" mm")
                                                 .max_decimals(1),
                                         );
@@ -3830,6 +3841,17 @@ impl App {
                         session.tool = Tool::Measure;
                         session.measure.clear();
                     }
+                    if icons::selectable_named(
+                        ui,
+                        session.tool == Tool::Pen,
+                        "free-outline",
+                        "Pen (P): click corner after corner to draw any outline. Click the first corner again, or double-click, to close it. Backspace takes the last corner back.",
+                    )
+                    .clicked()
+                    {
+                        session.tool = Tool::Pen;
+                        session.pen.1.clear();
+                    }
                     ui.separator();
                     let chosen = session.outline.is_some_and(|o| o.0 == session.shown);
                     let movable = session.outline.is_some_and(|o| o.0 == session.shown && o.1 > 0);
@@ -4460,13 +4482,77 @@ impl App {
                 }
             }
         }
+        // The pen: every click is a corner of a new outline.
+        let penning = session.tool == Tool::Pen && !brushing;
+        if !penning || session.pen.0 != view {
+            session.pen = (view, Vec::new());
+        }
+        if penning {
+            if response.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+            }
+            if ui.input(|i| i.key_pressed(egui::Key::Backspace)) {
+                session.pen.1.pop();
+            }
+            let first = session.pen.1.first().map(|p| to_screen(*p));
+            let enough = session.pen.1.len() >= 3;
+            let mut finish = false;
+            if response.clicked() {
+                if let Some(at) = response.interact_pointer_pos() {
+                    if enough && first.is_some_and(|f| f.distance(at) < 10.0) {
+                        finish = true;
+                    } else {
+                        let p = from_screen(at).map(|c| c.clamp(0.0, 1.0));
+                        // (The second click of a double-click adds nothing.)
+                        if session.pen.1.last().is_none_or(|l| to_screen(*l).distance(at) > 3.0) {
+                            session.pen.1.push(p);
+                        }
+                        finish = response.double_clicked() && session.pen.1.len() >= 3;
+                    }
+                }
+            }
+            if finish {
+                let mut points = std::mem::take(&mut session.pen.1);
+                // Wound the same way round as the plain shapes are.
+                let area = |p: &[[f32; 2]]| -> f32 {
+                    (0..p.len()).map(|i| p[i][0] * p[(i + 1) % p.len()][1] - p[(i + 1) % p.len()][0] * p[i][1]).sum()
+                };
+                let like = gc_blueprint::tidy::basic(gc_blueprint::tidy::Basic::Box, [0.0, 0.0], size, size);
+                if (area(&points) > 0.0) != (area(&like) > 0.0) {
+                    points.reverse();
+                }
+                session.checkpoint();
+                let index = session.add_outline(view, points);
+                session.outline = Some((view, index));
+                session.selected = None;
+                session.tool = Tool::Pointer;
+            } else if !session.pen.1.is_empty() {
+                let above = ui
+                    .ctx()
+                    .layer_painter(egui::LayerId::new(egui::Order::Foreground, ui.scope_id().with("pen")))
+                    .with_clip_rect(response.rect);
+                let stroke = egui::Stroke::new(2.0, egui::Color32::from_rgb(90, 200, 120));
+                let mut line: Vec<egui::Pos2> = session.pen.1.iter().map(|p| to_screen(*p)).collect();
+                for corner in &line {
+                    above.circle_filled(*corner, 3.0, stroke.color);
+                }
+                if let Some(now) = pointer.filter(|_| response.hovered()) {
+                    line.push(now);
+                    // The first corner lights up when a click would close it.
+                    if enough && first.is_some_and(|f| f.distance(now) < 10.0) {
+                        above.circle_stroke(line[0], 7.0, stroke);
+                    }
+                }
+                above.add(egui::Shape::line(line, stroke));
+            }
+        }
         // While brushing or drawing a shape, the mouse does not touch the points.
         let measuring = session.tool == Tool::Measure && !brushing;
         if !measuring {
             session.measure.clear();
         }
         let raw_pointer = pointer;
-        let pointer = if brushing || placing.is_some() || measuring {
+        let pointer = if brushing || placing.is_some() || measuring || penning {
             None
         } else {
             pointer
@@ -4713,7 +4799,7 @@ impl App {
                     })
             });
         let adding = ui.input(|i| i.modifiers.shift || i.modifiers.command);
-        if placing.is_none() && !measuring && (response.drag_started() || response.clicked()) {
+        if placing.is_none() && !measuring && !penning && (response.drag_started() || response.clicked()) {
             if let Some((l, i)) = hover_handle.filter(|h| (CORNER..CENTRE).contains(&h.1)) {
                 // A corner, a roundness ring or a resize handle.
                 session.multi.clear();

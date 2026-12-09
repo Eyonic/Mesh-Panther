@@ -297,6 +297,11 @@ shapes overlap the later one wins), and a "More" section:
   part the shape's plane lies. A hole drawn over a pipe that
   stands this way goes into the pipe's top, along it, with the same
   button.
+- **Pen (P)**: click corner after corner in a drawing to make any
+  outline. Click the first corner again, or double-click, to close it;
+  Backspace takes the last corner back, Esc drops it. The new outline is
+  a hole or a bump like any other shape, and its corners can be dragged
+  and rounded afterwards.
 - **Click a face of the part**: with a bump or pocket selected, a click
   on the part in the 3D view puts that shape where you clicked, in the
   drawing that looks at that face (it switches to it), standing square
