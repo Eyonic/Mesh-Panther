@@ -270,9 +270,21 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
     let out = details.iter().map(|d| d.raise).fold(0.0f32, f32::max);
     let mut lo = [0.0f32; 3];
     let mut hi = [bp.width, bp.depth, bp.height];
+    // The same for what also sticks out of the opposite face.
+    let out_back = details
+        .iter()
+        .filter(|d| d.both)
+        .map(|d| d.raise)
+        .fold(0.0f32, f32::max);
     match bp.detail_view {
-        View::Front => lo[1] -= out,
-        _ => hi[2] += out,
+        View::Front => {
+            lo[1] -= out;
+            hi[1] += out_back;
+        }
+        _ => {
+            hi[2] += out;
+            lo[2] -= out_back;
+        }
     }
     let mut cell = if cell > 0.0 { cell } else { auto_cell(&bp) };
     // Never more than about 8 million grid nodes.
@@ -314,7 +326,7 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                 ny,
             );
             let on_front = bp.detail_view == View::Front;
-            let detail_fields: Vec<(Field2, f32)> = details
+            let detail_fields: Vec<(Field2, f32, bool)> = details
                 .iter()
                 .filter(|d| d.raise != 0.0)
                 .map(|d| {
@@ -324,7 +336,7 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                     } else {
                         Field2::new(&loops, bp.view_size(View::Top), cell, [ox, oy], nx, ny)
                     };
-                    (field, d.raise)
+                    (field, d.raise, d.both)
                 })
                 .collect();
             let mut field = Vec::with_capacity(nx * ny * nz);
@@ -339,18 +351,29 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                             } else {
                                 oz + k as f32 * cell - bp.height
                             };
-                            for (detail, raise) in &detail_fields {
+                            // The same for the opposite face.
+                            let beyond_back = if on_front {
+                                oy + j as f32 * cell - bp.depth
+                            } else {
+                                -(oz + k as f32 * cell)
+                            };
+                            for (detail, raise, both) in &detail_fields {
                                 let s = if on_front {
                                     detail.at(i, k)
                                 } else {
                                     detail.at(i, j)
                                 };
-                                if *raise > 0.0 {
-                                    // A block from just under the face up to `raise`.
-                                    f = f.min(s.max(beyond - raise).max(-beyond - 2.0 * cell));
-                                } else {
-                                    // A pocket `-raise` deep.
-                                    f = f.max(-(s.max(raise - beyond)));
+                                for beyond in [Some(beyond), both.then_some(beyond_back)]
+                                    .into_iter()
+                                    .flatten()
+                                {
+                                    if *raise > 0.0 {
+                                        // A block from just under the face up to `raise`.
+                                        f = f.min(s.max(beyond - raise).max(-beyond - 2.0 * cell));
+                                    } else {
+                                        // A pocket `-raise` deep.
+                                        f = f.max(-(s.max(raise - beyond)));
+                                    }
                                 }
                             }
                         }

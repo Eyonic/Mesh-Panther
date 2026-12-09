@@ -242,6 +242,7 @@ impl Session {
             self.bp.details.push(Detail {
                 outline: points,
                 raise: DETAIL_RAISE,
+                both: false,
             });
             self.bp.shape(view).loops.len() + self.bp.details.len() - 1
         } else {
@@ -282,6 +283,9 @@ impl Session {
             }
             return Ok(());
         }
+        if view == View::Side {
+            return Err("A hole in the side drawing cannot be extruded yet; draw it in the front or top drawing".into());
+        }
         if view != self.bp.detail_view {
             if !self.bp.details.is_empty() {
                 return Err(format!(
@@ -295,12 +299,24 @@ impl Session {
         self.bp.details.push(Detail {
             outline,
             raise: height,
+            both: false,
         });
         let index = self.bp.shape(view).loops.len() + self.bp.details.len() - 1;
         self.outline = Some((view, index));
         self.selected = None;
         self.multi.clear();
         Ok(())
+    }
+
+    /// Whether the selected bump or pocket is on both faces, and a way to
+    /// change that.
+    fn extrusion_both(&mut self) -> Option<&mut bool> {
+        let (view, l) = self.outline?;
+        let own = self.bp.shape(view).loops.len();
+        if view != self.bp.detail_view || l < own {
+            return None;
+        }
+        self.bp.details.get_mut(l - own).map(|d| &mut d.both)
     }
 
     /// Turn the selected bump or pocket back into a hole right through.
@@ -529,6 +545,7 @@ impl Session {
                 self.bp.details.push(gc_blueprint::Detail {
                     outline: points,
                     raise,
+                    both: false,
                 });
                 self.bp.shape(view).loops.len() + self.bp.details.len() - 1
             }
@@ -638,6 +655,9 @@ impl Session {
             // For the self-test: the first hole extruded.
             self.outline = Some((self.shown, 1));
             let _ = self.extrude_selected(DETAIL_RAISE);
+            if let Some(b) = self.extrusion_both() {
+                *b = true;
+            }
             return;
         }
         if n == 5 {
@@ -1016,6 +1036,7 @@ fn retrace(session: &mut Session, resize: bool) -> Result<(), String> {
             .map(|(i, outline)| Detail {
                 outline,
                 raise: old.get(i).copied().unwrap_or(DETAIL_RAISE),
+                both: false,
             })
             .collect();
     }
@@ -1818,6 +1839,7 @@ impl App {
                         session.bp.details.push(Detail {
                             outline: new_basic(kind, size),
                             raise: DETAIL_RAISE,
+                            both: false,
                         });
                         session.outline =
                             Some((session.bp.detail_view, own + session.bp.details.len() - 1));
@@ -2428,6 +2450,23 @@ impl App {
                                     let _ = session.extrude_selected(height);
                                 }
                                 field.on_hover_text("Above zero it sticks out; below zero it is a pocket that deep");
+                                let opposite = if session.bp.detail_view == View::Front {
+                                    "back"
+                                } else {
+                                    "underside"
+                                };
+                                let was = session.extrusion_both().is_some_and(|b| *b);
+                                let mut both = was;
+                                ui.selectable_value(&mut both, false, "one face")
+                                    .on_hover_text("Only on the face you are looking at");
+                                ui.selectable_value(&mut both, true, "both faces")
+                                    .on_hover_text(format!("The same on the {opposite} of the part"));
+                                if both != was {
+                                    session.checkpoint();
+                                    if let Some(b) = session.extrusion_both() {
+                                        *b = both;
+                                    }
+                                }
                                 if icons::named(ui, "through-hole", "Make it a hole right through again").clicked() {
                                     session.checkpoint();
                                     session.make_hole_again();

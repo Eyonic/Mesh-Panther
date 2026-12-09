@@ -227,6 +227,9 @@ fn default_detail_view() -> View {
 pub struct Detail {
     pub outline: Vec<Point>,
     pub raise: f32,
+    /// Also on the opposite face (the back, or the underside).
+    #[serde(default)]
+    pub both: bool,
 }
 
 impl Default for Blueprint {

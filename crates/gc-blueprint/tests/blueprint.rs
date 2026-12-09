@@ -341,6 +341,7 @@ fn details_in_a_photo_are_found_and_change_the_solid() {
             .map(|o| Detail {
                 outline: o.clone(),
                 raise,
+                both: false,
             })
             .collect();
         let bp = Blueprint {
@@ -364,6 +365,7 @@ fn details_in_a_photo_are_found_and_change_the_solid() {
         details: vec![Detail {
             outline: vec![[0.4, 0.4], [0.6, 0.4], [0.6, 0.6], [0.4, 0.6]],
             raise: 3.0,
+            both: false,
         }],
         detail_view: View::Front,
         ..Default::default()
@@ -371,6 +373,17 @@ fn details_in_a_photo_are_found_and_change_the_solid() {
     let mesh = build(&bp, 0.5);
     assert!(is_closed(&mesh));
     assert!((mesh.bounds().unwrap().0[1] + 3.0).abs() < 0.3);
+    // On both faces it also comes out of the back, and adds twice as much.
+    let one = mesh.volume();
+    let plain = build(&Blueprint::default(), 0.5).volume();
+    let mut both = bp.clone();
+    both.details[0].both = true;
+    let mesh = build(&both, 0.5);
+    assert!(is_closed(&mesh));
+    let (lo, hi) = mesh.bounds().unwrap();
+    assert!((lo[1] + 3.0).abs() < 0.3 && (hi[1] - (both.depth + 3.0)).abs() < 0.3);
+    let (added, twice) = (one - plain, mesh.volume() - plain);
+    assert!((twice - 2.0 * added).abs() < 0.1 * added, "{added} then {twice}");
 }
 
 #[test]
