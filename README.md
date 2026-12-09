@@ -286,8 +286,8 @@ shapes overlap the later one wins), and a "More" section:
 
 ![Only the top and front edges rounded, by different amounts](docs/img/chosen-edges.png)
 
-Above the list is **Look back**: a slider that shows the part in 3D as it
-was after that many steps. A shape added while looking back goes in at
+Above the list is **Look back**: a slider and a strip with one numbered
+button per step, which show the part in 3D as it was after that many steps. A shape added while looking back goes in at
 that point in the order. Saving and printing always use the whole part.
 
 ![The More section, on a part that uses it](docs/img/more-options.png)

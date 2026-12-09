@@ -904,6 +904,24 @@ impl Session {
         all
     }
 
+    /// While looking back (`upto`): when one shape was added since there
+    /// were `before` of them, it goes in at the point looked back to, not
+    /// at the end, and is shown.
+    fn place_added(&mut self, before: usize) -> bool {
+        let Some(steps) = self.upto else {
+            return false;
+        };
+        if self.bp.details.len() != before + 1 || steps >= before {
+            return false;
+        }
+        let added = self.bp.details.pop().expect("one was added");
+        self.bp.details.insert(steps, added);
+        self.upto = Some(steps + 1);
+        self.outline = None;
+        self.selected = None;
+        true
+    }
+
     /// Make the outside of a drawing a plain shape that fills it.
     fn set_outside(&mut self, view: View, kind: gc_blueprint::tidy::Basic) {
         let size = self.bp.view_size(view);
@@ -1788,14 +1806,8 @@ impl App {
         let cell = gc_blueprint::auto_cell(&session.bp) * if coarse { 3.0 } else { 1.0 };
         // A shape added while looking back goes in at that point in the
         // order, not at the end, and is shown.
-        if let (Some(steps), Some((before, _))) = (session.upto, &session.built) {
-            if session.bp.details.len() == before.details.len() + 1 && steps < before.details.len() {
-                let added = session.bp.details.pop().expect("one was added");
-                session.bp.details.insert(steps, added);
-                session.upto = Some(steps + 1);
-                session.outline = None;
-                session.selected = None;
-            }
+        if let Some(before) = session.built.as_ref().map(|b| b.0.details.len()) {
+            session.place_added(before);
         }
         session.upto = session.upto.filter(|n| *n < session.bp.details.len());
         session.mesh = match session.upto {
@@ -2477,6 +2489,45 @@ impl App {
                             session.upto = (steps < all).then_some(steps);
                         }
                     });
+                    // The steps as a strip: click one to see the part as it
+                    // was right after it; the last one shows everything.
+                    let shown = session.upto.unwrap_or(all);
+                    let mut pick = None;
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        for (i, d) in session.bp.details.iter().enumerate() {
+                            let kind = if d.more.fillet > 0.0 {
+                                "round"
+                            } else if d.more.sweep > 0.0 {
+                                "bar"
+                            } else if d.raise > 0.0 {
+                                "bump"
+                            } else if d.raise < 0.0 {
+                                "pocket"
+                            } else {
+                                "flat"
+                            };
+                            let face = match d.view.unwrap_or(session.bp.detail_view) {
+                                View::Front => "front",
+                                View::Top => "top",
+                                View::Side => "side",
+                            };
+                            let mut text = egui::RichText::new(format!("{}", i + 1)).small();
+                            if d.more.off || i >= shown {
+                                text = text.weak();
+                            }
+                            if ui
+                                .selectable_label(i + 1 == shown, text)
+                                .on_hover_text(format!("Step {}: a {kind} in the {face} drawing{}. Click to see the part as it was right after this step.", i + 1, if d.more.off { " (switched off)" } else { "" }))
+                                .clicked()
+                            {
+                                pick = Some(i + 1);
+                            }
+                        }
+                    });
+                    if let Some(steps) = pick {
+                        session.upto = (steps < all).then_some(steps);
+                    }
                     if session.upto.is_some() {
                         ui.colored_label(ui.visuals().warn_fg_color, "Looking back: the 3D view is not the whole part.");
                     }
@@ -5188,6 +5239,28 @@ mod tests {
         // And all sharp again with the number.
         assert!(session.round_selected(0.0));
         assert_eq!(session.bp.shape(view).loops[l].len(), 4);
+    }
+
+    #[test]
+    fn a_shape_added_while_looking_back_goes_in_there() {
+        let mut session = super::examples::make("lamp foot").unwrap();
+        let all = session.bp.details.len();
+        assert!(all >= 4);
+        // Not looking back: nothing moves.
+        let mut bump = session.bp.details[0].clone();
+        bump.raise = 1.25;
+        session.bp.details.push(bump.clone());
+        assert!(!session.place_added(all));
+        session.bp.details.pop();
+        // Looking back to after step 2: the new one becomes step 3 and is shown.
+        session.upto = Some(2);
+        session.bp.details.push(bump);
+        assert!(session.place_added(all));
+        assert_eq!(session.bp.details.len(), all + 1);
+        assert_eq!(session.bp.details[2].raise, 1.25);
+        assert_eq!(session.upto, Some(3));
+        // An edit that adds nothing moves nothing.
+        assert!(!session.place_added(all + 1));
     }
 
     #[test]
