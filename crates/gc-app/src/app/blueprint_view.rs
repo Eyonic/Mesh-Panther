@@ -2584,6 +2584,16 @@ impl App {
                                                 .max_decimals(1),
                                         );
                                         ui.end_row();
+                                        ui.label("Round the part's edges here")
+                                            .on_hover_text("Draw this shape around the edges you want rounded (in the drawing where you see them), then set how round. The shape then does nothing else: it only marks where the part's own edges are rounded.");
+                                        ui.add(
+                                            egui::DragValue::new(&mut more.fillet)
+                                                .speed(0.1)
+                                                .range(0.0..=20.0)
+                                                .suffix(" mm")
+                                                .max_decimals(1),
+                                        );
+                                        ui.end_row();
                                         if detail.raise < 0.0 {
                                             ui.label("Starts above the face")
                                                 .on_hover_text("For a pocket in the top of a bump (the inside of a cup): how high above the face it begins. Its depth is counted down from there.");

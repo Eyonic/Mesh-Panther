@@ -148,6 +148,14 @@ impl Maker {
         self
     }
 
+    /// "Round the part's edges here" under More: the selected shape only
+    /// marks where the edges of the part are rounded.
+    fn fillet(&mut self, radius: f32) -> &mut Self {
+        self.depth(0.0, false);
+        self.0.selected_detail_mut().expect("a shape is selected").more.fillet = radius;
+        self
+    }
+
     /// "Leaning" under More: degrees to the right and upwards.
     fn lean(&mut self, right: f32, up: f32) -> &mut Self {
         self.0.selected_detail_mut().expect("a bump or pocket is selected").more.lean = [right, up];
@@ -220,7 +228,7 @@ impl Maker {
 }
 
 /// The names of the examples, easiest first.
-pub const NAMES: [&str; 108] = [
+pub const NAMES: [&str; 109] = [
     "key tag",
     "washer",
     "coaster",
@@ -329,6 +337,7 @@ pub const NAMES: [&str; 108] = [
     "bearing housing",
     "crown",
     "goblet",
+    "drawer front",
 ];
 
 /// The example with that name.
@@ -2288,6 +2297,19 @@ pub fn make(name: &str) -> Option<Session> {
             .above(95.0)
             .into(Basic::Circle, 45.0)
             .edge(10.0)
+            .done(),
+        // Only chosen edges rounded: a shape drawn over the front edge
+        // in the top drawing (the grip), and one over the two top
+        // corners in the front drawing.
+        "drawer front" => Maker::new(name, 120.0, 30.0, 60.0)
+            .draw(Basic::Box, [0.0, 0.0], [120.0, 12.0])
+            .fillet(8.0)
+            .view(View::Front)
+            .draw(Basic::Box, [0.0, 44.0], [120.0, 60.0])
+            .fillet(4.0)
+            .draw(Basic::Slot, [35.0, 26.0], [85.0, 38.0])
+            .depth(-6.0, false)
+            .edge(4.0)
             .done(),
         _ => return None,
     };

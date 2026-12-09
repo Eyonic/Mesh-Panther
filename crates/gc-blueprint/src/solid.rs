@@ -346,6 +346,13 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
     let mut bp = bp.clone();
     bp.sanitize();
     bp.details.retain(|d| !d.more.off);
+    // Shapes that only say where the part's own edges are rounded.
+    let regions: Vec<crate::Detail> = if bp.build == Build::Views {
+        bp.details.iter().filter(|d| d.more.fillet > 0.0).cloned().collect()
+    } else {
+        Vec::new()
+    };
+    bp.details.retain(|d| d.more.fillet <= 0.0);
     let details: &[crate::Detail] = &bp.details;
     // Room for what sticks out of each face.
     let mut lo = [0.0f32; 3];
@@ -436,7 +443,8 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
         .and_then(|b| b.mesh.clone().map(|m| (b, m)))
         .filter(|_| bp.build == Build::Views);
     let rounding =
-        (bp.edge > 0.0 || bp.inner > 0.0 || imported.is_some()) && bp.build == Build::Views;
+        (bp.edge > 0.0 || bp.inner > 0.0 || imported.is_some() || !regions.is_empty())
+            && bp.build == Build::Views;
     let body = |shape: &crate::Shape| -> Vec<Vec<[f32; 2]>> {
         if rounding {
             shape.loops.iter().take(1).cloned().collect()
@@ -510,6 +518,57 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
     // something to round away.
     if bp.edge > 0.0 {
         round_edges(&mut field, [nx, ny, nz], cell, bp.edge.min(20.0), Some(oz), bp.edge_flat);
+    }
+    // Chosen edges: the part is rounded as a whole on the side, and that
+    // is taken over only inside the shapes drawn around those edges
+    // (fading out over a short way at their border).
+    let mut radii: Vec<f32> = regions.iter().map(|d| d.more.fillet.min(20.0)).collect();
+    radii.sort_by(f32::total_cmp);
+    radii.dedup();
+    for r in radii {
+        let mut round = field.clone();
+        round_edges(&mut round, [nx, ny, nz], cell, r, Some(oz), false);
+        let fade = (r * 0.5).max(2.0 * cell);
+        let masks: Vec<(View, Field2)> = regions
+            .iter()
+            .filter(|d| d.more.fillet.min(20.0) == r)
+            .map(|d| {
+                let view = bp.face_of(d);
+                let (origin, na, nb) = match view {
+                    View::Front => ([ox, oz], nx, nz),
+                    View::Top => ([ox, oy], nx, ny),
+                    View::Side => ([oy, oz], ny, nz),
+                };
+                // A shape drawn up to the border of the drawing covers
+                // the edge of the part there, and beyond.
+                let wide: Vec<[f32; 2]> = d
+                    .outline
+                    .iter()
+                    .map(|p| p.map(|c| if c <= 0.002 { -1.0 } else if c >= 0.998 { 2.0 } else { c }))
+                    .collect();
+                (view, Field2::new(&[wide], bp.view_size(view), cell, origin, na, nb))
+            })
+            .collect();
+        for k in 0..nz {
+            for j in 0..ny {
+                for i in 0..nx {
+                    let at = (k * ny + j) * nx + i;
+                    if round[at] == field[at] {
+                        continue;
+                    }
+                    let inside = masks
+                        .iter()
+                        .map(|(view, mask)| match view {
+                            View::Front => mask.at(i, k),
+                            View::Top => mask.at(i, j),
+                            View::Side => mask.at(j, k),
+                        })
+                        .fold(f32::MAX, f32::min);
+                    let share = (-inside / fade).clamp(0.0, 1.0);
+                    field[at] += (round[at] - field[at]) * share;
+                }
+            }
+        }
     }
     if bp.inner > 0.0 {
         // The same, done to the space around the part.

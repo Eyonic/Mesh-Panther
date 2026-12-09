@@ -276,6 +276,12 @@ shapes overlap the later one wins), and a "More" section:
 - **Starts above the face**: a pocket cut into the top of a bump, such as
   the inside of a cup.
 - **Turn it**: turn the shape in its drawing by any angle.
+- **Round the part's edges here**: the shape becomes a marker. Draw it
+  around the edges you want rounded, in the drawing where you see them,
+  and only those edges of the part are rounded, each marker by its own
+  amount.
+
+![Only the top and front edges rounded, by different amounts](docs/img/chosen-edges.png)
 
 ![The More section, on a part that uses it](docs/img/more-options.png)
 

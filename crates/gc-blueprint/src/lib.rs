@@ -271,6 +271,10 @@ pub struct More {
     /// angle, a leaning post.
     #[serde(default)]
     pub lean: [f32; 2],
+    /// Not a bump or pocket at all: the edges of the part itself that lie
+    /// inside this shape are rounded by this many mm (chosen edges).
+    #[serde(default)]
+    pub fillet: f32,
     /// A pocket that begins this many mm above the face: cut into the
     /// top of a bump that stands there (the inside of a cup).
     #[serde(default)]

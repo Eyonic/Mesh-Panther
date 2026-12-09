@@ -823,6 +823,53 @@ fn a_step_file_is_brought_in() {
 }
 
 #[test]
+fn only_the_chosen_edges_are_rounded() {
+    use gc_blueprint::{tidy, More};
+    let mut bp = Blueprint {
+        width: 40.0,
+        depth: 40.0,
+        height: 10.0,
+        ..Default::default()
+    };
+    let size = bp.view_size(View::Top);
+    let plain = build(&bp, 0.4).volume();
+    // A shape over the left half of the top drawing: 3 mm round there.
+    bp.details.push(Detail {
+        outline: tidy::basic(tidy::Basic::Box, [0.0, 0.0], [20.0, 40.0], size),
+        raise: 0.0,
+        both: false,
+        far: false,
+        pin: false,
+        start: 0.0,
+        slant: 0.0,
+        more: More { fillet: 3.0, ..Default::default() },
+        view: Some(View::Top),
+    });
+    let mesh = build(&bp, 0.4);
+    assert!(is_closed(&mesh));
+    let near = |p: [f32; 3]| {
+        mesh.vertices
+            .iter()
+            .map(|v| ((v[0] - p[0]).powi(2) + (v[1] - p[1]).powi(2) + (v[2] - p[2]).powi(2)).sqrt())
+            .fold(f32::MAX, f32::min)
+    };
+    // The left top edge is gone (3 (sqrt 2 - 1) = 1.24 mm away), the right one is there.
+    assert!((near([0.0, 20.0, 10.0]) - 1.24).abs() < 0.3, "{}", near([0.0, 20.0, 10.0]));
+    assert!(near([40.0, 20.0, 10.0]) < 0.3, "{}", near([40.0, 20.0, 10.0]));
+    // The foot stays sharp, the size stays the same.
+    assert!(near([0.0, 20.0, 0.0]) < 0.3);
+    let (lo, hi) = mesh.bounds().unwrap();
+    assert!(lo[0].abs() < 0.1 && (hi[0] - 40.0).abs() < 0.1 && (hi[2] - 10.0).abs() < 0.1);
+    let gone = plain - mesh.volume();
+    let mut all = bp.clone();
+    all.details.clear();
+    all.edge = 3.0;
+    let whole = plain - build(&all, 0.4).volume();
+    // Half of what rounding the whole part takes away.
+    assert!((gone - whole / 2.0).abs() < whole * 0.08, "{gone} {whole}");
+}
+
+#[test]
 fn a_pocket_can_begin_inside_the_part() {
     let mut bp = Blueprint {
         width: 40.0,
