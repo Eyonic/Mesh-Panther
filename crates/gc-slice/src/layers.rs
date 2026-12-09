@@ -76,7 +76,14 @@ pub fn cut(triangles: &[Triangle], z: f32) -> Shapes {
         }
     }
     let loops: Vec<Vec<P>> = loops.into_iter().map(|l| fewer(&l, 0.01)).filter(|l| l.len() >= 3).collect();
-    loops.simplify_shape(FillRule::EvenOdd)
+    // (Bodies that run through each other are one solid: whatever is
+    // inside at least one of them. A file with its faces looking inward
+    // has nothing that way and is taken as any outline at all.)
+    let whole = loops.simplify_shape(FillRule::Positive);
+    if whole.is_empty() {
+        return loops.simplify_shape(FillRule::NonZero);
+    }
+    whole
 }
 
 /// A closed outline with the points left out that lie within `slack` mm

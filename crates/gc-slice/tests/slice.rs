@@ -315,3 +315,14 @@ fn layers_are_thin_on_a_slope_and_thick_on_a_wall() {
     let (top, count) = gc_slice::top_of(&part, &Settings { adaptive: true, ..Settings::default() });
     assert!((top - heights.last().unwrap().0).abs() < 1e-3 && count == heights.len());
 }
+
+#[test]
+fn two_blocks_that_run_through_each_other_are_one_solid() {
+    let mut both = block([0.0; 3], [20.0, 10.0, 5.0]);
+    both.extend(block([10.0, 0.0, 0.0], [30.0, 10.0, 5.0]));
+    let shapes = cut(&both, 2.5);
+    // One outline from 0 to 30, with no hole where they overlap.
+    assert_eq!(shapes.len(), 1);
+    assert_eq!(shapes[0].len(), 1);
+    assert!((area(&shapes).abs() - 300.0).abs() < 1e-6, "{}", area(&shapes));
+}
