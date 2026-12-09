@@ -311,6 +311,10 @@ shapes overlap the later one wins), and a "More" section:
   Click the first or the last corner again to close it into a bump that
   stands on that face; Enter leaves it an open bar. The corners show on
   the part and in the drawing as you go.
+- **Drag it over the part**: with the pointer, a drag in the 3D view that
+  begins on the selected bump or pocket moves it over its face while you
+  look at the part. One that stood on the surface stands on it again
+  where you let go. A drag that begins anywhere else turns the view.
 - **Click a face of the part**: with a bump or pocket selected, a click
   on the part in the 3D view puts that shape where you clicked, in the
   drawing that looks at that face (it switches to it), standing square

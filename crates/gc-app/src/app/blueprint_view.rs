@@ -378,6 +378,9 @@ pub struct Session {
     built_upto: Option<usize>,
     /// The corners clicked so far with the pen, and in which drawing.
     pen: (View, Vec<([f32; 2], [f32; 2])>),
+    /// A bump or pocket being dragged over the part in the 3D view: which,
+    /// where on the part the drag began, and where it is in its drawing.
+    move_on_part: Option<(usize, glam::Vec3, [f32; 2])>,
     /// The pen began on a face of the part in the 3D view: its near face?
     pen_face: Option<bool>,
     /// A shape being drawn on the part in the 3D view: where on the
@@ -446,6 +449,7 @@ impl Session {
             draw_on_part: None,
             pen: (View::Top, Vec::new()),
             pen_face: None,
+            move_on_part: None,
             mesh: Mesh::default(),
             slicing: None,
             slicer: find_slicer(),
@@ -2213,6 +2217,75 @@ impl App {
                 painter.add(egui::Shape::line(line, stroke));
             }
             return false;
+        }
+        if session.tool == Tool::Pointer {
+            // The pointer on the part: a drag that begins on the selected
+            // bump or pocket moves it over its face.
+            let pressed = ui.input(|i| i.pointer.press_origin());
+            if response.drag_started_by(egui::PointerButton::Primary) {
+                session.move_on_part = None;
+                let chosen = session.outline.and_then(|(view, l)| detail_at(&session.bp, view, l));
+                if let (Some(i), Some(from)) = (chosen, pressed) {
+                    let (eye, toward) = rays(from);
+                    if let Some((hit, ..)) = hit_part(session, &bed, eye, toward) {
+                        let view = session.bp.face_of(&session.bp.details[i]);
+                        let size = session.bp.view_size(view);
+                        let at = in_view(view, hit);
+                        let on_it = Shape { loops: vec![session.bp.details[i].outline.clone()] }
+                            .contains([at[0] / size[0], at[1] / size[1]]);
+                        if on_it {
+                            session.checkpoint();
+                            session.move_on_part = Some((i, hit, at));
+                        }
+                    }
+                }
+            }
+            let Some((i, hit, last)) = session.move_on_part else {
+                return false;
+            };
+            if !response.dragged_by(egui::PointerButton::Primary) || i >= session.bp.details.len() {
+                // Let go: one that stood on the surface stands on it again
+                // where it is now.
+                if let Some(more) = session.bp.details.get(i).map(|d| d.more.clone()) {
+                    if (more.tilt != [0.0; 2] || more.sink != 0.0) && more.lift == 0.0 {
+                        if let Some((tilt, sink, _)) = gc_blueprint::stand_on(&session.bp, i) {
+                            let more = &mut session.bp.details[i].more;
+                            (more.tilt, more.sink) = (tilt, sink);
+                        }
+                    }
+                }
+                session.move_on_part = None;
+                return response.drag_stopped();
+            }
+            let view = session.bp.face_of(&session.bp.details[i]);
+            if let Some(now) = ui.input(|i| i.pointer.latest_pos()) {
+                // Where the mouse is in the plane the drag began in.
+                let (eye, toward) = rays(now);
+                let eye = eye - part_offset(session, &bed);
+                let axis = match view {
+                    View::Top => glam::Vec3::Z,
+                    View::Front => glam::Vec3::Y,
+                    View::Side => glam::Vec3::X,
+                };
+                let down = toward.dot(axis);
+                if down.abs() > 1e-4 {
+                    let at = in_view(view, eye + toward * ((hit - eye).dot(axis) / down));
+                    let size = session.bp.view_size(view);
+                    let outline = &mut session.bp.details[i].outline;
+                    // (It stays in its drawing.)
+                    let mut by = [(at[0] - last[0]) / size[0], (at[1] - last[1]) / size[1]];
+                    for k in 0..2 {
+                        let lo = outline.iter().map(|p| p[k]).fold(f32::MAX, f32::min);
+                        let hi = outline.iter().map(|p| p[k]).fold(f32::MIN, f32::max);
+                        by[k] = by[k].clamp(-lo, 1.0 - hi);
+                    }
+                    for p in outline.iter_mut() {
+                        *p = [p[0] + by[0], p[1] + by[1]];
+                    }
+                    session.move_on_part = Some((i, hit, [last[0] + by[0] * size[0], last[1] + by[1] * size[1]]));
+                }
+            }
+            return true;
         }
         let Tool::Shape(kind) = session.tool else {
             session.draw_on_part = None;
