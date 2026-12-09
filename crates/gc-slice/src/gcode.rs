@@ -1,0 +1,137 @@
+//! Layers of lines written out as G-code.
+
+use crate::layers::Layer;
+use crate::{Kind, Settings, Sliced, P};
+use std::fmt::Write as _;
+
+fn away(a: P, b: P) -> f64 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
+}
+
+/// The G-code of a sliced part: relative extrusion, millimetres.
+pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
+    let mut g = String::new();
+    let _ = writeln!(g, "; made by gcode-cad's own slicer");
+    let _ = writeln!(g, "; layer {} mm, line {} mm, {} walls, {}% infill", s.layer, s.width, s.walls, s.infill);
+    if s.start.trim().is_empty() {
+        let _ = write!(
+            g,
+            "G90\nM83\nM140 S{bed}\nM104 S150\nG28\nG1 Z20 F600\nM190 S{bed}\nM109 S{nozzle}\nG92 E0\n",
+            bed = s.bed,
+            nozzle = s.nozzle
+        );
+    } else {
+        g.push_str(s.start.trim_end());
+        g.push('\n');
+    }
+    g.push_str("G21\nG90\nM83\n");
+
+    let thread = std::f64::consts::PI * (s.filament / 2.0).powi(2);
+    let mut at: Option<P> = None;
+    let (mut filament, mut seconds) = (0.0f64, 0.0f64);
+    let mut pulled_back = false;
+    for (n, layer) in layers.iter().enumerate() {
+        let _ = writeln!(g, ";LAYER_CHANGE\n;Z:{:.3}\n;HEIGHT:{:.3}", layer.z, layer.height);
+        let _ = writeln!(g, "G1 Z{:.3} F600", layer.z);
+        if n == 1 {
+            g.push_str("M106 S255\n");
+        }
+        // A line is a flat strip with round sides.
+        let h = layer.height;
+        let per_mm = ((s.width - h) * h + std::f64::consts::PI * (h / 2.0).powi(2)) / thread * s.flow;
+        let mut left: Vec<&crate::Path> = layer.paths.iter().collect();
+        let mut kind_now = None;
+        // Walls and skirt in their own order; of each next kind the piece
+        // that begins nearest.
+        while !left.is_empty() {
+            let kind = left[0].kind;
+            let same = left.iter().take_while(|p| p.kind == kind).count();
+            let (pick, begin) = match at {
+                Some(here) => left[..same]
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| {
+                        let ends: Vec<usize> = if p.closed { (0..p.points.len()).collect() } else { vec![0, p.points.len() - 1] };
+                        let best = ends.into_iter().min_by(|&a, &b| away(here, p.points[a]).total_cmp(&away(here, p.points[b]))).unwrap_or(0);
+                        (i, best, away(here, p.points[best]))
+                    })
+                    .min_by(|a, b| a.2.total_cmp(&b.2))
+                    .map_or((0, 0), |b| (b.0, b.1)),
+                None => (0, 0),
+            };
+            let path = left.remove(pick);
+            let mut points: Vec<P> = path.points.clone();
+            if path.closed {
+                points.rotate_left(begin);
+                points.push(points[0]);
+            } else if begin != 0 {
+                points.reverse();
+            }
+            if points.len() < 2 {
+                continue;
+            }
+            // To its beginning without printing; the plastic pulled back
+            // when that is more than a hop.
+            let gap = at.map_or(f64::MAX, |here| away(here, points[0]));
+            if gap > 1e-6 {
+                if gap > 2.0 && !pulled_back && s.retract > 0.0 {
+                    let _ = writeln!(g, "G1 E-{:.3} F{:.0}", s.retract, s.retract_speed * 60.0);
+                    pulled_back = true;
+                }
+                let _ = writeln!(g, "G1 X{:.3} Y{:.3} F{:.0}", points[0][0], points[0][1], s.travel_speed * 60.0);
+                if gap < f64::MAX {
+                    seconds += gap / s.travel_speed;
+                }
+            }
+            if pulled_back {
+                let _ = writeln!(g, "G1 E{:.3} F{:.0}", s.retract, s.retract_speed * 60.0);
+                pulled_back = false;
+            }
+            if kind_now != Some(kind) {
+                let name = match kind {
+                    Kind::Skirt => "Skirt/Brim",
+                    Kind::Wall => "Perimeter",
+                    Kind::OuterWall => "External perimeter",
+                    Kind::Solid => "Solid infill",
+                    Kind::Infill => "Internal infill",
+                };
+                let _ = writeln!(g, ";TYPE:{name}\n;WIDTH:{:.3}", s.width);
+                kind_now = Some(kind);
+            }
+            let speed = if n == 0 {
+                s.first_speed
+            } else {
+                match kind {
+                    Kind::OuterWall => s.outer_wall_speed,
+                    Kind::Wall | Kind::Skirt => s.wall_speed,
+                    Kind::Solid | Kind::Infill => s.infill_speed,
+                }
+            };
+            let _ = writeln!(g, "G1 F{:.0}", speed * 60.0);
+            for pair in points.windows(2) {
+                let long = away(pair[0], pair[1]);
+                if long < 1e-6 {
+                    continue;
+                }
+                let e = long * per_mm;
+                let _ = writeln!(g, "G1 X{:.3} Y{:.3} E{:.5}", pair[1][0], pair[1][1], e);
+                filament += e;
+                seconds += long / speed;
+            }
+            at = points.last().copied();
+        }
+    }
+    if s.retract > 0.0 {
+        let _ = writeln!(g, "G1 E-{:.3} F{:.0}", s.retract, s.retract_speed * 60.0);
+    }
+    if s.end.trim().is_empty() {
+        let top = layers.last().map_or(0.0, |l| l.z);
+        let _ = write!(g, "M107\nG1 Z{:.3} F600\nM104 S0\nM140 S0\nM84\n", top + 10.0);
+    } else {
+        g.push_str(s.end.trim_end());
+        g.push('\n');
+    }
+    let _ = writeln!(g, "; filament used [mm] = {filament:.1}");
+    let _ = writeln!(g, "; estimated printing time (moves only) = {:.0}s", seconds);
+    Sliced { gcode: g, layers: layers.len(), filament_mm: filament, seconds }
+}

@@ -1,0 +1,174 @@
+//! A slicer of gcode-cad's own, in Rust: a solid of triangles in, G-code
+//! for a Klipper or Marlin printer out.
+//!
+//! What it does, layer by layer: cut the solid at the middle of the
+//! layer, walls along the outline, closed floors and roofs where the part
+//! begins or ends above or below, lines of infill in between, and a skirt
+//! around the first layer. What it does not do yet is listed in `NOT_YET`.
+
+mod fill;
+mod gcode;
+mod layers;
+
+pub use gcode::write;
+pub use layers::{cut, Layer};
+
+/// A point of a layer, in mm.
+pub type P = [f64; 2];
+/// Closed outlines: of each island its outside first, then its holes.
+pub type Shapes = Vec<Vec<Vec<P>>>;
+
+/// What this slicer leaves out for now, in plain words.
+pub const NOT_YET: &[&str] = &[
+    "supports under overhangs",
+    "slower, cooler lines over open air (bridges)",
+    "walls thinner than one line",
+    "a brim or a raft",
+    "seam placement, ironing, variable layer height",
+];
+
+/// How to print.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Settings {
+    /// Layer height in mm, and that of the first layer.
+    pub layer: f64,
+    pub first_layer: f64,
+    /// Width of a printed line in mm.
+    pub width: f64,
+    pub filament: f64,
+    /// How many walls, closed layers on top and below.
+    pub walls: usize,
+    pub top: usize,
+    pub bottom: usize,
+    /// Infill in percent.
+    pub infill: f64,
+    pub skirt: bool,
+    /// Speeds in mm/s.
+    pub wall_speed: f64,
+    pub outer_wall_speed: f64,
+    pub infill_speed: f64,
+    pub first_speed: f64,
+    pub travel_speed: f64,
+    /// Retraction in mm and mm/s.
+    pub retract: f64,
+    pub retract_speed: f64,
+    /// Temperatures in degrees.
+    pub nozzle: f64,
+    pub bed: f64,
+    /// More or less plastic than worked out (1 = as worked out).
+    pub flow: f64,
+    /// Where the middle of the part goes on the bed, in mm.
+    pub centre: P,
+    /// G-code before and after the print; empty: a plain, safe one.
+    pub start: String,
+    pub end: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            layer: 0.2,
+            first_layer: 0.2,
+            width: 0.44,
+            filament: 1.75,
+            walls: 3,
+            top: 5,
+            bottom: 4,
+            infill: 15.0,
+            skirt: true,
+            wall_speed: 60.0,
+            outer_wall_speed: 30.0,
+            infill_speed: 60.0,
+            first_speed: 20.0,
+            travel_speed: 150.0,
+            retract: 5.0,
+            retract_speed: 60.0,
+            nozzle: 210.0,
+            bed: 60.0,
+            flow: 1.0,
+            centre: [110.0, 110.0],
+            start: String::new(),
+            end: String::new(),
+        }
+    }
+}
+
+/// What a line is part of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Skirt,
+    Wall,
+    OuterWall,
+    Solid,
+    Infill,
+}
+
+/// A run of printed lines: the nozzle goes from point to point.
+#[derive(Clone, Debug)]
+pub struct Path {
+    pub kind: Kind,
+    pub points: Vec<P>,
+    /// It ends where it began.
+    pub closed: bool,
+}
+
+/// What came of slicing.
+pub struct Sliced {
+    pub gcode: String,
+    pub layers: usize,
+    /// Filament used in mm, and the time the moves take in seconds (no
+    /// speeding up or slowing down counted).
+    pub filament_mm: f64,
+    pub seconds: f64,
+}
+
+/// The triangles of a solid, each three corners in mm.
+pub type Triangle = [[f32; 3]; 3];
+
+/// Slice a solid. It is put with its underside on the bed and its middle
+/// at `settings.centre`.
+pub fn slice(triangles: &[Triangle], settings: &Settings) -> Result<Sliced, String> {
+    if triangles.is_empty() {
+        return Err("There is no part to slice.".to_string());
+    }
+    if settings.layer <= 0.01 || settings.width <= 0.05 {
+        return Err("The layer height and line width must be more than nothing.".to_string());
+    }
+    let layers = layers::plan(triangles, settings);
+    if layers.is_empty() {
+        return Err("The part is thinner than one layer.".to_string());
+    }
+    Ok(gcode::write(&layers, settings))
+}
+
+/// The triangles of a binary or text STL file.
+pub fn read_stl(bytes: &[u8]) -> Result<Vec<Triangle>, String> {
+    let binary = bytes.len() >= 84 && {
+        let n = u32::from_le_bytes([bytes[80], bytes[81], bytes[82], bytes[83]]) as usize;
+        bytes.len() == 84 + n * 50
+    };
+    if binary {
+        return Ok(bytes[84..]
+            .chunks_exact(50)
+            .map(|t| {
+                let f = |at: usize| f32::from_le_bytes([t[at], t[at + 1], t[at + 2], t[at + 3]]);
+                [0, 1, 2].map(|c| [0, 1, 2].map(|a| f(12 + c * 12 + a * 4)))
+            })
+            .collect());
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| "This is not an STL file.".to_string())?;
+    let mut corners = Vec::new();
+    for line in text.lines() {
+        if let Some(rest) = line.trim().strip_prefix("vertex") {
+            let v: Vec<f32> = rest.split_whitespace().filter_map(|n| n.parse().ok()).collect();
+            if v.len() != 3 {
+                return Err("This STL file has a broken corner.".to_string());
+            }
+            corners.push([v[0], v[1], v[2]]);
+        }
+    }
+    if corners.is_empty() || corners.len() % 3 != 0 {
+        return Err("This is not an STL file.".to_string());
+    }
+    Ok(corners.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect())
+}

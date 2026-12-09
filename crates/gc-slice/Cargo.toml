@@ -1,0 +1,8 @@
+[package]
+name = "gc-slice"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+i_overlay = "9"

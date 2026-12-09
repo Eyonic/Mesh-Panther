@@ -16,6 +16,8 @@ pub struct SliceSettings {
     pub nozzle: f32,
     pub bed: f32,
     pub supports: bool,
+    /// Sliced by gcode-cad's own slicer, not by PrusaSlicer.
+    pub own: bool,
 }
 
 impl Default for SliceSettings {
@@ -26,6 +28,7 @@ impl Default for SliceSettings {
             nozzle: 210.0,
             bed: 60.0,
             supports: false,
+            own: false,
         }
     }
 }
@@ -160,6 +163,7 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         nozzle: number("temperature", d.nozzle),
         bed: number("bed_temperature", d.bed),
         supports: profile_value(ini, "support_material") == Some("1"),
+        own: false,
     }
 }
 
@@ -190,6 +194,9 @@ pub fn slice(
     bed: Bed,
     tail: &str,
 ) -> Result<PathBuf, String> {
+    if s.own {
+        return slice_own(stl, out, s, bed, tail);
+    }
     static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let stl_path =
@@ -243,6 +250,48 @@ pub fn slice(
     gcode.push_str(tail);
     crate::document::write_atomically(out, gcode.as_bytes())
         .map_err(|e| format!("Could not save {}: {e}", out.display()))?;
+    Ok(out.to_path_buf())
+}
+
+/// The same with gcode-cad's own slicer. Speeds, widths and retraction
+/// come from the printer profile when there is one; the start and end
+/// G-code are plain ones of its own (the profile's are written in
+/// PrusaSlicer's own language).
+pub fn slice_own(stl: &[u8], out: &Path, s: SliceSettings, bed: Bed, tail: &str) -> Result<PathBuf, String> {
+    if s.supports {
+        return Err("gcode-cad's own slicer cannot make supports yet. Switch supports off, or switch its own slicer off.".to_string());
+    }
+    let triangles = gc_slice::read_stl(stl)?;
+    let ini = profile().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+    let number = |key: &str, or: f64| profile_value(&ini, key).and_then(first_number).map_or(or, |v| v as f64);
+    let base = gc_slice::Settings::default();
+    let centre = profile_centre(&ini).unwrap_or([(bed.min[0] + bed.max[0]) / 2.0, (bed.min[1] + bed.max[1]) / 2.0]);
+    let settings = gc_slice::Settings {
+        layer: s.layer as f64,
+        first_layer: s.layer as f64,
+        infill: s.infill as f64,
+        nozzle: s.nozzle as f64,
+        bed: s.bed as f64,
+        width: number("extrusion_width", base.width).clamp(0.2, 1.2),
+        filament: number("filament_diameter", base.filament).clamp(1.0, 3.5),
+        walls: number("perimeters", 3.0).clamp(1.0, 10.0) as usize,
+        top: number("top_solid_layers", 5.0).clamp(0.0, 30.0) as usize,
+        bottom: number("bottom_solid_layers", 4.0).clamp(0.0, 30.0) as usize,
+        wall_speed: number("perimeter_speed", base.wall_speed).clamp(5.0, 500.0),
+        outer_wall_speed: number("external_perimeter_speed", base.outer_wall_speed).clamp(5.0, 500.0),
+        infill_speed: number("infill_speed", base.infill_speed).clamp(5.0, 500.0),
+        first_speed: number("first_layer_speed", base.first_speed).clamp(5.0, 200.0),
+        travel_speed: number("travel_speed", base.travel_speed).clamp(10.0, 1000.0),
+        retract: number("retract_length", base.retract).clamp(0.0, 10.0),
+        retract_speed: number("retract_speed", base.retract_speed).clamp(5.0, 200.0),
+        flow: number("extrusion_multiplier", 1.0).clamp(0.5, 1.5),
+        centre: [centre[0] as f64, centre[1] as f64],
+        ..base
+    };
+    let sliced = gc_slice::slice(&triangles, &settings)?;
+    let mut gcode = sliced.gcode;
+    gcode.push_str(tail);
+    crate::document::write_atomically(out, gcode.as_bytes()).map_err(|e| format!("Could not save {}: {e}", out.display()))?;
     Ok(out.to_path_buf())
 }
 
@@ -335,6 +384,9 @@ pub fn settings_ui(
             ui.end_row();
         });
     ui.checkbox(&mut s.supports, "Supports (for overhanging parts)");
+    ui.checkbox(&mut s.own, "Use gcode-cad's own slicer (new)").on_hover_text(
+        "Slices inside gcode-cad, without PrusaSlicer. New and not yet proven on a real print: walls, closed top and bottom, infill and a skirt. No supports or bridges yet; it uses a plain start and end G-code of its own.",
+    );
     if overhang > 15.0 && !s.supports {
         ui.colored_label(
             ui.visuals().warn_fg_color,
@@ -363,5 +415,31 @@ mod tests {
         assert_eq!((s.layer, s.infill, s.nozzle, s.bed, s.supports), (0.28, 15.0, 205.0, 60.0, false));
         assert!(profile_from_gcode(b"G28\nG1 X5\n").is_none());
         assert!(profile_from_gcode(b"; prusaslicer_config = begin\n; layer_height = 0.2\n").is_none());
+    }
+
+    #[test]
+    fn its_own_slicer_writes_a_part_with_its_design_at_the_end() {
+        // A 10 mm block as a text STL.
+        let c = |i: usize| [(i & 1) as f32 * 10.0, (i >> 1 & 1) as f32 * 10.0, (i >> 2 & 1) as f32 * 10.0];
+        let mut stl = String::from("solid block\n");
+        for f in [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]] {
+            for t in [[f[0], f[1], f[2]], [f[0], f[2], f[3]]] {
+                stl.push_str("facet normal 0 0 0\nouter loop\n");
+                for v in t {
+                    stl.push_str(&format!("vertex {} {} {}\n", c(v)[0], c(v)[1], c(v)[2]));
+                }
+                stl.push_str("endloop\nendfacet\n");
+            }
+        }
+        let out = std::env::temp_dir().join(format!("gcode-cad-own-{}.gcode", std::process::id()));
+        let s = SliceSettings { own: true, ..SliceSettings::default() };
+        slice_own(stl.as_bytes(), &out, s, Bed::default(), "; the design\n").unwrap();
+        let text = std::fs::read_to_string(&out).unwrap();
+        let _ = std::fs::remove_file(&out);
+        assert_eq!(text.matches(";LAYER_CHANGE").count(), 50);
+        assert!(text.contains(";TYPE:External perimeter") && text.ends_with("; the design\n"));
+        // Supports are refused, not left out in silence.
+        let s = SliceSettings { own: true, supports: true, ..SliceSettings::default() };
+        assert!(slice_own(stl.as_bytes(), &out, s, Bed::default(), "").is_err());
     }
 }

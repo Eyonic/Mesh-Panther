@@ -1,0 +1,249 @@
+//! From triangles to layers: the outline of the solid at each height, and
+//! what is printed inside it.
+
+use crate::{fill, Kind, Path, Settings, Shapes, Triangle, P};
+use i_overlay::core::fill_rule::FillRule;
+use i_overlay::core::overlay_rule::OverlayRule;
+use i_overlay::float::simplify::SimplifyShape;
+use i_overlay::float::single::SingleFloatOverlay;
+use i_overlay::mesh::float::outline::offset::OutlineOffset;
+use i_overlay::mesh::float::style::{LineJoin, OutlineStyle};
+use std::collections::HashMap;
+
+/// One layer: its height above the bed, how thick it is, and its lines in
+/// the order they are printed.
+pub struct Layer {
+    pub z: f64,
+    pub height: f64,
+    pub paths: Vec<Path>,
+}
+
+/// The outline of the solid where a level plane at `z` cuts it.
+pub fn cut(triangles: &[Triangle], z: f32) -> Shapes {
+    // Each triangle the plane goes through gives one piece of line, with
+    // the solid on its left. A corner exactly on the plane counts as above.
+    let mut next: HashMap<[u32; 2], Vec<(P, [u32; 2])>> = HashMap::new();
+    let key = |p: [f32; 2]| [p[0].to_bits(), p[1].to_bits()];
+    for t in triangles {
+        let above = [t[0][2] >= z, t[1][2] >= z, t[2][2] >= z];
+        if above[0] == above[1] && above[1] == above[2] {
+            continue;
+        }
+        let mut ends = [[0.0f32; 2]; 2];
+        let mut n = 0;
+        for e in 0..3 {
+            let (a, b) = (e, (e + 1) % 3);
+            if above[a] == above[b] {
+                continue;
+            }
+            // (Always worked out from the lower corner, so the same edge
+            // gives the very same point in both triangles it is part of.)
+            let (lo, hi) = if above[a] { (t[b], t[a]) } else { (t[a], t[b]) };
+            let k = (z - lo[2]) / (hi[2] - lo[2]);
+            ends[n] = [lo[0] + (hi[0] - lo[0]) * k, lo[1] + (hi[1] - lo[1]) * k];
+            n += 1;
+        }
+        if n != 2 || ends[0] == ends[1] {
+            continue;
+        }
+        let (u, v) = (
+            [t[1][0] - t[0][0], t[1][1] - t[0][1], t[1][2] - t[0][2]],
+            [t[2][0] - t[0][0], t[2][1] - t[0][1], t[2][2] - t[0][2]],
+        );
+        let normal = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2]];
+        let along = [ends[1][0] - ends[0][0], ends[1][1] - ends[0][1]];
+        if along[0] * -normal[1] + along[1] * normal[0] < 0.0 {
+            ends.swap(0, 1);
+        }
+        next.entry(key(ends[0])).or_default().push(([ends[1][0] as f64, ends[1][1] as f64], key(ends[1])));
+    }
+    // Follow the pieces from end to end until each is back where it began.
+    let mut loops: Vec<Vec<P>> = Vec::new();
+    let starts: Vec<[u32; 2]> = next.keys().copied().collect();
+    for start in starts {
+        while let Some((mut at, mut at_key)) = next.get_mut(&start).and_then(|v| v.pop()) {
+            let mut points = vec![at];
+            while at_key != start {
+                let Some(step) = next.get_mut(&at_key).and_then(|v| v.pop()) else {
+                    break;
+                };
+                (at, at_key) = step;
+                points.push(at);
+            }
+            if at_key == start && points.len() >= 3 {
+                loops.push(points);
+            }
+        }
+    }
+    let loops: Vec<Vec<P>> = loops.into_iter().map(|l| fewer(&l, 0.01)).filter(|l| l.len() >= 3).collect();
+    loops.simplify_shape(FillRule::EvenOdd)
+}
+
+/// A closed outline with the points left out that lie within `slack` mm
+/// of the line between their neighbours that stay.
+pub fn fewer(points: &[P], slack: f64) -> Vec<P> {
+    if points.len() < 5 {
+        return points.to_vec();
+    }
+    // From the point furthest from the first, so both halves are open runs.
+    let far = (0..points.len())
+        .max_by(|&a, &b| {
+            let d = |i: usize| (points[i][0] - points[0][0]).powi(2) + (points[i][1] - points[0][1]).powi(2);
+            d(a).total_cmp(&d(b))
+        })
+        .unwrap_or(0);
+    let mut keep = vec![false; points.len() + 1];
+    let ring: Vec<P> = points.iter().copied().chain([points[0]]).collect();
+    (keep[0], keep[far], keep[points.len()]) = (true, true, true);
+    let mut todo = vec![(0, far), (far, points.len())];
+    while let Some((a, b)) = todo.pop() {
+        let (pa, pb) = (ring[a], ring[b]);
+        let (dx, dy) = (pb[0] - pa[0], pb[1] - pa[1]);
+        let long = (dx * dx + dy * dy).sqrt().max(1e-12);
+        let worst = (a + 1..b)
+            .map(|i| {
+                let off = if long < 1e-9 {
+                    ((ring[i][0] - pa[0]).powi(2) + (ring[i][1] - pa[1]).powi(2)).sqrt()
+                } else {
+                    ((ring[i][0] - pa[0]) * dy - (ring[i][1] - pa[1]) * dx).abs() / long
+                };
+                (i, off)
+            })
+            .max_by(|x, y| x.1.total_cmp(&y.1));
+        if let Some((i, off)) = worst.filter(|w| w.1 > slack) {
+            let _ = off;
+            keep[i] = true;
+            todo.push((a, i));
+            todo.push((i, b));
+        }
+    }
+    (0..points.len()).filter(|&i| keep[i]).map(|i| points[i]).collect()
+}
+
+/// A shape made `by` mm bigger all round (smaller when negative), with
+/// round corners.
+pub fn grown(shapes: &Shapes, by: f64) -> Shapes {
+    if shapes.is_empty() {
+        return Shapes::new();
+    }
+    let style = OutlineStyle::new(by).line_join(LineJoin::Round(0.2));
+    shapes.outline(&style).into_iter().map(|shape| shape.into_iter().map(|c| fewer(&c, 0.005)).filter(|c| c.len() >= 3).collect()).collect()
+}
+
+fn both(a: &Shapes, b: &Shapes) -> Shapes {
+    if a.is_empty() || b.is_empty() {
+        return Shapes::new();
+    }
+    a.overlay(b, OverlayRule::Intersect, FillRule::EvenOdd)
+}
+
+fn without(a: &Shapes, b: &Shapes) -> Shapes {
+    if a.is_empty() || b.is_empty() {
+        return a.clone();
+    }
+    a.overlay(b, OverlayRule::Difference, FillRule::EvenOdd)
+}
+
+fn area(shapes: &Shapes) -> f64 {
+    shapes
+        .iter()
+        .flatten()
+        .map(|c| (0..c.len()).map(|i| c[i][0] * c[(i + 1) % c.len()][1] - c[(i + 1) % c.len()][0] * c[i][1]).sum::<f64>() / 2.0)
+        .sum::<f64>()
+        .abs()
+}
+
+/// Every layer of a solid with its lines.
+pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
+    // Underside on the bed, middle at the asked place.
+    let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+    for p in triangles.iter().flatten() {
+        for a in 0..3 {
+            lo[a] = lo[a].min(p[a]);
+            hi[a] = hi[a].max(p[a]);
+        }
+    }
+    let shift = [
+        s.centre[0] as f32 - (lo[0] + hi[0]) / 2.0,
+        s.centre[1] as f32 - (lo[1] + hi[1]) / 2.0,
+        -lo[2],
+    ];
+    let placed: Vec<Triangle> = triangles.iter().map(|t| t.map(|p| [p[0] + shift[0], p[1] + shift[1], p[2] + shift[2]])).collect();
+    let tall = (hi[2] - lo[2]) as f64;
+
+    let mut heights = Vec::new();
+    let (mut z, mut h) = (s.first_layer, s.first_layer);
+    while z <= tall + h * 0.5 {
+        heights.push((z, h));
+        h = s.layer;
+        z += h;
+    }
+    // (Triangles sorted by where they begin, so a layer only looks at
+    // those near it.)
+    let outlines: Vec<Shapes> = heights.iter().map(|(z, h)| cut(&placed, (z - h / 2.0) as f32)).collect();
+
+    let w = s.width;
+    // Lines lie a little closer than they are wide, so their round sides
+    // press into each other and leave no gaps.
+    let room_of = |h: f64| w - h * (1.0 - std::f64::consts::FRAC_PI_4);
+    // The room inside the walls, with the infill a quarter line into them.
+    let inner: Vec<Shapes> = outlines
+        .iter()
+        .zip(&heights)
+        .map(|(o, (_, h))| grown(o, -(w / 2.0 + (s.walls as f64 - 0.25) * room_of(*h))))
+        .collect();
+    let n = outlines.len();
+    let mut layers = Vec::with_capacity(n);
+    for i in 0..n {
+        let mut paths = Vec::new();
+        let sp = room_of(heights[i].1);
+        if i == 0 && s.skirt {
+            for shape in grown(&outlines[0], 6.0) {
+                if let Some(outside) = shape.first() {
+                    paths.push(Path { kind: Kind::Skirt, points: outside.clone(), closed: true });
+                }
+            }
+        }
+        // Walls, the inner ones first and the one that shows last.
+        for k in (0..s.walls).rev() {
+            let kind = if k == 0 { Kind::OuterWall } else { Kind::Wall };
+            for contour in grown(&outlines[i], -(w / 2.0 + k as f64 * sp)).into_iter().flatten() {
+                if contour.len() >= 3 {
+                    paths.push(Path { kind, points: contour, closed: true });
+                }
+            }
+        }
+        // What has part above and below for enough layers stays open
+        // inside; the rest is closed.
+        let mut open = inner[i].clone();
+        for j in i.saturating_sub(s.bottom)..=(i + s.top).min(n - 1) {
+            if j != i {
+                open = both(&open, &outlines[j]);
+            }
+        }
+        if i < s.bottom || i + s.top >= n {
+            open.clear();
+        }
+        let mut solid = without(&inner[i], &open);
+        // (A sliver of closed layer is not worth its lines; a closed patch
+        // reaches a little under the open part beside it, to rest on.)
+        if area(&solid) < w * w * 2.0 {
+            solid.clear();
+        } else if !open.is_empty() {
+            solid = both(&grown(&solid, w * 1.5), &inner[i]);
+            open = without(&inner[i], &solid);
+        }
+        let angle = if i % 2 == 0 { 45.0f64 } else { 135.0 }.to_radians();
+        for points in fill::lines(&solid, sp, angle) {
+            paths.push(Path { kind: Kind::Solid, points, closed: false });
+        }
+        if s.infill > 0.5 {
+            let room = sp / (s.infill / 100.0).min(1.0);
+            for points in fill::lines(&open, room, angle) {
+                paths.push(Path { kind: Kind::Infill, points, closed: false });
+            }
+        }
+        layers.push(Layer { z: heights[i].0, height: heights[i].1, paths });
+    }
+    layers
+}

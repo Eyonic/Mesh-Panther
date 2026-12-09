@@ -572,3 +572,22 @@ right-click: sharp again), or type the roundness in the panel.
 
 ![Corner rings and the resize box](docs/img/corner-handles.png)
 
+
+## A slicer of its own (new)
+
+Under the print settings, "Use gcode-cad's own slicer" slices inside
+gcode-cad, without PrusaSlicer. It is written in Rust for gcode-cad
+(`crates/gc-slice`), with OrcaSlicer as the measure of what a slicer
+should be able to do; none of OrcaSlicer's code is in it.
+
+What it does: walls, closed layers on top and below, straight-line infill,
+a skirt, retraction on longer hops, speeds and line width from your
+printer profile, a plain start and end G-code of its own.
+
+What it does not do yet: supports, bridges (slower, cooler lines over
+open air), walls thinner than one line, brim or raft, seam placement,
+other infill patterns, ironing, the start G-code of your profile. It has
+not been proven on a real print yet, so PrusaSlicer stays the standard.
+
+Try it from a terminal: `cargo run --release -p gc-slice --example slice
+part.stl part.gcode`.
