@@ -58,6 +58,9 @@ pub struct Settings {
     pub brim: f64,
     /// Supports under what hangs in the air.
     pub supports: bool,
+    /// How far a bridge may reach from side to side without supports
+    /// under it, in mm.
+    pub bridge_span: f64,
     /// The hole of the nozzle in mm.
     pub nozzle_hole: f64,
     /// Speed over open air in mm/s.
@@ -111,6 +114,7 @@ impl Default for Settings {
             seam_nearest: false,
             brim: 0.0,
             supports: false,
+            bridge_span: 60.0,
             nozzle_hole: 0.4,
             bridge_speed: 25.0,
             iron: false,

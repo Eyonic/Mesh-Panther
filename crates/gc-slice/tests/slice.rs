@@ -125,7 +125,7 @@ fn the_plate_between_two_legs_is_bridged_across() {
 fn supports_stand_under_the_plate_and_clear_of_the_legs() {
     let plain = slice(&table(), &Settings::default()).unwrap();
     assert!(!plain.gcode.contains(";TYPE:Support material"));
-    let sliced = slice(&table(), &Settings { supports: true, ..Settings::default() }).unwrap();
+    let sliced = slice(&table(), &Settings { supports: true, bridge_span: 0.0, ..Settings::default() }).unwrap();
     // The table stands with its middle at 110,110: the gap between the
     // legs runs from 98 to 122.
     for layer in [0, 20, 47] {
@@ -238,7 +238,7 @@ fn a_wall_that_hangs_out_is_printed_slowly() {
 
 #[test]
 fn a_support_ends_in_a_close_roof() {
-    let sliced = slice(&table(), &Settings { supports: true, ..Settings::default() }).unwrap();
+    let sliced = slice(&table(), &Settings { supports: true, bridge_span: 0.0, ..Settings::default() }).unwrap();
     let count = |layer: usize| printed(layer_of(&sliced.gcode, layer), "Support material").iter().filter(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]) > 5.0).count();
     // The last layer of the supports (layer 48) has far more lines.
     assert!(count(48) > count(40) * 2, "{} lines in the roof, {} below it", count(48), count(40));
@@ -325,4 +325,13 @@ fn two_blocks_that_run_through_each_other_are_one_solid() {
     assert_eq!(shapes.len(), 1);
     assert_eq!(shapes[0].len(), 1);
     assert!((area(&shapes).abs() - 300.0).abs() < 1e-6, "{}", area(&shapes));
+}
+
+#[test]
+fn a_short_bridge_gets_no_supports() {
+    // The plate of the table reaches 24 mm from leg to leg: laid as a
+    // bridge, with nothing built under it.
+    let sliced = slice(&table(), &Settings { supports: true, ..Settings::default() }).unwrap();
+    assert!(!sliced.gcode.contains(";TYPE:Support material"));
+    assert!(sliced.gcode.contains(";TYPE:Bridge infill"));
 }

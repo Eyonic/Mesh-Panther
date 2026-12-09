@@ -586,6 +586,17 @@ What it does:
   a wall hangs out over the layer below;
 - one line down the middle where the part, or the room between two
   walls, is too thin for a wall on each side;
+- a closed ring inside the walls where the outside slopes, so the skin
+  of the part is nowhere thin
+- crossing infill (squares, triangles) joined along the walls, small
+  closed patches filled with rings
+- bodies in one file that run through each other printed as one solid
+- supports only where a bridge cannot carry: a span up to 60 mm from
+  side to side is laid as a bridge with nothing under it
+- the seam, the height of the skirt and the infill shape taken from the
+  printer profile
+- a part bigger than the bed or taller than the printer is refused,
+  with the sizes in the message
 - finer layers where the outside slopes or curves, if you tick
   "Finer layers on slopes"
 - closed layers on top and below, and the top smoothed once more on

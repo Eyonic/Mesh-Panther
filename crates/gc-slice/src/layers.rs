@@ -282,6 +282,16 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         for i in (0..n.saturating_sub(2)).rev() {
             let h = heights[i + 2].1;
             let hangs = opened(&without(&outlines[i + 2], &grown(&outlines[i + 1], h)), w);
+            // (What can be laid as a bridge from one side to the other
+            // needs nothing under it, up to a span.)
+            let hangs: Shapes = hangs
+                .into_iter()
+                .filter(|piece| {
+                    let piece = both(&grown(&vec![piece.clone()], w * 3.0), &outlines[i + 2]);
+                    let (held, longest) = bridged(&piece, &outlines[i + 1]);
+                    !(held >= 0.85 && longest <= s.bridge_span)
+                })
+                .collect();
             let hangs = if area(&hangs) > 4.0 { grown(&hangs, w) } else { Shapes::new() };
             carried = without(&either(&carried, &hangs), &grown(&outlines[i], 0.8));
             carried = opened(&carried, w * 0.6);
@@ -677,4 +687,28 @@ fn fewer_open(points: &[P], slack: f64) -> Vec<P> {
 fn crossed(shapes: &Shapes, room: f64, angles: &[f64]) -> Vec<Vec<P>> {
     let pieces = angles.iter().flat_map(|a| fill::apart(shapes, room, a.to_radians())).collect();
     fill::chained(shapes, pieces, room * 1.5)
+}
+
+/// Laid as lines the best way across: how much of their length rests on
+/// the layer below at both ends, and how long the longest of them is.
+fn bridged(piece: &Shapes, below: &Shapes) -> (f64, f64) {
+    let mut best = (0.0, 0.0);
+    for k in 0..12 {
+        let (mut held, mut all, mut longest) = (0.0, 0.0, 0.0f64);
+        for run in fill::apart(piece, 1.5, (k as f64 * 15.0).to_radians()) {
+            for l in run.chunks_exact(2) {
+                let long = dist(l[0], l[1]);
+                all += long;
+                if fill::inside(below, l[0]) && fill::inside(below, l[1]) {
+                    held += long;
+                    longest = longest.max(long);
+                }
+            }
+        }
+        let part = if all > 0.0 { held / all } else { 0.0 };
+        if part > best.0 {
+            best = (part, longest);
+        }
+    }
+    best
 }
