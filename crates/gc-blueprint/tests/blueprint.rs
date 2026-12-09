@@ -721,6 +721,13 @@ fn another_part_is_placed_and_what_runs_into_this_one_is_measured() {
     let top = open.iter().flatten().map(|p| p[2]).fold(f32::MIN, f32::max);
     let back = open.iter().flatten().map(|p| p[1]).fold(f32::MIN, f32::max);
     assert!((top - 20.0).abs() < 0.6 && (back - 26.0).abs() < 0.6, "{top} {back}");
+    // An arm on an arm: the second rides on the first. When the first
+    // slides 10 mm up, the second is 10 mm higher too.
+    let first = Other { slide: [0.0, 0.0, 10.0], pose: 1.0, ..Other::new(String::new(), [0.0; 3]) };
+    let second = Other { rides: 1, ..Other::new(String::new(), [0.0, 0.0, 6.0]) };
+    let carried = fit::placed_among(&lid, 1, &[first, second]);
+    let low = carried.iter().flatten().map(|p| p[2]).fold(f32::MAX, f32::min);
+    assert!((low - 16.0).abs() < 0.01, "{low}");
     // Tipped a quarter turn to the right, what was its height is its width.
     let tipped = fit::placed(&lid, &Other { tip: [0.0, 90.0], ..Other::new(String::new(), [0.0; 3]) });
     let wide = tipped.iter().flatten().map(|p| p[0]).fold(f32::MIN, f32::max);

@@ -402,6 +402,10 @@ pub struct Session {
     pub fit_open: bool,
     /// Lettering being typed: the drawing and the place it begins.
     text_at: Option<(View, [f32; 2])>,
+    /// The font file chosen for lettering (empty: the usual one), and the
+    /// fonts found on this computer once they were looked for.
+    text_font: String,
+    fonts: Option<Vec<(String, String)>>,
     /// What is typed, how high its capitals are (mm), and sunk or raised.
     text_draft: (String, f32, bool),
     /// A corner (0) or handle end (1, -1) of a pen-drawn shape being pulled.
@@ -476,6 +480,8 @@ impl Session {
             pen_face: None,
             text_at: None,
             text_draft: (String::new(), 8.0, false),
+            text_font: String::new(),
+            fonts: None,
             others: Vec::new(),
             clash: Vec::new(),
             touch: None,
@@ -1746,9 +1752,36 @@ fn curve_fit(nodes: &[[f32; 4]], outline: &[[f32; 2]], closed: bool) -> Option<V
         .then_some(nodes)
 }
 
+/// The font files on this computer, by name, for the lettering window.
+fn fonts_here() -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    let mut folders = vec![std::path::PathBuf::from("/usr/share/fonts"), std::path::PathBuf::from("/usr/local/share/fonts")];
+    if let Some(home) = std::env::var_os("HOME") {
+        folders.push(Path::new(&home).join(".local/share/fonts"));
+        folders.push(Path::new(&home).join(".fonts"));
+    }
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ttf") || e.eq_ignore_ascii_case("otf")) {
+                let name = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                found.push((name, path.to_string_lossy().into_owned()));
+            }
+        }
+    }
+    found.sort();
+    found.dedup_by(|a, b| a.0 == b.0);
+    found
+}
+
 /// The font lettering is made from: a bold one of the computer's when
 /// there is one (thick strokes print well), else the app's own.
-fn lettering_font() -> Vec<u8> {
+fn lettering_font(chosen: &str) -> Vec<u8> {
+    if let Some(bytes) = Some(chosen).filter(|c| !c.is_empty()).and_then(|c| std::fs::read(c).ok()) {
+        return bytes;
+    }
     [
         "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
@@ -2324,7 +2357,7 @@ impl App {
         session.clash.clear();
         if !session.bp.with.is_empty() {
             let own: Vec<[[f32; 3]; 3]> = (0..mesh.triangles.len()).map(|t| mesh.corners(t)).collect();
-            for other in &session.bp.with {
+            for (index, other) in session.bp.with.iter().enumerate() {
                 if !session.others.iter().any(|o| o.0 == other.file) {
                     let solid = gc_blueprint::fit::load(Path::new(&other.file));
                     session.others.push((other.file.clone(), solid));
@@ -2333,7 +2366,7 @@ impl App {
                     session.clash.push(None);
                     continue;
                 };
-                let placed = gc_blueprint::fit::placed(solid, other);
+                let placed = gc_blueprint::fit::placed_among(solid, index, &session.bp.with);
                 session.clash.push(Some(gc_blueprint::fit::overlap(&own, &placed)));
                 for t in placed {
                     let [a, b, c] = t.map(glam::Vec3::from);
@@ -2399,6 +2432,17 @@ impl App {
                 ui.selectable_value(&mut session.text_draft.2, true, "sunk in");
             });
             ui.horizontal(|ui| {
+                ui.label("Font");
+                let fonts = session.fonts.get_or_insert_with(fonts_here);
+                let shown = fonts.iter().find(|f| f.1 == session.text_font).map_or("the usual bold one", |f| f.0.as_str()).to_string();
+                egui::ComboBox::from_id_salt("lettering font").selected_text(shown).width(200.0).show_ui(ui, |ui| {
+                    ui.selectable_value(&mut session.text_font, String::new(), "the usual bold one");
+                    for (name, path) in fonts.iter() {
+                        ui.selectable_value(&mut session.text_font, path.clone(), name);
+                    }
+                });
+            });
+            ui.horizontal(|ui| {
                 add |= ui.add_enabled(!session.text_draft.0.trim().is_empty(), egui::Button::new("Add")).clicked();
                 ui.label("Letters under about 5 mm high print poorly.");
             });
@@ -2412,7 +2456,8 @@ impl App {
             return;
         }
         let (words, high, sunk) = session.text_draft.clone();
-        let made = gc_blueprint::text::outline(words.trim(), &lettering_font());
+        let font = session.text_font.clone();
+        let made = gc_blueprint::text::outline(words.trim(), &lettering_font(&font));
         let Some((letters, room)) = made else {
             self.error = Some("These letters could not be drawn.".into());
             return;
@@ -2440,7 +2485,7 @@ impl App {
             pin: false,
             start: 0.0,
             slant: 0.0,
-            more: gc_blueprint::More { words: words.trim().to_string(), ..Default::default() },
+            more: gc_blueprint::More { words: words.trim().to_string(), font, ..Default::default() },
             view: Some(view),
         });
         session.outline = loop_of_detail(&session.bp, session.bp.details.len() - 1);
@@ -2476,6 +2521,10 @@ impl App {
             })
             .collect();
         let rounds = top_rounds(&session.bp);
+        let names: Vec<String> = with
+            .iter()
+            .map(|o| Path::new(&o.file).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
+            .collect();
         egui::Window::new("Fits with")
             .open(&mut open)
             .resizable(false)
@@ -2568,6 +2617,23 @@ impl App {
                         });
                     }
                     // How it moves, and a try of the whole way.
+                    if names.len() > 1 {
+                        ui.horizontal(|ui| {
+                            ui.label("Rides on");
+                            let shown = match other.rides as usize {
+                                0 => "nothing".to_string(),
+                                n => names.get(n - 1).cloned().unwrap_or_default(),
+                            };
+                            egui::ComboBox::from_id_salt(("rides", i)).selected_text(shown).show_ui(ui, |ui| {
+                                ui.selectable_value(&mut other.rides, 0, "nothing");
+                                for (n, name) in names.iter().enumerate().filter(|(n, _)| *n != i) {
+                                    ui.selectable_value(&mut other.rides, n as u32 + 1, format!("{}: {name}", n + 1));
+                                }
+                            })
+                            .response
+                            .on_hover_text("Another of these parts that carries this one: when that one slides or swings, this one goes with it. An arm on an arm, a knob on a drawer.");
+                        });
+                    }
                     if let Some(room) = rooms[i] {
                         ui.horizontal_wrapped(|ui| {
                             ui.label("Slides");
@@ -2660,6 +2726,14 @@ impl App {
             });
         if let Some(i) = remove {
             with.remove(i);
+            // (What rode on it rides on nothing; the numbers after it move up.)
+            for other in &mut with {
+                other.rides = match (other.rides as usize).cmp(&(i + 1)) {
+                    std::cmp::Ordering::Equal => 0,
+                    std::cmp::Ordering::Greater => other.rides - 1,
+                    std::cmp::Ordering::Less => other.rides,
+                };
+            }
         }
         if let Some(i) = try_travel {
             let own: Vec<[[f32; 3]; 3]> = (0..session.mesh.triangles.len()).map(|t| session.mesh.corners(t)).collect();
@@ -2722,7 +2796,7 @@ impl App {
                     let origin = part_offset(session, &bed);
                     let solid = session.others.iter().find(|o| o.0 == other.file).and_then(|o| o.1.as_ref().ok());
                     let mut nearest: Option<(f32, usize, f32, f32)> = None;
-                    for (index, t) in solid.map(|s| gc_blueprint::fit::placed(s, &other)).unwrap_or_default().into_iter().enumerate() {
+                    for (index, t) in solid.map(|s| gc_blueprint::fit::placed_among(s, which, &session.bp.with)).unwrap_or_default().into_iter().enumerate() {
                         let [a, b, c] = t.map(|p| glam::Vec3::from(p) + origin);
                         let (ab, ac) = (b - a, c - a);
                         let p = toward.cross(ac);
@@ -4245,8 +4319,9 @@ impl App {
                     }
                     if let Some((i, words)) = retype {
                         // The new text where the old was, its letters as high.
-                        let old = gc_blueprint::text::outline(session.bp.details[i].more.words.trim(), &lettering_font());
-                        let new = gc_blueprint::text::outline(words.trim(), &lettering_font());
+                        let font = lettering_font(&session.bp.details[i].more.font);
+                        let old = gc_blueprint::text::outline(session.bp.details[i].more.words.trim(), &font);
+                        let new = gc_blueprint::text::outline(words.trim(), &font);
                         if let (Some((_, was)), Some((letters, room))) = (old, new) {
                             let size = session.bp.view_size(session.bp.face_of(&session.bp.details[i]));
                             let (lo, hi) = gc_blueprint::tidy::box_mm(&session.bp.details[i].outline, size);
@@ -5819,10 +5894,10 @@ impl App {
         let corner_lists: Vec<Option<Vec<gc_blueprint::corners::Node>>> = shape_now
             .loops
             .iter()
-            .map(|o| {
-                gc_blueprint::tidy::as_circle(o, size)
-                    .is_none()
-                    .then(|| gc_blueprint::corners::nodes(o, size))
+            .enumerate()
+            .map(|(l, o)| {
+                let _ = l;
+                gc_blueprint::tidy::as_circle(o, size).is_none().then(|| gc_blueprint::corners::nodes(o, size))
             })
             .collect();
         let mm_screen = |m: [f32; 2]| to_screen([m[0] / size[0], m[1] / size[1]]);
@@ -6034,7 +6109,7 @@ impl App {
         let lettered: Vec<bool> = (0..shape_now.loops.len())
             .map(|l| detail_at(&session.bp, view, l).is_some_and(|d| !session.bp.details[d].more.words.is_empty()))
             .collect();
-        let hover_handle = pointer.and_then(|p| nearest_handle(&shape_now, p)).filter(|h| !lettered[h.0]);
+        let hover_handle = pointer.and_then(|p| nearest_handle(&shape_now, p)).filter(|h| !lettered[h.0] || h.1 >= BOX);
         let hover_edge = if hover_handle.is_none() {
             pointer.and_then(|p| nearest_edge(&shape_now, p)).filter(|e| !lettered[e.0])
         } else {
@@ -6668,7 +6743,12 @@ impl App {
                 painter.add(egui::Shape::closed_line(points.clone(), stroke));
             }
             let mut shown_handles: Vec<bool> = Vec::new();
-            let nodes_here = gc_blueprint::corners::nodes(outline, size);
+            // (Lettering is kept whole: no corners to pull.)
+            let nodes_here = if lettered.get(l).copied().unwrap_or(false) {
+                Vec::new()
+            } else {
+                gc_blueprint::corners::nodes(outline, size)
+            };
             let round_here = gc_blueprint::corners::any_round(&nodes_here);
             let now_active = session.outline.filter(|o| o.0 == view).map(|o| o.1);
             if round_here && (l == 0 || chosen) {

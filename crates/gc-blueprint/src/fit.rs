@@ -43,26 +43,48 @@ pub fn placed(mesh: &Mesh, other: &Other) -> Vec<Triangle> {
             p[k] += other.at[k] - low[k];
         }
     }
-    // Along its slide and round its hinge, as far as it is shown.
-    if other.pose != 0.0 && other.moves() {
-        let (sin, cos) = (other.swing * other.pose).to_radians().sin_cos();
-        // (The two directions the hinge turns into each other; opening
-        // lifts the front of a lid hinged at the back.)
-        let (u, v) = match other.hinge {
-            1 => (2, 1),
-            2 => (2, 0),
-            _ => (0, 1),
-        };
-        for p in triangles.iter_mut().flatten() {
-            if other.hinge != 0 {
-                let (a, b) = (p[u] - other.pivot[u], p[v] - other.pivot[v]);
-                p[u] = other.pivot[u] + a * cos - b * sin;
-                p[v] = other.pivot[v] + a * sin + b * cos;
-            }
-            for k in 0..3 {
-                p[k] += other.slide[k] * other.pose;
-            }
+    carry(&mut triangles, other);
+    triangles
+}
+
+/// Take triangles along a part's slide and round its hinge, as far as
+/// that part is shown.
+fn carry(triangles: &mut [Triangle], other: &Other) {
+    if other.pose == 0.0 || !other.moves() {
+        return;
+    }
+    let (sin, cos) = (other.swing * other.pose).to_radians().sin_cos();
+    // (The two directions the hinge turns into each other; opening
+    // lifts the front of a lid hinged at the back.)
+    let (u, v) = match other.hinge {
+        1 => (2, 1),
+        2 => (2, 0),
+        _ => (0, 1),
+    };
+    for p in triangles.iter_mut().flatten() {
+        if other.hinge != 0 {
+            let (a, b) = (p[u] - other.pivot[u], p[v] - other.pivot[v]);
+            p[u] = other.pivot[u] + a * cos - b * sin;
+            p[v] = other.pivot[v] + a * sin + b * cos;
         }
+        for k in 0..3 {
+            p[k] += other.slide[k] * other.pose;
+        }
+    }
+}
+
+/// One of the parts shown where it is, carried along by the part it
+/// rides on (and the one that rides on, and so on).
+pub fn placed_among(mesh: &Mesh, index: usize, all: &[Other]) -> Vec<Triangle> {
+    let mut triangles = placed(mesh, &all[index]);
+    let mut at = index;
+    for _ in 0..all.len() {
+        let on = all[at].rides as usize;
+        if on == 0 || on > all.len() || on - 1 == at {
+            break;
+        }
+        at = on - 1;
+        carry(&mut triangles, &all[at]);
     }
     triangles
 }

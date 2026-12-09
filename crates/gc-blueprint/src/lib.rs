@@ -296,12 +296,16 @@ pub struct Other {
     /// How far along its slide and swing it is shown: 0 home, 1 all the way.
     #[serde(default)]
     pub pose: f32,
+    /// It rides on another of the parts shown (counted from 1; 0: none):
+    /// when that one slides or swings, this one goes with it.
+    #[serde(default)]
+    pub rides: u32,
 }
 
 impl Other {
     /// A part at `at` that is not turned, kept or moving.
     pub fn new(file: String, at: [f32; 3]) -> Self {
-        Other { file, at, turn: 0.0, over: false, stay: [0; 3], hole: 0, tip: [0.0; 2], slide: [0.0; 3], hinge: 0, pivot: [0.0; 3], swing: 0.0, pose: 0.0 }
+        Other { file, at, turn: 0.0, over: false, stay: [0; 3], hole: 0, tip: [0.0; 2], slide: [0.0; 3], hinge: 0, pivot: [0.0; 3], swing: 0.0, pose: 0.0, rides: 0 }
     }
 
     pub fn moves(&self) -> bool {
@@ -387,6 +391,9 @@ pub struct More {
     /// typed again. Empty for any other shape.
     #[serde(default)]
     pub words: String,
+    /// Lettering: the font file it was made with (empty: the usual one).
+    #[serde(default)]
+    pub font: String,
     /// Drawn with the pen: its corners with their curve handles, as
     /// (across, up, handle across, handle up) in 0..1 of the drawing. The
     /// outline is made from these, so the handles can be pulled again.

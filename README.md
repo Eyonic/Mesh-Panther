@@ -158,7 +158,8 @@ inside them are joined by cuts of no width), so it moves, turns and
 resizes like any other bump or pocket, and its height or depth is set
 the same way. It stays text: under More, "Its text" lets you type it
 again, keeping its place and letter height. In the drawing it is taken
-hold of anywhere in its box; its many points are not shown. It uses a bold font of the computer when there is one.
+hold of anywhere in its box; its many points are not shown. It uses a bold font of the computer when there is one, or any font
+file found on the computer, chosen under "Font".
 Letters under about 5 mm high print poorly.
 
 ### Parts that go together
@@ -187,7 +188,9 @@ The "Move it" slider shows it anywhere along its way, and **try the
 whole way** moves it from home to the end in steps and says where it
 first runs into your part, or that it goes clear. When it is stopped
 on the way, **let it stop just before** shortens its travel to the last
-clear place, so the other part sets its limit. The other parts are only shown: they are not saved as STL and
+clear place, so the other part sets its limit. With more than one other part, **Rides on** lets one
+be carried by another: when that one slides or swings, this one goes
+with it (an arm on an arm, a knob on a drawer). The other parts are only shown: they are not saved as STL and
 not printed with it. Where they sit is kept in the file.
 
 ### A drawing sheet
