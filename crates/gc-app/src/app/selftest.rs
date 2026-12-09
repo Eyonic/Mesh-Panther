@@ -156,9 +156,11 @@ fn script(actions: &[String]) -> Result<Vec<Vec<egui::Event>>, String> {
                 modifiers: egui::Modifiers::NONE,
             };
             // (Beginning with "+": with Shift held; with "*": with Alt.)
-            let (action, held_keys) = match (action.strip_prefix('+'), action.strip_prefix('*')) {
-                (Some(rest), _) => (rest, egui::Modifiers::SHIFT),
-                (_, Some(rest)) => (rest, egui::Modifiers::ALT),
+            // (With "#": with Ctrl.)
+            let (action, held_keys) = match (action.strip_prefix('+'), action.strip_prefix('*'), action.strip_prefix('#')) {
+                (Some(rest), ..) => (rest, egui::Modifiers::SHIFT),
+                (_, Some(rest), _) => (rest, egui::Modifiers::ALT),
+                (.., Some(rest)) => (rest, egui::Modifiers::COMMAND),
                 _ => (action, egui::Modifiers::NONE),
             };
             let shift = held_keys != egui::Modifiers::NONE;

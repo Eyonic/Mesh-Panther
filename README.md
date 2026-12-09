@@ -208,9 +208,9 @@ some play. A circle stays a true circle.
 
 ### Round numbers
 
-A shape you draw, and a shape you move, lands on half millimetres (on
-tenths when zoomed in far), so sizes and places come out as round
-numbers. Guides to other shapes still win when one is near. Hold Ctrl to
+A shape you draw, a shape (or several) you move, a corner you drag and
+every corner the pen makes lands on half millimetres (on tenths when
+zoomed in far), so sizes and places come out as round numbers. Guides to other shapes still win when one is near. Hold Ctrl to
 put it exactly where the mouse is.
 
 ### Zooming in on the drawing

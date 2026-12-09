@@ -6339,6 +6339,25 @@ impl App {
             }
         }
         // A shape tool in the hand: the mouse draws that shape.
+        // A place put on round numbers: half millimetres, or tenths when
+        // zoomed in far (Ctrl: left exactly where it is).
+        let grid_step = if ui.input(|i| i.modifiers.command) {
+            0.0
+        } else if scale > 14.0 {
+            0.1
+        } else {
+            0.5
+        };
+        let rounded = |p: [f32; 2]| {
+            if grid_step > 0.0 {
+                [
+                    ((p[0] * size[0] / grid_step).round() * grid_step / size[0]).clamp(0.0, 1.0),
+                    ((p[1] * size[1] / grid_step).round() * grid_step / size[1]).clamp(0.0, 1.0),
+                ]
+            } else {
+                p
+            }
+        };
         let placing = match session.tool {
             Tool::Shape(kind) if !brushing => Some(kind),
             _ => None,
@@ -6440,7 +6459,7 @@ impl App {
             }
             if response.drag_started_by(egui::PointerButton::Primary) {
                 if let Some(at) = ui.input(|i| i.pointer.press_origin()) {
-                    session.pen.1.push((from_screen(at).map(|c| c.clamp(0.0, 1.0)), [0.0; 2]));
+                    session.pen.1.push((rounded(from_screen(at).map(|c| c.clamp(0.0, 1.0))), [0.0; 2]));
                 }
             } else if response.dragged_by(egui::PointerButton::Primary) {
                 if let (Some(at), Some(node)) = (response.interact_pointer_pos(), session.pen.1.last_mut()) {
@@ -6452,7 +6471,7 @@ impl App {
                     if enough && first.is_some_and(|f| f.distance(at) < 10.0) {
                         finish = true;
                     } else {
-                        let p = from_screen(at).map(|c| c.clamp(0.0, 1.0));
+                        let p = rounded(from_screen(at).map(|c| c.clamp(0.0, 1.0)));
                         // A second click on the last corner (a double-click,
                         // fast or slow) closes the outline.
                         if session.pen.1.last().is_none_or(|l| to_screen(l.0).distance(at) > 3.0) {
@@ -7139,9 +7158,18 @@ impl App {
         }
         if let (Some(last), Some(at)) = (session.drag_group, response.interact_pointer_pos()) {
             if response.dragged() {
+                // (Their lower left corner lands on round numbers.)
                 let now = from_screen(at);
-                session.shift_group([now[0] - last[0], now[1] - last[1]]);
-                session.drag_group = Some(now);
+                let mut by = [now[0] - last[0], now[1] - last[1]];
+                if grid_step > 0.0 {
+                    for k in 0..2 {
+                        let low = session.group_spans(k).iter().map(|s| s.1[0]).fold(f32::MAX, f32::min);
+                        let step = grid_step / size[k];
+                        by[k] = ((low + by[k]) / step).round() * step - low;
+                    }
+                }
+                session.shift_group(by);
+                session.drag_group = Some([last[0] + by[0], last[1] + by[1]]);
             }
         }
         if response.drag_stopped() {
@@ -7167,7 +7195,7 @@ impl App {
                     let soft = session.soft.clone();
                     if let Some(points) = loop_mut(&mut session.bp, view, l) {
                         if let Some(old) = points.get(i).copied() {
-                            let new = from_screen(at);
+                            let new = rounded(from_screen(at));
                             points[i] = new;
                             for (j, weight) in soft {
                                 if let Some(q) = points.get_mut(j) {
