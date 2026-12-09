@@ -266,6 +266,15 @@ pub struct Other {
     /// Turned upside down, like a lid.
     #[serde(default)]
     pub over: bool,
+    /// Kept in place when this part changes, for right, back and up:
+    /// 0 free; 1 even with the left / front / standing on top; 2 even
+    /// with the right / back / hanging underneath; 3 in the middle /
+    /// level with the underside; 4 its middle on round hole `hole`.
+    #[serde(default)]
+    pub stay: [u8; 3],
+    /// Which round hole or boss of the top drawing, counted from 0.
+    #[serde(default)]
+    pub hole: u32,
 }
 
 fn default_detail_view() -> View {

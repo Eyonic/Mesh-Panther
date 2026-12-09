@@ -1731,6 +1731,51 @@ fn curve_fit(nodes: &[[f32; 4]], outline: &[[f32; 2]], closed: bool) -> Option<V
         .then_some(nodes)
 }
 
+/// The round holes and bosses of the top drawing: middle and radius, mm.
+fn top_rounds(bp: &Blueprint) -> Vec<([f32; 2], f32)> {
+    let size = bp.view_size(View::Top);
+    let mut rounds: Vec<([f32; 2], f32)> =
+        bp.top.loops.iter().skip(1).filter_map(|l| gc_blueprint::tidy::as_circle(l, size)).collect();
+    for i in bp.details_in(View::Top) {
+        let d = &bp.details[i];
+        if !d.more.off && d.more.sweep == 0.0 {
+            rounds.extend(gc_blueprint::tidy::as_circle(&d.outline, size));
+        }
+    }
+    rounds
+}
+
+/// The room another part takes as it is turned, from its corner.
+fn room_of(solid: &gc_blueprint::Mesh, other: &gc_blueprint::Other) -> [f32; 3] {
+    let mut most = [f32::MIN; 3];
+    for p in gc_blueprint::fit::placed(solid, other).iter().flatten() {
+        for k in 0..3 {
+            most[k] = most[k].max(p[k] - other.at[k]);
+        }
+    }
+    most
+}
+
+/// Where a part that is kept in place belongs now.
+fn kept_at(other: &gc_blueprint::Other, room: [f32; 3], low: [f32; 3], high: [f32; 3], rounds: &[([f32; 2], f32)]) -> [f32; 3] {
+    let mut at = other.at;
+    for k in 0..3 {
+        at[k] = match (other.stay[k], k) {
+            (1, 2) => high[2],
+            (2, 2) => low[2] - room[2],
+            (3, 2) | (1, _) => low[k],
+            (2, _) => high[k] - room[k],
+            (3, _) => (low[k] + high[k] - room[k]) / 2.0,
+            (4, 0 | 1) => match rounds.get(other.hole as usize) {
+                Some((middle, _)) => middle[k] - room[k] / 2.0,
+                None => at[k],
+            },
+            _ => at[k],
+        };
+    }
+    at
+}
+
 /// Where the part stands on the bed.
 fn part_offset(session: &Session, bed: &super::Bed) -> glam::Vec3 {
     glam::Vec3::new(
@@ -2172,6 +2217,23 @@ impl App {
         };
         session.built_upto = session.upto;
         session.overhang = session.mesh.overhang_area();
+        // Parts shown with it that are kept in place follow its changes.
+        if session.bp.with.iter().any(|o| o.stay != [0; 3]) {
+            let (low, high) = session.mesh.bounds().unwrap_or(([0.0; 3], [session.bp.width, session.bp.depth, session.bp.height]));
+            let rounds = top_rounds(&session.bp);
+            for i in 0..session.bp.with.len() {
+                let file = session.bp.with[i].file.clone();
+                if !session.others.iter().any(|o| o.0 == file) {
+                    let solid = gc_blueprint::fit::load(Path::new(&file));
+                    session.others.push((file.clone(), solid));
+                }
+                if let Some((_, Ok(solid))) = session.others.iter().find(|o| o.0 == file) {
+                    let other = &session.bp.with[i];
+                    let at = kept_at(other, room_of(solid, other), low, high, &rounds);
+                    session.bp.with[i].at = at;
+                }
+            }
+        }
         session.built = Some((session.bp.clone(), coarse));
         // Stand it in the middle of the bed.
         let offset = [
@@ -2269,7 +2331,7 @@ impl App {
                 session.others.push((file.clone(), Ok(solid)));
                 // Beside this part to begin with, a little apart.
                 let at = [session.bp.width + 5.0, 0.0, 0.0];
-                session.bp.with.push(gc_blueprint::Other { file, at, turn: 0.0, over: false });
+                session.bp.with.push(gc_blueprint::Other { file, at, turn: 0.0, over: false, stay: [0; 3], hole: 0 });
                 session.fit_open = true;
             }
             Err(e) => self.error = Some(format!("Could not show {}: {e}", path.display())),
@@ -2290,42 +2352,20 @@ impl App {
         let mut with = session.bp.with.clone();
         // The room this part takes, and each of the others; the round
         // holes and bosses of the top drawing, to put a part in or on.
-        let (low, high) = session.mesh.bounds().unwrap_or(([0.0; 3], [session.bp.width, session.bp.depth, session.bp.height]));
         let rooms: Vec<Option<[f32; 3]>> = with
             .iter()
             .map(|other| {
                 let solid = session.others.iter().find(|o| o.0 == other.file)?.1.as_ref().ok()?;
-                let placed = gc_blueprint::fit::placed(solid, other);
-                let mut most = [f32::MIN; 3];
-                for p in placed.iter().flatten() {
-                    for k in 0..3 {
-                        most[k] = most[k].max(p[k] - other.at[k]);
-                    }
-                }
-                Some(most)
+                Some(room_of(solid, other))
             })
             .collect();
-        let top_size = session.bp.view_size(View::Top);
-        let mut rounds: Vec<([f32; 2], f32)> = session
-            .bp
-            .top
-            .loops
-            .iter()
-            .skip(1)
-            .filter_map(|l| gc_blueprint::tidy::as_circle(l, top_size))
-            .collect();
-        for i in session.bp.details_in(View::Top) {
-            let d = &session.bp.details[i];
-            if !d.more.off && d.more.sweep == 0.0 {
-                rounds.extend(gc_blueprint::tidy::as_circle(&d.outline, top_size));
-            }
-        }
+        let rounds = top_rounds(&session.bp);
         egui::Window::new("Fits with")
             .open(&mut open)
             .resizable(false)
             .default_pos([860.0, 90.0])
             .show(ctx, |ui| {
-                ui.label("Other parts shown with this one (orange), to see how they go together. They are not printed with it.");
+                ui.label("Other parts shown with this one (orange), to see how they go together. They are not printed with it. A lit \"Put it\" button keeps the part there when this one changes.");
                 for (i, other) in with.iter_mut().enumerate() {
                     ui.separator();
                     let name = Path::new(&other.file).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -2337,8 +2377,13 @@ impl App {
                     });
                     ui.horizontal(|ui| {
                         for (k, label) in ["right", "back", "up"].into_iter().enumerate() {
-                            ui.add(egui::DragValue::new(&mut other.at[k]).speed(0.1).suffix(" mm").prefix(format!("{label} ")))
-                                .on_hover_text("Where its lowest, leftmost, nearest corner is, measured from that corner of this part's block");
+                            if ui
+                                .add(egui::DragValue::new(&mut other.at[k]).speed(0.1).suffix(" mm").prefix(format!("{label} ")))
+                                .on_hover_text("Where its lowest, leftmost, nearest corner is, measured from that corner of this part's block. Setting it by hand lets go of what kept it in place in this direction.")
+                                .changed()
+                            {
+                                other.stay[k] = 0;
+                            }
                         }
                     });
                     ui.horizontal(|ui| {
@@ -2348,37 +2393,43 @@ impl App {
                     if let Some(room) = rooms[i] {
                         ui.horizontal_wrapped(|ui| {
                             ui.label("Put it");
-                            let mut put = |ui: &mut egui::Ui, label: &str, hint: &str, k: usize, to: f32| {
-                                if ui.small_button(label).on_hover_text(hint).clicked() {
-                                    other.at[k] = to;
+                            // A lit button keeps it there when this part
+                            // changes; pressing it again lets go.
+                            let mut put = |ui: &mut egui::Ui, label: &str, hint: &str, k: usize, code: u8| {
+                                let lit = other.stay[k] == code;
+                                if ui.add(egui::Button::new(label).small().selected(lit)).on_hover_text(hint).clicked() {
+                                    other.stay[k] = if lit { 0 } else { code };
                                 }
                             };
-                            put(ui, "on top", "Standing on this part's highest point", 2, high[2]);
-                            put(ui, "underneath", "Hanging under this part's lowest point", 2, low[2] - room[2]);
-                            put(ui, "level", "Its underside level with this part's", 2, low[2]);
-                            put(ui, "left", "Its left side even with this part's", 0, low[0]);
-                            put(ui, "right", "Its right side even with this part's", 0, high[0] - room[0]);
-                            put(ui, "front", "Its front even with this part's", 1, low[1]);
-                            put(ui, "back", "Its back even with this part's", 1, high[1] - room[1]);
-                            if ui.small_button("middle").on_hover_text("In the middle of this part, seen from above").clicked() {
-                                for k in 0..2 {
-                                    other.at[k] = (low[k] + high[k] - room[k]) / 2.0;
-                                }
+                            put(ui, "on top", "Standing on this part's highest point", 2, 1);
+                            put(ui, "underneath", "Hanging under this part's lowest point", 2, 2);
+                            put(ui, "level", "Its underside level with this part's", 2, 3);
+                            put(ui, "left", "Its left side even with this part's", 0, 1);
+                            put(ui, "right", "Its right side even with this part's", 0, 2);
+                            put(ui, "front", "Its front even with this part's", 1, 1);
+                            put(ui, "back", "Its back even with this part's", 1, 2);
+                            let middle = other.stay[0] == 3 && other.stay[1] == 3;
+                            if ui.add(egui::Button::new("middle").small().selected(middle)).on_hover_text("In the middle of this part, seen from above").clicked() {
+                                (other.stay[0], other.stay[1]) = if middle { (0, 0) } else { (3, 3) };
                             }
                             if !rounds.is_empty() {
-                                ui.menu_button("on a round hole…", |ui| {
+                                let on_hole = other.stay[0] == 4 && other.stay[1] == 4;
+                                let label = if on_hole { format!("on round hole {}", other.hole + 1) } else { "on a round hole…".into() };
+                                ui.menu_button(if on_hole { egui::RichText::new(label).strong() } else { egui::RichText::new(label) }, |ui| {
                                     for (n, (at, r)) in rounds.iter().enumerate() {
                                         if ui.button(format!("{}: ⌀{:.1} at {:.1}, {:.1}", n + 1, r * 2.0, at[0], at[1])).clicked() {
-                                            for k in 0..2 {
-                                                other.at[k] = at[k] - room[k] / 2.0;
-                                            }
+                                            (other.stay[0], other.stay[1], other.hole) = (4, 4, n as u32);
                                         }
+                                    }
+                                    if on_hole && ui.button("let go").clicked() {
+                                        (other.stay[0], other.stay[1]) = (0, 0);
                                     }
                                 })
                                 .response
-                                .on_hover_text("Its middle on the middle of a round hole or boss of the top drawing: a bolt in its hole, a cap on a post");
+                                .on_hover_text("Its middle on the middle of a round hole or boss of the top drawing: a bolt in its hole, a cap on a post. It follows the hole when you move it.");
                             }
                         });
+                        let _ = room;
                     }
                     match session.clash.get(i) {
                         Some(Some(shared)) if *shared > 1.0 => {

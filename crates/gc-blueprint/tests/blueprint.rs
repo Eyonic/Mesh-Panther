@@ -700,7 +700,7 @@ fn another_part_is_placed_and_what_runs_into_this_one_is_measured() {
     let own = block(40.0, 30.0, 10.0);
     let own: Vec<[[f32; 3]; 3]> = (0..own.triangles.len()).map(|t| own.corners(t)).collect();
     let lid = block(20.0, 10.0, 6.0);
-    let put = |at: [f32; 3], turn: f32, over: bool| fit::placed(&lid, &Other { file: String::new(), at, turn, over });
+    let put = |at: [f32; 3], turn: f32, over: bool| fit::placed(&lid, &Other { file: String::new(), at, turn, over, stay: [0; 3], hole: 0 });
     // Standing on top: nothing shared.
     assert!(fit::overlap(&own, &put([10.0, 10.0, 10.0], 0.0, false)) < 1.0);
     // Sunk 2 mm into the top: 20 x 10 x 2 = 400 mm3, also upside down.

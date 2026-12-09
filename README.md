@@ -158,7 +158,10 @@ the right, to the back and up, measured between the lowest, leftmost,
 nearest corners), turn it round, or turn it upside down like a lid. The
 "Put it" buttons place it for you: on top, underneath, level, even with
 the left, right, front or back, in the middle, or with its middle on a
-round hole or boss of the top drawing (a bolt in its hole). For
+round hole or boss of the top drawing (a bolt in its hole). A button
+that is lit keeps the part there: make this part bigger or move the
+hole, and the other part follows. Press it again, or type a position,
+to let go. For
 each part the window says whether it runs into this one, and by how
 many cm³. The other parts are only shown: they are not saved as STL and
 not printed with it. Where they sit is kept in the file.
