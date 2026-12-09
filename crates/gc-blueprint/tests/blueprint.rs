@@ -790,6 +790,11 @@ fn the_less_common_options_of_a_detail() {
         more: More { sweep: 4.0, open: true, ..Default::default() },
         view: Some(View::Top),
     });
+    // Climbing 10 mm from its start to its end, it ends that much higher.
+    let mut ramp = hook.clone();
+    ramp.details[0].more.climb = 10.0;
+    let high = build(&ramp, 0.4).bounds().unwrap().1[2];
+    assert!((high - 10.0 - 0.5 - 10.0 - 2.0).abs() < 0.8, "{high}");
     let ring = with(0.5, More { sweep: 4.0, ..Default::default() }).volume() - plain;
     let part = build(&hook, 0.4).volume() - plain;
     assert!(part > ring * 0.05 && part < ring * 0.5, "{part} {ring}");

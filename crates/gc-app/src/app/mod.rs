@@ -1791,6 +1791,11 @@ impl eframe::App for App {
             .show(ui, |ui| self.viewport(ui, frame));
     }
 
+    /// A self-test leaves no trace in what the program remembers.
+    fn persist_egui_memory(&self) -> bool {
+        !self.ephemeral
+    }
+
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         if self.ephemeral {
             return;

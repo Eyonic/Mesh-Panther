@@ -3070,6 +3070,12 @@ impl App {
                                             ui.horizontal(|ui| {
                                                 ui.checkbox(&mut more.sweep_square, "square bar")
                                                     .on_hover_text("The bar (or groove) is square instead of round");
+                                                ui.checkbox(&mut more.open, "open")
+                                                    .on_hover_text("The line is open: the bar does not go back from its last point to its first (a hook, a handle, a stroke of writing)");
+                                            });
+                                            ui.end_row();
+                                            ui.label("");
+                                            ui.horizontal(|ui| {
                                                 ui.add(
                                                     egui::DragValue::new(&mut more.sweep_tall)
                                                         .speed(0.1)
@@ -3081,16 +3087,16 @@ impl App {
                                             });
                                             ui.end_row();
                                             ui.label("Climbs")
-                                                .on_hover_text("The bar climbs this many mm every time it goes round the line, for this many turns: a screw thread, a spring, a spiral ramp");
+                                                .on_hover_text("The bar climbs this many mm every time it goes round the line, for this many turns: a screw thread, a spring, a spiral ramp. Along an open line it climbs this much from its start to its end: a ramp, a rail going up");
                                             ui.horizontal(|ui| {
                                                 ui.add(
                                                     egui::DragValue::new(&mut more.climb)
                                                         .speed(0.1)
                                                         .range(0.0..=200.0)
-                                                        .suffix(" mm a turn")
+                                                        .suffix(if more.open { " mm in all" } else { " mm a turn" })
                                                         .max_decimals(1),
                                                 );
-                                                if more.climb > 0.0 {
+                                                if more.climb > 0.0 && !more.open {
                                                     more.turns = more.turns.max(1.0);
                                                     ui.add(
                                                         egui::DragValue::new(&mut more.turns)
@@ -4047,6 +4053,8 @@ impl App {
                 .open(&mut open)
                 .default_pos(drawing.left_top() + egui::vec2(8.0, 30.0))
                 .default_width(330.0)
+                // (Never wider than its rows need, whatever it was before.)
+                .max_width(440.0)
                 .resizable(false)
                 .show(&ctx, |ui| self.blueprint_panel(ui, Panel::Step));
             if !open {

@@ -288,7 +288,7 @@ impl Maker {
 }
 
 /// The names of the examples, easiest first.
-pub const NAMES: [&str; 117] = [
+pub const NAMES: [&str; 118] = [
     "key tag",
     "washer",
     "coaster",
@@ -406,6 +406,7 @@ pub const NAMES: [&str; 117] = [
     "cookie cutter",
     "bolt",
     "spring",
+    "marble run",
 ];
 
 /// The example with that name.
@@ -2551,6 +2552,33 @@ pub fn make(name: &str) -> Option<Session> {
             .bar(3.0)
             .climb(7.0, 6.0)
             .done(),
+        // An open S-shaped line as a square rail that climbs 30 mm from
+        // one end to the other, with a groove along its top for a marble,
+        // on a base plate with a post under the high end.
+        "marble run" => {
+            let mut m = Maker::new(name, 120.0, 80.0, 3.0);
+            m.outside(Basic::Rounded);
+            let size = [120.0, 80.0];
+            let line: Vec<[f32; 2]> = (0..=40)
+                .map(|i| {
+                    let t = i as f32 / 40.0;
+                    [(15.0 + 90.0 * t) / size[0], (40.0 + 25.0 * (t * std::f32::consts::TAU).sin()) / size[1]]
+                })
+                .collect();
+            m.draw(Basic::Box, [10.0, 30.0], [20.0, 50.0]).depth(1.0, false);
+            {
+                let rail = m.0.selected_detail_mut().expect("the rail");
+                rail.outline = line.clone();
+                rail.raise = 4.0;
+                rail.more.sweep = 12.0;
+                rail.more.sweep_tall = 8.0;
+                rail.more.sweep_square = true;
+                rail.more.open = true;
+                rail.more.climb = 30.0;
+            }
+            m.circle([105.0, 40.0], 10.0).depth(30.0, false);
+            m.done()
+        }
         _ => return None,
     };
     Some(s)

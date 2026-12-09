@@ -659,7 +659,10 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                         let points: Vec<[f32; 2]> =
                             d.outline.iter().map(|p| [p[0] * size[0], p[1] * size[1]]).collect();
                         let n = points.len();
-                        let lengths: Vec<f32> = (0..n)
+                        // (An open line is not followed back to its start,
+                        // and is gone along once.)
+                        let runs = if d.more.open { n - 1 } else { n };
+                        let lengths: Vec<f32> = (0..runs)
                             .map(|s| {
                                 let (a, b) = (points[s], points[(s + 1) % n]);
                                 ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt()
@@ -670,7 +673,7 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                         for (index, slot) in along.iter_mut().enumerate() {
                             let at = [origin[0] + (index % na) as f32 * cell, origin[1] + (index / na) as f32 * cell];
                             let (mut best, mut before) = (f32::MAX, 0.0);
-                            for s in 0..n {
+                            for s in 0..runs {
                                 let (a, b) = (points[s], points[(s + 1) % n]);
                                 let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
                                 let t = (((at[0] - a[0]) * dx + (at[1] - a[1]) * dy) / lengths[s].powi(2).max(1e-9))
@@ -683,7 +686,8 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                                 before += lengths[s];
                             }
                         }
-                        (along, d.more.climb, (d.more.turns.round() as usize).clamp(1, 60))
+                        let turns = if d.more.open { 1 } else { (d.more.turns.round() as usize).clamp(1, 60) };
+                        (along, d.more.climb, turns)
                     }),
                     profile: (d.more.profile.len() >= 3 && d.more.sweep > 0.0).then(|| {
                         let tall = if d.more.sweep_tall > 0.0 { d.more.sweep_tall } else { d.more.sweep };

@@ -319,6 +319,9 @@ shapes overlap the later one wins), and a "More" section:
 - **Climbs** (for a bar along the line): the bar climbs so many mm every
   time it goes round, for so many turns: a screw thread around a shank, a
   spring, a spiral ramp.
+- **open** (for a bar along the line): the bar does not go back to where
+  the line began. With **Climbs**, an open bar rises that much from its
+  start to its end: a ramp or a rail going up through space.
 - **Changes into**: a second shape it changes into along its height or
   depth: square to round, wide to narrow, or narrow to wide. A third
   shape can be passed halfway (a belly, a waist). The three are joined
