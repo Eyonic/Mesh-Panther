@@ -1502,9 +1502,11 @@ impl App {
                 self.camera.zoom_at(factor, ndc, aspect);
             }
         }
-        if (response.double_clicked() && !cube_used) || self.pending_fit {
+        if (response.double_clicked() && !cube_used && !self.blueprint_penning()) || self.pending_fit {
             self.pending_fit = false;
             self.fit(aspect);
+        } else if self.blueprint_penning() {
+            // (The pen's clicks were taken above.)
         } else if response.clicked() && !cube_used && self.blueprint.is_some() {
             // A click on the part puts the selected shape on that face.
             if let Some(pos) = response.interact_pointer_pos() {

@@ -306,6 +306,11 @@ shapes overlap the later one wins), and a "More" section:
   Backspace takes the last corner back, Esc drops it. The new outline is
   a hole or a bump like any other shape, and its corners can be dragged
   and rounded afterwards.
+- **Pen on the part**: with the pen in the hand, clicks on the part in
+  the 3D view are corners too, on the face the first click landed on.
+  Click the first or the last corner again to close it into a bump that
+  stands on that face; Enter leaves it an open bar. The corners show on
+  the part and in the drawing as you go.
 - **Click a face of the part**: with a bump or pocket selected, a click
   on the part in the 3D view puts that shape where you clicked, in the
   drawing that looks at that face (it switches to it), standing square

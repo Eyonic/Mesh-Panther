@@ -378,6 +378,8 @@ pub struct Session {
     built_upto: Option<usize>,
     /// The corners clicked so far with the pen, and in which drawing.
     pen: (View, Vec<([f32; 2], [f32; 2])>),
+    /// The pen began on a face of the part in the 3D view: its near face?
+    pen_face: Option<bool>,
     /// A shape being drawn on the part in the 3D view: where on the
     /// screen and on the part the drag began, and on which face.
     draw_on_part: Option<(egui::Pos2, glam::Vec3, View, bool)>,
@@ -443,6 +445,7 @@ impl Session {
             built_upto: None,
             draw_on_part: None,
             pen: (View::Top, Vec::new()),
+            pen_face: None,
             mesh: Mesh::default(),
             slicing: None,
             slicer: find_slicer(),
@@ -488,6 +491,68 @@ impl Session {
     fn selected_detail(&self) -> Option<&Detail> {
         let (view, l) = self.outline?;
         self.bp.details.get(detail_at(&self.bp, view, l)?)
+    }
+
+    /// Make the pen's corners into a shape: a closed outline, or an open
+    /// line with a bar along it. Begun on a face of the part, it becomes
+    /// a bump on that face, standing on the surface there.
+    fn pen_done(&mut self, closed: bool) {
+        let view = self.pen.0;
+        let size = self.bp.view_size(view);
+        let nodes = std::mem::take(&mut self.pen.1);
+        let face = self.pen_face.take();
+        let mut points: Vec<[f32; 2]> =
+            pen_line(&nodes, closed).into_iter().map(|p| p.map(|c| c.clamp(0.0, 1.0))).collect();
+        if points.len() < 2 {
+            return;
+        }
+        self.checkpoint();
+        let detail = |outline: Vec<[f32; 2]>, raise: f32, more: gc_blueprint::More| Detail {
+            outline,
+            raise,
+            both: false,
+            far: face == Some(false),
+            pin: false,
+            start: 0.0,
+            slant: 0.0,
+            more,
+            view: Some(view),
+        };
+        if closed {
+            // Wound the same way round as the plain shapes are.
+            let area = |p: &[[f32; 2]]| -> f32 {
+                (0..p.len()).map(|i| p[i][0] * p[(i + 1) % p.len()][1] - p[(i + 1) % p.len()][0] * p[i][1]).sum()
+            };
+            let like = gc_blueprint::tidy::basic(gc_blueprint::tidy::Basic::Box, [0.0, 0.0], size, size);
+            if (area(&points) > 0.0) != (area(&like) > 0.0) {
+                points.reverse();
+            }
+            if face.is_some() {
+                self.bp.details.push(detail(points, DETAIL_RAISE, Default::default()));
+                self.outline = loop_of_detail(&self.bp, self.bp.details.len() - 1);
+            } else {
+                let index = self.add_outline(view, points);
+                self.outline = Some((view, index));
+            }
+        } else {
+            if points.len() == 2 {
+                // (An outline has three points at least.)
+                let middle = [0, 1].map(|k| (points[0][k] + points[1][k]) / 2.0);
+                points.insert(1, middle);
+            }
+            let more = gc_blueprint::More { sweep: 2.0, open: true, ..Default::default() };
+            self.bp.details.push(detail(points, 1.0, more));
+            self.outline = loop_of_detail(&self.bp, self.bp.details.len() - 1);
+        }
+        if face.is_some() {
+            let i = self.bp.details.len() - 1;
+            if let Some((tilt, sink, lift)) = gc_blueprint::stand_on(&self.bp, i) {
+                let more = &mut self.bp.details[i].more;
+                (more.tilt, more.sink, more.lift) = (tilt, sink, lift);
+            }
+        }
+        self.selected = None;
+        self.tool = Tool::Pointer;
     }
 
     fn selected_detail_mut(&mut self) -> Option<&mut Detail> {
@@ -2085,6 +2150,70 @@ impl App {
         let Some(session) = self.blueprint.as_mut() else {
             return false;
         };
+        if session.tool == Tool::Pen {
+            // The pen on the part: every click on it is a corner, in the
+            // drawing that looks at the face the first click was on.
+            let size_of = |session: &Session| session.bp.view_size(session.pen.0);
+            let place = |session: &Session, p: [f32; 2]| -> Option<egui::Pos2> {
+                let (view, near) = (session.pen.0, session.pen_face.unwrap_or(true));
+                let size = size_of(session);
+                let offset = part_offset(session, &bed);
+                let (u, v) = (p[0] * size[0], p[1] * size[1]);
+                let out = if near { 1.0e4 } else { -1.0e4 };
+                let block = [session.bp.width, session.bp.depth, session.bp.height];
+                let (above, toward, level) = match view {
+                    View::Top => (glam::Vec3::new(u, v, out), -glam::Vec3::Z, glam::Vec3::new(u, v, if near { block[2] } else { 0.0 })),
+                    View::Front => (glam::Vec3::new(u, -out, v), glam::Vec3::Y, glam::Vec3::new(u, if near { 0.0 } else { block[1] }, v)),
+                    View::Side => (glam::Vec3::new(out, u, v), -glam::Vec3::X, glam::Vec3::new(if near { block[0] } else { 0.0 }, u, v)),
+                };
+                let toward = if near { toward } else { -toward };
+                on_screen(offset + hit_part(session, &bed, above + offset, toward).map_or(level, |h| h.0))
+            };
+            if response.clicked() {
+                if let Some(at) = response.interact_pointer_pos() {
+                    let (eye, toward) = rays(at);
+                    if let Some((hit, view, near, _)) = hit_part(session, &bed, eye, toward) {
+                        if session.pen.1.is_empty() || session.pen_face.is_none() {
+                            session.pen = (view, Vec::new());
+                            session.pen_face = Some(near);
+                            session.shown = view;
+                        }
+                        let size = size_of(session);
+                        let uv = in_view(session.pen.0, hit);
+                        let p = [(uv[0] / size[0]).clamp(0.0, 1.0), (uv[1] / size[1]).clamp(0.0, 1.0)];
+                        let close_to = |session: &Session, node: Option<&([f32; 2], [f32; 2])>| {
+                            node.and_then(|n| place(session, n.0)).is_some_and(|s| s.distance(at) < 10.0)
+                        };
+                        let (on_first, on_last) =
+                            (close_to(session, session.pen.1.first()), close_to(session, session.pen.1.last()));
+                        if session.pen.1.len() >= 3 && (on_first || on_last) {
+                            session.pen_done(true);
+                        } else if !on_last {
+                            session.pen.1.push((p, [0.0; 2]));
+                        }
+                    }
+                }
+            }
+            if session.pen_face.is_some() && !session.pen.1.is_empty() {
+                let painter = ui
+                    .ctx()
+                    .layer_painter(egui::LayerId::new(egui::Order::Foreground, ui.scope_id().with("pen on part")))
+                    .with_clip_rect(response.rect);
+                let stroke = egui::Stroke::new(2.0, egui::Color32::from_rgb(90, 200, 120));
+                let mut line: Vec<egui::Pos2> =
+                    pen_line(&session.pen.1, false).into_iter().filter_map(|p| place(session, p)).collect();
+                for (at, _) in &session.pen.1 {
+                    if let Some(at) = place(session, *at) {
+                        painter.circle_filled(at, 3.0, stroke.color);
+                    }
+                }
+                if let Some(now) = ui.input(|i| i.pointer.hover_pos()).filter(|_| response.hovered()) {
+                    line.push(now);
+                }
+                painter.add(egui::Shape::line(line, stroke));
+            }
+            return false;
+        }
         let Tool::Shape(kind) = session.tool else {
             session.draw_on_part = None;
             return false;
@@ -2203,6 +2332,11 @@ impl App {
         }
         session.draw_on_part = None;
         false
+    }
+
+    /// The pen is in the hand: clicks in the 3D view are its corners.
+    pub(super) fn blueprint_penning(&self) -> bool {
+        self.blueprint.as_ref().is_some_and(|s| s.tool == Tool::Pen)
     }
 
     /// Box of the solid as it stands on the bed.
@@ -4534,6 +4668,10 @@ impl App {
             let first = session.pen.1.first().map(|n| to_screen(n.0));
             let enough = session.pen.1.len() >= 3;
             let mut finish = false;
+            if session.pen.1.is_empty() && (response.drag_started() || response.clicked()) {
+                // (Begun in the drawing, not on a face of the part.)
+                session.pen_face = None;
+            }
             if response.drag_started_by(egui::PointerButton::Primary) {
                 if let Some(at) = ui.input(|i| i.pointer.press_origin()) {
                     session.pen.1.push((from_screen(at).map(|c| c.clamp(0.0, 1.0)), [0.0; 2]));
@@ -4562,51 +4700,9 @@ impl App {
             }
             // Enter: not closed, but left as a line: a bar along it.
             if session.pen.1.len() >= 2 && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                let there: Vec<[f32; 2]> = pen_line(&session.pen.1, false)
-                    .into_iter()
-                    .map(|p| p.map(|c| c.clamp(0.0, 1.0)))
-                    .collect();
-                session.pen.1.clear();
-                let mut outline = there;
-                if outline.len() == 2 {
-                    // (An outline has three points at least.)
-                    let middle = [0, 1].map(|k| (outline[0][k] + outline[1][k]) / 2.0);
-                    outline.insert(1, middle);
-                }
-                session.checkpoint();
-                session.bp.details.push(Detail {
-                    outline,
-                    raise: 1.0,
-                    both: false,
-                    far: false,
-                    pin: false,
-                    start: 0.0,
-                    slant: 0.0,
-                    more: gc_blueprint::More { sweep: 2.0, open: true, ..Default::default() },
-                    view: Some(view),
-                });
-                session.outline = loop_of_detail(&session.bp, session.bp.details.len() - 1);
-                session.selected = None;
-                session.tool = Tool::Pointer;
+                session.pen_done(false);
             } else if finish {
-                let mut points: Vec<[f32; 2]> = pen_line(&session.pen.1, true)
-                    .into_iter()
-                    .map(|p| p.map(|c| c.clamp(0.0, 1.0)))
-                    .collect();
-                session.pen.1.clear();
-                // Wound the same way round as the plain shapes are.
-                let area = |p: &[[f32; 2]]| -> f32 {
-                    (0..p.len()).map(|i| p[i][0] * p[(i + 1) % p.len()][1] - p[(i + 1) % p.len()][0] * p[i][1]).sum()
-                };
-                let like = gc_blueprint::tidy::basic(gc_blueprint::tidy::Basic::Box, [0.0, 0.0], size, size);
-                if (area(&points) > 0.0) != (area(&like) > 0.0) {
-                    points.reverse();
-                }
-                session.checkpoint();
-                let index = session.add_outline(view, points);
-                session.outline = Some((view, index));
-                session.selected = None;
-                session.tool = Tool::Pointer;
+                session.pen_done(true);
             } else if !session.pen.1.is_empty() {
                 let above = ui
                     .ctx()
