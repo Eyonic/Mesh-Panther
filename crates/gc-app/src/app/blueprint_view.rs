@@ -2252,6 +2252,32 @@ fn hit_of((hit, normal): (glam::Vec3, glam::Vec3)) -> Option<(glam::Vec3, View, 
     Some((hit, view, near, in_view(view, hit)))
 }
 
+/// The points of a solid within `reach` mm of a place where its surface
+/// has a sharp edge, and whether three or more faces meet there (a corner).
+fn sharp_near(mesh: &gc_blueprint::Mesh, at: glam::Vec3, reach: f32) -> Vec<(glam::Vec3, bool)> {
+    // The ways the faces around each nearby point look.
+    let mut around: std::collections::HashMap<u32, Vec<glam::Vec3>> = std::collections::HashMap::new();
+    for (t, triangle) in mesh.triangles.iter().enumerate() {
+        let near: Vec<u32> =
+            triangle.iter().copied().filter(|&v| glam::Vec3::from(mesh.vertices[v as usize]).distance(at) <= reach).collect();
+        if near.is_empty() {
+            continue;
+        }
+        let normal = glam::Vec3::from(mesh.normal(t));
+        for v in near {
+            let ways = around.entry(v).or_default();
+            if ways.iter().all(|w| w.dot(normal) < 0.85) {
+                ways.push(normal);
+            }
+        }
+    }
+    around
+        .into_iter()
+        .filter(|(_, ways)| ways.len() >= 2)
+        .map(|(v, ways)| (glam::Vec3::from(mesh.vertices[v as usize]), ways.len() >= 3))
+        .collect()
+}
+
 /// What is left of a triangle when everything on one side of a flat cut
 /// (along an axis, below so many mm, or above it) is taken away.
 fn kept_of(t: [[f32; 3]; 3], (axis, at, above): (usize, f32, bool)) -> Vec<[[f32; 3]; 3]> {
@@ -3384,7 +3410,29 @@ impl App {
                                 .min_by(|a, b| a.1.total_cmp(&b.1))
                                 .map(|(c, _)| glam::Vec3::new(c[0], c[1], top))
                         });
-                    if let Some(hit) = round.or_else(|| ray_hit(session, &bed, eye, toward).map(|h| h.0)) {
+                    // Otherwise a corner of the part close to the click, or
+                    // else an edge, is meant (Alt: just where the click is).
+                    let free = ui.input(|i| i.modifiers.alt);
+                    let offset = part_offset(session, &bed);
+                    let caught = |hit: glam::Vec3| {
+                        if free {
+                            return hit;
+                        }
+                        let mesh = session.opened.as_ref().unwrap_or(&session.mesh);
+                        let reach = (session.bp.width.max(session.bp.depth).max(session.bp.height) * 0.06).max(1.5);
+                        let mut best: Option<(f32, glam::Vec3)> = None;
+                        for (place, corner) in sharp_near(mesh, hit, reach) {
+                            let Some(there) = on_screen(place + offset) else { continue };
+                            let far = there.distance(at);
+                            // (A corner wins over an edge that is a little nearer.)
+                            let (within, score) = if corner { (14.0, far - 8.0) } else { (8.0, far) };
+                            if far <= within && best.is_none_or(|b| score < b.0) {
+                                best = Some((score, place));
+                            }
+                        }
+                        best.map_or(hit, |b| b.1)
+                    };
+                    if let Some(hit) = round.or_else(|| ray_hit(session, &bed, eye, toward).map(|h| caught(h.0))) {
                         if session.ruler.len() >= 2 {
                             session.ruler.clear();
                         }
@@ -7724,6 +7772,21 @@ mod tests {
 
     /// A copied hole is pasted as a hole of the same size, also in another
     /// drawing, and undo takes it away again.
+    #[test]
+    fn the_corners_and_edges_of_a_block_are_found() {
+        let bp = Blueprint { width: 40.0, depth: 30.0, height: 20.0, ..Blueprint::default() };
+        let mesh = gc_blueprint::build(&bp, 0.5);
+        // Near the top front right corner: that corner, and edge points.
+        let found = sharp_near(&mesh, glam::Vec3::new(39.0, 1.0, 20.0), 3.0);
+        let corner = found.iter().filter(|f| f.1).map(|f| f.0).min_by(|a, b| {
+            a.distance(glam::Vec3::new(40.0, 0.0, 20.0)).total_cmp(&b.distance(glam::Vec3::new(40.0, 0.0, 20.0)))
+        });
+        assert!(corner.is_some_and(|c| c.distance(glam::Vec3::new(40.0, 0.0, 20.0)) < 0.4), "{corner:?}");
+        assert!(found.iter().any(|f| !f.1));
+        // In the middle of the top there is nothing sharp.
+        assert!(sharp_near(&mesh, glam::Vec3::new(20.0, 15.0, 20.0), 3.0).is_empty());
+    }
+
     #[test]
     fn a_click_lands_on_what_look_inside_shows() {
         let bp = Blueprint { width: 40.0, depth: 30.0, height: 20.0, ..Blueprint::default() };

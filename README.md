@@ -155,6 +155,9 @@ With the Measure tool (M), click two places on the part in the 3D view:
 a line is drawn between them with the distance in mm, and how much of it
 is across, back and up. A click in a round hole of the top (or on its
 rim) means the middle of the hole, so hole-to-hole distances are exact.
+Elsewhere a click catches on a corner of the part close to it,
+or else on an edge (Alt: exactly where you click); the solid's corners
+are true to about a quarter of a millimetre on a part of 100 mm.
 A third click starts a new measurement. With "Look inside" on, the inside
 can be measured as well.
 
