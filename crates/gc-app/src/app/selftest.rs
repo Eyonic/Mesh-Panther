@@ -155,14 +155,16 @@ fn script(actions: &[String]) -> Result<Vec<Vec<egui::Event>>, String> {
                 repeat: false,
                 modifiers: egui::Modifiers::NONE,
             };
-            // (Beginning with "+": with Shift held.)
-            let (action, shift) = match action.strip_prefix('+') {
-                Some(rest) => (rest, true),
-                None => (action, false),
+            // (Beginning with "+": with Shift held; with "*": with Alt.)
+            let (action, held_keys) = match (action.strip_prefix('+'), action.strip_prefix('*')) {
+                (Some(rest), _) => (rest, egui::Modifiers::SHIFT),
+                (_, Some(rest)) => (rest, egui::Modifiers::ALT),
+                _ => (action, egui::Modifiers::NONE),
             };
+            let shift = held_keys != egui::Modifiers::NONE;
             let button = |pos, pressed| match button_of(which, pos, pressed) {
                 egui::Event::PointerButton { pos, button, pressed, .. } if shift => {
-                    egui::Event::PointerButton { pos, button, pressed, modifiers: egui::Modifiers::SHIFT }
+                    egui::Event::PointerButton { pos, button, pressed, modifiers: held_keys }
                 }
                 other => other,
             };
@@ -172,7 +174,7 @@ fn script(actions: &[String]) -> Result<Vec<Vec<egui::Event>>, String> {
             };
             frames.push(vec![egui::Event::PointerMoved(from)]);
             if shift {
-                frames.push(vec![egui::Event::ModifiersChanged(egui::Modifiers::SHIFT)]);
+                frames.push(vec![egui::Event::ModifiersChanged(held_keys)]);
             }
             if space {
                 frames.push(vec![space_key(true)]);
