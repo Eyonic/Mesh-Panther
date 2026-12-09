@@ -36,6 +36,16 @@ struct Photo {
     strokes: Vec<BrushStroke>,
 }
 
+/// The tool of the strip that is in the hand, as in a drawing program:
+/// it stays chosen until another one is picked.
+#[derive(Clone, Copy, PartialEq)]
+enum Tool {
+    /// Select, move and reshape what is there.
+    Pointer,
+    /// Drag on the drawing to draw this shape.
+    Shape(gc_blueprint::tidy::Basic),
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum BrushMode {
     Off,
@@ -136,6 +146,10 @@ pub struct Session {
     add_bumps: bool,
     /// The print settings tab is shown in place of the drawing.
     pub print_tab: bool,
+    tool: Tool,
+    /// A shape being drawn with the mouse: its view, its index in
+    /// `all_loops` and where the mouse went down.
+    drawing_new: Option<(View, usize, [f32; 2])>,
     /// A hole or detail being moved as a whole, with the last mouse position.
     drag_whole: Option<(View, usize, [f32; 2])>,
     brush: BrushMode,
@@ -175,6 +189,8 @@ impl Session {
             panel_open: false,
             add_bumps: false,
             print_tab: false,
+            tool: Tool::Pointer,
+            drawing_new: None,
             drag_whole: None,
             multi: Vec::new(),
             second: None,
@@ -198,20 +214,56 @@ impl Session {
         let view = self.shown;
         let size = self.bp.view_size(view);
         self.checkpoint();
-        if self.add_bumps && view == self.bp.detail_view && self.bp.build == Build::Views {
+        self.add_outline(view, new_basic(kind, size));
+    }
+
+    /// Add an outline to a drawing as a hole (or a bump, when the strip
+    /// says so) and select it. Gives its index in `all_loops`.
+    fn add_outline(&mut self, view: View, points: Vec<[f32; 2]>) -> usize {
+        let index = if self.add_bumps && view == self.bp.detail_view && self.bp.build == Build::Views
+        {
             self.bp.details.push(Detail {
-                outline: new_basic(kind, size),
+                outline: points,
                 raise: DETAIL_RAISE,
             });
-            let index = self.bp.shape(view).loops.len() + self.bp.details.len() - 1;
-            self.outline = Some((view, index));
+            self.bp.shape(view).loops.len() + self.bp.details.len() - 1
         } else {
             let loops = &mut self.bp.shape_mut(view).loops;
-            loops.push(new_basic(kind, size));
-            self.outline = Some((view, loops.len() - 1));
-        }
+            loops.push(points);
+            loops.len() - 1
+        };
+        self.outline = Some((view, index));
         self.selected = None;
         self.multi.clear();
+        index
+    }
+
+    /// The box in mm a shape is drawn in, from where the mouse went down
+    /// to where it is now (both 0..1 of the drawing). `even` makes it as
+    /// high as it is wide; `from_middle` grows it around the first point.
+    fn drawn_box(
+        size: [f32; 2],
+        start: [f32; 2],
+        now: [f32; 2],
+        even: bool,
+        from_middle: bool,
+    ) -> ([f32; 2], [f32; 2]) {
+        let a = [start[0] * size[0], start[1] * size[1]];
+        let b = [now[0] * size[0], now[1] * size[1]];
+        let mut d = [b[0] - a[0], b[1] - a[1]];
+        if even {
+            let side = d[0].abs().max(d[1].abs());
+            d = [side.copysign(d[0]), side.copysign(d[1])];
+        }
+        let (p, q) = if from_middle {
+            ([a[0] - d[0], a[1] - d[1]], [a[0] + d[0], a[1] + d[1]])
+        } else {
+            (a, [a[0] + d[0], a[1] + d[1]])
+        };
+        (
+            [p[0].min(q[0]), p[1].min(q[1])],
+            [p[0].max(q[0]), p[1].max(q[1])],
+        )
     }
 
     /// Move the selected outline by millimetres (it stays inside the drawing).
@@ -1003,6 +1055,14 @@ impl App {
     pub(super) fn blueprint_keys(&mut self, ctx: &egui::Context) {
         if self.blueprint.is_none() || ctx.egui_wants_keyboard_input() {
             return;
+        }
+        // V or Esc: back to the pointer, as in a drawing program.
+        if ctx.input(|i| {
+            i.key_pressed(egui::Key::Escape) || (i.modifiers.is_none() && i.key_pressed(egui::Key::V))
+        }) {
+            if let Some(session) = &mut self.blueprint {
+                session.tool = Tool::Pointer;
+            }
         }
         // Ctrl+C, Ctrl+X, Ctrl+V and Ctrl+D on the selected hole or detail.
         let (copy, cut, paste, twice) = ctx.input(|i| {
@@ -2081,15 +2141,32 @@ impl App {
                     icons::selectable_named(ui, session.add_bumps, "bump", "The shapes below make bumps (details); a bump can be turned into a pocket")
                         .clicked()
                         .then(|| session.add_bumps = true);
+                    if turned {
+                        session.tool = Tool::Pointer;
+                    }
+                    if icons::selectable_named(
+                        ui,
+                        session.tool == Tool::Pointer,
+                        "pointer",
+                        "Pointer (V): select, move and reshape what is there",
+                    )
+                    .clicked()
+                    {
+                        session.tool = Tool::Pointer;
+                    }
                     for kind in gc_blueprint::tidy::Basic::ALL {
                         let icon = icons::for_label(kind.label()).unwrap_or("box");
-                        let tip = format!("Add a {}", kind.label().to_lowercase());
+                        let tip = format!(
+                            "{}: drag on the drawing to draw one, or click to place one. Shift keeps it even, Alt draws from the middle. It stays chosen until you pick another tool.",
+                            kind.label()
+                        );
+                        let on = session.tool == Tool::Shape(kind);
                         if ui
-                            .add_enabled_ui(!turned, |ui| icons::named(ui, icon, &tip))
+                            .add_enabled_ui(!turned, |ui| icons::selectable_named(ui, on, icon, &tip))
                             .inner
                             .clicked()
                         {
-                            session.add_hole(kind);
+                            session.tool = Tool::Shape(kind);
                         }
                     }
                     ui.separator();
@@ -2549,8 +2626,71 @@ impl App {
                 }
             }
         }
-        // While brushing, the mouse does not touch the points.
-        let pointer = if brushing { None } else { pointer };
+        // A shape tool in the hand: the mouse draws that shape.
+        let placing = match session.tool {
+            Tool::Shape(kind) if !brushing => Some(kind),
+            _ => None,
+        };
+        if let Some(kind) = placing {
+            let (even, from_middle) = ui.input(|i| (i.modifiers.shift, i.modifiers.alt));
+            if response.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+            }
+            if response.drag_started() {
+                let start = ui.input(|i| i.pointer.press_origin()).or(pointer);
+                if let Some(start) = start.map(from_screen) {
+                    session.checkpoint();
+                    let (lo, hi) = Session::drawn_box(size, start, start, even, from_middle);
+                    let index =
+                        session.add_outline(view, gc_blueprint::tidy::basic(kind, lo, hi, size));
+                    session.drawing_new = Some((view, index, start));
+                }
+            }
+            if let (Some((v, index, start)), Some(at)) =
+                (session.drawing_new, response.interact_pointer_pos())
+            {
+                if v == view && response.dragged() {
+                    let (lo, hi) =
+                        Session::drawn_box(size, start, from_screen(at), even, from_middle);
+                    if let Some(points) = loop_mut(&mut session.bp, view, index) {
+                        *points = gc_blueprint::tidy::basic(kind, lo, hi, size);
+                    }
+                }
+            }
+            // A click, or a drag too small to be meant: one of the usual
+            // size, with its middle where the mouse is.
+            let first = kind.first_size(size);
+            let usual = |at: [f32; 2]| {
+                let c = [at[0] * size[0], at[1] * size[1]];
+                gc_blueprint::tidy::basic(
+                    kind,
+                    [c[0] - first[0] / 2.0, c[1] - first[1] / 2.0],
+                    [c[0] + first[0] / 2.0, c[1] + first[1] / 2.0],
+                    size,
+                )
+            };
+            if response.drag_stopped() {
+                if let Some((v, index, start)) = session.drawing_new.take() {
+                    let made = loop_mut(&mut session.bp, v, index).map(|p| span(p));
+                    if made.is_some_and(|area| area * size[0] * size[1] < 1.0) {
+                        if let Some(points) = loop_mut(&mut session.bp, v, index) {
+                            *points = usual(start);
+                        }
+                    }
+                }
+            } else if response.clicked() {
+                if let Some(at) = response.interact_pointer_pos() {
+                    session.checkpoint();
+                    session.add_outline(view, usual(from_screen(at)));
+                }
+            }
+        }
+        // While brushing or drawing a shape, the mouse does not touch the points.
+        let pointer = if brushing || placing.is_some() {
+            None
+        } else {
+            pointer
+        };
         // Holes and details show their points only while selected; until
         // then a click inside selects them.
         let active = session.outline.filter(|o| o.0 == view).map(|o| o.1);
@@ -2635,7 +2775,7 @@ impl App {
                     })
             });
         let adding = ui.input(|i| i.modifiers.shift || i.modifiers.command);
-        if response.drag_started() || response.clicked() {
+        if placing.is_none() && (response.drag_started() || response.clicked()) {
             if let Some((l, i)) = hover_handle {
                 let me = (view, l, i);
                 let in_group = session.multi.len() > 1 && session.multi.contains(&me);
@@ -2985,6 +3125,32 @@ mod tests {
 
     /// A copied hole is pasted as a hole of the same size, also in another
     /// drawing, and undo takes it away again.
+    #[test]
+    fn a_shape_is_drawn_in_the_dragged_box() {
+        let same = |got: ([f32; 2], [f32; 2]), want: [f32; 4]| {
+            let got = [got.0[0], got.0[1], got.1[0], got.1[1]];
+            assert!(
+                got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-3),
+                "{got:?} is not {want:?}"
+            );
+        };
+        let size = [100.0, 50.0];
+        same(
+            Session::drawn_box(size, [0.2, 0.2], [0.5, 0.6], false, false),
+            [20.0, 10.0, 50.0, 30.0],
+        );
+        // Shift: as high as wide. Dragging up and to the left works too.
+        same(
+            Session::drawn_box(size, [0.5, 0.6], [0.2, 0.4], true, false),
+            [20.0, 0.0, 50.0, 30.0],
+        );
+        // Alt: around the first point.
+        same(
+            Session::drawn_box(size, [0.5, 0.5], [0.6, 0.6], false, true),
+            [40.0, 20.0, 60.0, 30.0],
+        );
+    }
+
     #[test]
     fn a_hole_is_copied_and_pasted() {
         let mut session = Session::new(Blueprint::default(), "test".into());
