@@ -5389,9 +5389,10 @@ impl App {
                     i.pointer.delta(),
                     i.pointer.middle_down(),
                     i.key_down(egui::Key::Space) && i.pointer.primary_down(),
-                    i.modifiers.command && i.key_pressed(egui::Key::Num0),
+                    false,
                 )
             });
+            let fit = fit || ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Num0));
             let factor = pinch * (wheel * 0.004).exp();
             if (factor - 1.0).abs() > 1e-4 {
                 let new = (session.zoom * factor).clamp(1.0, 40.0);

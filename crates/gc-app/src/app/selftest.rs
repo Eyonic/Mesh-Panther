@@ -74,17 +74,32 @@ fn script(actions: &[String]) -> Result<Vec<Vec<egui::Event>>, String> {
     };
     let mut frames = Vec::new();
     for action in actions {
-        if let Some(name) = action.strip_prefix('^') {
-            // A key by its name: ^Enter, ^Backspace, ^Escape.
+        if let Some(turn) = action.strip_prefix('~') {
+            // The wheel turned by so many notches at a place: ~X,Y,NOTCHES.
+            let (at, notches) = turn.rsplit_once(',').ok_or(format!("--mouse: {turn} is not X,Y,NOTCHES"))?;
+            let notches = notches.parse::<f32>().map_err(|_| format!("--mouse: {turn} is not X,Y,NOTCHES"))?;
+            frames.push(vec![egui::Event::PointerMoved(point(at)?)]);
+            frames.push(Vec::new());
+            frames.push(vec![egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: egui::vec2(0.0, notches),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+                modifiers: egui::Modifiers::NONE,
+            }]);
+            // (The turn is smoothed out over some frames.)
+            for _ in 0..30 {
+                frames.push(Vec::new());
+            }
+        } else if let Some(name) = action.strip_prefix('^') {
+            // A key by its name: ^Enter, ^Backspace, ^Escape; ^Ctrl+Num0.
+            let (modifiers, name) = match name.strip_prefix("Ctrl+") {
+                Some(rest) => (egui::Modifiers::COMMAND, rest),
+                None => (egui::Modifiers::NONE, name),
+            };
             let key = egui::Key::from_name(name).ok_or(format!("--mouse: no key called {name}"))?;
             for pressed in [true, false] {
-                frames.push(vec![egui::Event::Key {
-                    key,
-                    physical_key: None,
-                    pressed,
-                    repeat: false,
-                    modifiers: egui::Modifiers::NONE,
-                }]);
+                frames.push(vec![egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers }]);
             }
         } else if let Some(zoom) = action.strip_prefix('@') {
             // The wheel turned at a place: @X,Y,FACTOR.
