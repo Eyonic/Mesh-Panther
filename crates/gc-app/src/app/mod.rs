@@ -1483,6 +1483,18 @@ impl App {
         if (response.double_clicked() && !cube_used) || self.pending_fit {
             self.pending_fit = false;
             self.fit(aspect);
+        } else if response.clicked() && !cube_used && self.blueprint.is_some() {
+            // A click on the part puts the selected shape on that face.
+            if let Some(pos) = response.interact_pointer_pos() {
+                let ndc = glam::Vec2::new(
+                    (pos.x - rect.left()) / rect.width() * 2.0 - 1.0,
+                    1.0 - (pos.y - rect.top()) / rect.height() * 2.0,
+                );
+                let back = self.camera.view_proj(aspect).inverse();
+                let from = back.project_point3(ndc.extend(0.0));
+                let to = back.project_point3(ndc.extend(1.0));
+                self.blueprint_click(from, (to - from).normalize_or_zero());
+            }
         } else if response.clicked() && !cube_used {
             // A single click selects the move under the mouse.
             if let (Some(doc), Some(pos)) = (&self.doc, response.interact_pointer_pos()) {

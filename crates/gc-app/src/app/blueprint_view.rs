@@ -1922,6 +1922,90 @@ impl App {
         self.generation += 1;
     }
 
+    /// A click on the part in the 3D view, as a ray in bed coordinates:
+    /// the selected bump or pocket is put where the click landed, in the
+    /// drawing that looks at that face, standing square on it.
+    pub(super) fn blueprint_click(&mut self, eye: glam::Vec3, toward: glam::Vec3) -> bool {
+        let bed = self.bed.clone();
+        let Some(session) = self.blueprint.as_mut() else {
+            return false;
+        };
+        let Some(i) = session.outline.and_then(|(view, l)| detail_at(&session.bp, view, l)) else {
+            return false;
+        };
+        let offset = glam::Vec3::new(
+            (bed.min[0] + bed.max[0]) / 2.0 - session.bp.width / 2.0,
+            (bed.min[1] + bed.max[1]) / 2.0 - session.bp.depth / 2.0,
+            session.mesh.bounds().map_or(0.0, |(lo, _)| (-lo[2]).max(0.0)),
+        );
+        let eye = eye - offset;
+        // The nearest triangle the ray goes through.
+        let mut best: Option<(f32, glam::Vec3)> = None;
+        for t in 0..session.mesh.triangles.len() {
+            let [a, b, c] = session.mesh.corners(t).map(glam::Vec3::from);
+            let (ab, ac) = (b - a, c - a);
+            let p = toward.cross(ac);
+            let det = ab.dot(p);
+            if det.abs() < 1e-9 {
+                continue;
+            }
+            let s = eye - a;
+            let u = s.dot(p) / det;
+            let q = s.cross(ab);
+            let v = toward.dot(q) / det;
+            let far = ac.dot(q) / det;
+            if u < 0.0 || v < 0.0 || u + v > 1.0 || far <= 0.0 {
+                continue;
+            }
+            if best.is_none_or(|(d, _)| far < d) {
+                best = Some((far, ab.cross(ac).normalize_or_zero()));
+            }
+        }
+        let Some((far, mut normal)) = best else {
+            return false;
+        };
+        if normal.dot(toward) > 0.0 {
+            normal = -normal;
+        }
+        let hit = eye + toward * far;
+        // The drawing that looks at this face most squarely.
+        let (view, near) = {
+            let n = normal.abs();
+            if n.z >= n.x && n.z >= n.y {
+                (View::Top, normal.z > 0.0)
+            } else if n.y >= n.x {
+                (View::Front, normal.y < 0.0)
+            } else {
+                (View::Side, normal.x > 0.0)
+            }
+        };
+        let at = match view {
+            View::Top => [hit.x, hit.y],
+            View::Front => [hit.x, hit.z],
+            View::Side => [hit.y, hit.z],
+        };
+        session.checkpoint();
+        let old = session.bp.view_size(session.bp.face_of(&session.bp.details[i]));
+        let new = session.bp.view_size(view);
+        let detail = &mut session.bp.details[i];
+        let (lo, hi) = gc_blueprint::tidy::box_mm(&detail.outline, old);
+        let centre = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+        for p in &mut detail.outline {
+            *p = [0, 1].map(|a| (p[a] * old[a] - centre[a] + at[a]) / new[a]);
+        }
+        detail.view = Some(view);
+        (detail.both, detail.far) = (false, !near);
+        detail.more.up = 0.0;
+        if let Some((tilt, sink, lift)) = gc_blueprint::stand_on(&session.bp, i) {
+            let more = &mut session.bp.details[i].more;
+            (more.tilt, more.sink, more.lift) = (tilt, sink, lift);
+        }
+        session.shown = view;
+        session.outline = loop_of_detail(&session.bp, i);
+        session.selected = None;
+        true
+    }
+
     /// Box of the solid as it stands on the bed.
     pub(super) fn blueprint_bounds(&self) -> Option<(glam::Vec3, glam::Vec3)> {
         let session = self.blueprint.as_ref()?;

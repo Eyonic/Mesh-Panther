@@ -293,6 +293,10 @@ shapes overlap the later one wins), and a "More" section:
   part the shape's plane lies. A hole drawn over a pipe that
   stands this way goes into the pipe's top, along it, with the same
   button.
+- **Click a face of the part**: with a bump or pocket selected, a click
+  on the part in the 3D view puts that shape where you clicked, in the
+  drawing that looks at that face (it switches to it), standing square
+  on the surface there. Undo takes it back.
 - **Changes into**: a second shape it changes into along its height or
   depth: square to round, wide to narrow, or narrow to wide. A third
   shape can be passed halfway (a belly, a waist). The three are joined
