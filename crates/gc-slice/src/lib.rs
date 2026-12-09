@@ -10,10 +10,12 @@ mod fill;
 mod gcode;
 mod layers;
 mod picture;
+mod side;
 pub mod template;
 mod thin;
 
 pub use gcode::write;
+pub use side::best_side_down;
 pub use layers::{cut, Layer};
 
 /// A point of a layer, in mm.

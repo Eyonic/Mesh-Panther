@@ -620,6 +620,9 @@ What it does:
   in your printer profile: a little wider than what they carry so they
   stand firm, close layers where they meet the part and on the bed, a
   layer of air above them; what a bridge can carry gets none;
+- "Lay it on its best side": the part is turned onto the side where the
+  least hangs in the air and the most lies on the bed, when that is
+  clearly better than how it lies;
 - a raft on request: throwaway layers under the part, a little wider,
   with a tenth of a mm of air so the part comes off;
 - a skirt (with more loops around a small part, until the plastic
@@ -634,7 +637,7 @@ more than one material, short ways round instead of across the part. It has not
 been proven on a real print yet, so PrusaSlicer stays the standard.
 
 From a terminal, with your printer profile: `gcode-cad --slice part.stl
-part.gcode [20%] [supports] [raft] [smooth] [fine] [lines|squares|triangles|gyroid|cubes]`.
+part.gcode [20%] [supports] [raft] [best-side] [smooth] [fine] [lines|squares|triangles|gyroid|cubes]`.
 
 Two tools to judge what it makes, both in `crates/gc-slice/examples`:
 

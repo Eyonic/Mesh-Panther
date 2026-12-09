@@ -27,6 +27,8 @@ pub struct SliceSettings {
     pub fine: bool,
     /// Its own slicer lays a raft under the part.
     pub raft: bool,
+    /// Its own slicer turns the part onto the side that prints best.
+    pub best_side: bool,
 }
 
 impl Default for SliceSettings {
@@ -42,6 +44,7 @@ impl Default for SliceSettings {
             iron: false,
             fine: false,
             raft: false,
+            best_side: false,
         }
     }
 }
@@ -187,6 +190,7 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         iron: false,
         fine: false,
         raft: false,
+        best_side: false,
     }
 }
 
@@ -282,6 +286,7 @@ pub fn slice(
 /// PrusaSlicer's own language).
 pub fn slice_own(stl: &[u8], out: &Path, s: SliceSettings, bed: Bed, tail: &str) -> Result<PathBuf, String> {
     let triangles = gc_slice::read_stl(stl)?;
+    let (triangles, turned) = if s.best_side { gc_slice::best_side_down(&triangles) } else { (triangles, false) };
     // A part bigger than the bed is not sliced: it would be printed off
     // the edge.
     let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
@@ -373,6 +378,9 @@ pub fn slice_own(stl: &[u8], out: &Path, s: SliceSettings, bed: Bed, tail: &str)
     if let Some(note) = note {
         gcode.insert_str(0, &format!("; {note}\n"));
     }
+    if turned {
+        gcode.insert_str(0, "; the part was turned onto the side that prints best\n");
+    }
     gcode.push_str(tail);
     crate::document::write_atomically(out, gcode.as_bytes()).map_err(|e| format!("Could not save {}: {e}", out.display()))?;
     Ok(out.to_path_buf())
@@ -390,6 +398,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "smooth" => s.iron = true,
             "fine" => s.fine = true,
             "raft" => s.raft = true,
+            "best-side" => s.best_side = true,
             "lines" => s.pattern = 0,
             "squares" => s.pattern = 1,
             "triangles" => s.pattern = 2,
@@ -397,7 +406,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "cubes" => s.pattern = 4,
             other => match other.strip_suffix('%').and_then(|n| n.parse::<f32>().ok()) {
                 Some(infill) => s.infill = infill.clamp(0.0, 100.0),
-                None => return Err(format!("\"{other}\" is not one of: supports, raft, smooth, fine, lines, squares, triangles, gyroid, cubes, or an infill like 20%")),
+                None => return Err(format!("\"{other}\" is not one of: supports, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, or an infill like 20%")),
             },
         }
     }
@@ -567,6 +576,9 @@ pub fn settings_ui(
         );
         ui.checkbox(&mut s.fine, "Finer layers on slopes").on_hover_text(
             "Where the outside of the part slopes or curves, the layers are made thinner so the steps show less. Straight walls keep the usual layer height.",
+        );
+        ui.checkbox(&mut s.best_side, "Lay it on its best side").on_hover_text(
+            "Before slicing, the part is turned onto the side where the least of it hangs in the air and the most of it lies on the bed. Only when that is clearly better than how it lies now.",
         );
         ui.checkbox(&mut s.raft, "Raft under the part").on_hover_text(
             "A few throwaway layers under the part, which you break off afterwards. Helps a part with a small or uneven underside to stick to the bed.",
