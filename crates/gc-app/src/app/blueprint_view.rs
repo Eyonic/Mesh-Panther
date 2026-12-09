@@ -370,6 +370,10 @@ pub struct Session {
     shown: View,
     /// What the mesh on screen was built from, and how finely.
     built: Option<(Blueprint, bool)>,
+    /// Looking back: only this many of the bumps and pockets are shown in
+    /// the 3D view (none: all of them), and what the view was built with.
+    upto: Option<usize>,
+    built_upto: Option<usize>,
     mesh: Mesh,
     slicing: Option<Receiver<Result<PathBuf, String>>>,
     slicer: Option<PathBuf>,
@@ -428,6 +432,8 @@ impl Session {
             step: 0,
             shown: View::Front,
             built: None,
+            upto: None,
+            built_upto: None,
             mesh: Mesh::default(),
             slicing: None,
             slicer: find_slicer(),
@@ -1761,6 +1767,7 @@ impl App {
             .built
             .as_ref()
             .is_some_and(|(bp, c)| *bp == session.bp && *c == coarse)
+            && session.built_upto == session.upto
         {
             return;
         }
@@ -1775,7 +1782,17 @@ impl App {
             }
         }
         let cell = gc_blueprint::auto_cell(&session.bp) * if coarse { 3.0 } else { 1.0 };
-        session.mesh = gc_blueprint::build(&session.bp, cell);
+        session.upto = session.upto.filter(|n| *n < session.bp.details.len());
+        session.mesh = match session.upto {
+            // Looking back: the part as it was after that many steps.
+            Some(steps) => {
+                let mut earlier = session.bp.clone();
+                earlier.details.truncate(steps);
+                gc_blueprint::build(&earlier, cell)
+            }
+            None => gc_blueprint::build(&session.bp, cell),
+        };
+        session.built_upto = session.upto;
         session.overhang = session.mesh.overhang_area();
         session.built = Some((session.bp.clone(), coarse));
         // Stand it in the middle of the bed.
@@ -1784,6 +1801,9 @@ impl App {
             (self.bed.min[1] + self.bed.max[1]) / 2.0 - session.bp.depth / 2.0,
         ];
         let mesh = &session.mesh;
+        // What hangs below the part's underside stands on the bed, as it
+        // will when it is printed.
+        let lift = mesh.bounds().map_or(0.0, |(lo, _)| (-lo[2]).max(0.0));
         let block = [session.bp.width, session.bp.depth, session.bp.height];
         let smooth = mesh.smooth_normals();
         let mut triangles = Vec::with_capacity(mesh.triangles.len());
@@ -1818,7 +1838,7 @@ impl App {
             ]);
             triangles.push(
                 mesh.corners(t)
-                    .map(|p| [p[0] + offset[0], p[1] + offset[1], p[2]]),
+                    .map(|p| [p[0] + offset[0], p[1] + offset[1], p[2] + lift]),
             );
         }
         self.renderer.set_mesh(&triangles, &colors);
@@ -1837,7 +1857,10 @@ impl App {
         let (low, high) = session
             .mesh
             .bounds()
-            .map_or((0.0, session.bp.height), |(lo, hi)| (lo[2].min(0.0), hi[2].max(session.bp.height)));
+            .map_or((0.0, session.bp.height), |(lo, hi)| {
+                let lift = (-lo[2]).max(0.0);
+                (0.0, hi[2].max(session.bp.height) + lift)
+            });
         Some((
             glam::Vec3::new(centre[0] - half[0], centre[1] - half[1], low),
             glam::Vec3::new(centre[0] + half[0], centre[1] + half[1], high),
@@ -2425,6 +2448,24 @@ impl App {
             // ---- 3. Details ----------------------------------------------
             2 => {
                 ui.strong("Details");
+                if !turned && session.bp.details.len() > 1 {
+                    // Looking back through the steps, like a timeline.
+                    let all = session.bp.details.len();
+                    let mut steps = session.upto.unwrap_or(all);
+                    ui.horizontal(|ui| {
+                        ui.label("Look back");
+                        if ui
+                            .add(egui::Slider::new(&mut steps, 0..=all).suffix(format!(" of {all} steps")))
+                            .on_hover_text("Shows the part in 3D as it was after that many bumps and pockets, in the order they were made (all drawings together). Only for looking: saving, exporting and printing always use the whole part.")
+                            .changed()
+                        {
+                            session.upto = (steps < all).then_some(steps);
+                        }
+                    });
+                    if session.upto.is_some() {
+                        ui.colored_label(ui.visuals().warn_fg_color, "Looking back: the 3D view is not the whole part.");
+                    }
+                }
                 if turned {
                     ui.label("A turned part has no details.");
                 } else {
