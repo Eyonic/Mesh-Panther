@@ -7195,7 +7195,10 @@ impl App {
                     let soft = session.soft.clone();
                     if let Some(points) = loop_mut(&mut session.bp, view, l) {
                         if let Some(old) = points.get(i).copied() {
-                            let new = rounded(from_screen(at));
+                            // (A corner of a plain outline lands on round
+                            // numbers; a point of a curve of many points,
+                            // such as a traced photo, follows the mouse.)
+                            let new = if points.len() <= 12 { rounded(from_screen(at)) } else { from_screen(at) };
                             points[i] = new;
                             for (j, weight) in soft {
                                 if let Some(q) = points.get_mut(j) {

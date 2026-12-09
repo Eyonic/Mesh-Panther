@@ -211,7 +211,9 @@ some play. A circle stays a true circle.
 A shape you draw, a shape (or several) you move, a corner you drag and
 every corner the pen makes lands on half millimetres (on tenths when
 zoomed in far), so sizes and places come out as round numbers. Guides to other shapes still win when one is near. Hold Ctrl to
-put it exactly where the mouse is.
+put it exactly where the mouse is. The ring that rounds a corner, and the
+points of a curve of many points (a traced photo), always follow the
+mouse freely.
 
 ### Zooming in on the drawing
 
