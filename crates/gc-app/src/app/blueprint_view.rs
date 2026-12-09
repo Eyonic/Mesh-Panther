@@ -572,9 +572,17 @@ impl Session {
         }
         // A bump or bar keeps its corners and handles, to pull them again.
         let curved = nodes.iter().any(|n| n.1 != [0.0; 2]);
-        if let Some(d) = self.outline.and_then(|(v, l)| detail_at(&self.bp, v, l)).filter(|_| curved) {
-            self.bp.details[d].more.pen =
-                nodes.iter().map(|(at, pull)| [at[0], at[1], pull[0], pull[1]]).collect();
+        let kept: Vec<[f32; 4]> = nodes.iter().map(|(at, pull)| [at[0], at[1], pull[0], pull[1]]).collect();
+        match self.outline.and_then(|(v, l)| detail_at(&self.bp, v, l)) {
+            Some(d) if curved => self.bp.details[d].more.pen = kept,
+            // (A hole: kept beside the drawing, and found by its shape.)
+            None if curved && closed => {
+                if self.bp.curves.len() >= 60 {
+                    self.bp.curves.remove(0);
+                }
+                self.bp.curves.push((view, kept));
+            }
+            _ => {}
         }
         self.selected = None;
         self.tool = Tool::Pointer;
@@ -1671,6 +1679,43 @@ fn on_part(session: &Session, bed: &super::Bed, view: View, near: bool, p: [f32;
     };
     let toward = if near { toward } else { -toward };
     offset + hit_part(session, bed, above + offset, toward).map_or(level, |h| h.0)
+}
+
+/// The outline made from a pen's corners and handles.
+fn curve_line(nodes: &[[f32; 4]], closed: bool) -> Vec<[f32; 2]> {
+    let nodes: Vec<([f32; 2], [f32; 2])> = nodes.iter().map(|n| ([n[0], n[1]], [n[2], n[3]])).collect();
+    pen_line(&nodes, closed).into_iter().map(|p| p.map(|c| c.clamp(0.0, 1.0))).collect()
+}
+
+/// The pen's corners as they are now that their outline was moved or
+/// resized; None when the outline was changed in any other way.
+fn curve_fit(nodes: &[[f32; 4]], outline: &[[f32; 2]], closed: bool) -> Option<Vec<[f32; 4]>> {
+    let was = curve_line(nodes, closed);
+    if was == outline {
+        return Some(nodes.to_vec());
+    }
+    if was.len() != outline.len() {
+        return None;
+    }
+    let boxed = |p: &[[f32; 2]]| {
+        let lo = [0, 1].map(|k| p.iter().map(|q| q[k]).fold(f32::MAX, f32::min));
+        let hi = [0, 1].map(|k| p.iter().map(|q| q[k]).fold(f32::MIN, f32::max));
+        (lo, hi)
+    };
+    let ((alo, ahi), (blo, bhi)) = (boxed(&was), boxed(outline));
+    let mut nodes = nodes.to_vec();
+    for node in &mut nodes {
+        for k in 0..2 {
+            let scale = (bhi[k] - blo[k]) / (ahi[k] - alo[k]).max(1e-6);
+            node[k] = blo[k] + (node[k] - alo[k]) * scale;
+            node[k + 2] *= scale;
+        }
+    }
+    let now = curve_line(&nodes, closed);
+    now.iter()
+        .zip(outline)
+        .all(|(a, b)| (a[0] - b[0]).abs() < 0.004 && (a[1] - b[1]).abs() < 0.004)
+        .then_some(nodes)
 }
 
 /// Where the part stands on the bed.
@@ -4977,45 +5022,37 @@ impl App {
         // A shape drawn with the pen, selected: its corners and curve
         // handles can be pulled again.
         let mut curving = false;
-        let curve = (session.tool == Tool::Pointer && !brushing)
-            .then(|| session.outline.filter(|o| o.0 == view).and_then(|(v, l)| detail_at(&session.bp, v, l)))
-            .flatten()
-            .filter(|&d| session.bp.details[d].more.pen.len() >= 2);
-        if let Some(d) = curve {
-            let closed = !session.bp.details[d].more.open;
-            let made = |nodes: &[[f32; 4]]| -> Vec<[f32; 2]> {
-                let nodes: Vec<([f32; 2], [f32; 2])> = nodes.iter().map(|n| ([n[0], n[1]], [n[2], n[3]])).collect();
-                pen_line(&nodes, closed).into_iter().map(|p| p.map(|c| c.clamp(0.0, 1.0))).collect()
-            };
-            let boxed = |p: &[[f32; 2]]| {
-                let lo = [0, 1].map(|k| p.iter().map(|q| q[k]).fold(f32::MAX, f32::min));
-                let hi = [0, 1].map(|k| p.iter().map(|q| q[k]).fold(f32::MIN, f32::max));
-                (lo, hi)
-            };
-            // Moved or resized since: the corners go along. Changed in any
-            // other way: it is an ordinary outline from then on.
-            let mut nodes = session.bp.details[d].more.pen.clone();
-            let outline = session.bp.details[d].outline.clone();
-            let was = made(&nodes);
-            if was != outline {
-                let (alo, ahi) = boxed(&was);
-                let (blo, bhi) = boxed(&outline);
-                for node in &mut nodes {
-                    for k in 0..2 {
-                        let scale = (bhi[k] - blo[k]) / (ahi[k] - alo[k]).max(1e-6);
-                        node[k] = blo[k] + (node[k] - alo[k]) * scale;
-                        node[k + 2] *= scale;
-                    }
+        // (0: the bump or bar with that number; 1: the hole with that
+        // outline number, its handles kept in that entry of the list.)
+        let chosen = (session.tool == Tool::Pointer && !brushing)
+            .then(|| session.outline.filter(|o| o.0 == view))
+            .flatten();
+        let curve: Option<((u8, usize, usize), Vec<[f32; 4]>, bool)> = chosen.and_then(|(v, l)| {
+            match detail_at(&session.bp, v, l) {
+                Some(d) => {
+                    let detail = &session.bp.details[d];
+                    let closed = !detail.more.open;
+                    (detail.more.pen.len() >= 2).then(|| {
+                        ((0, d, 0), curve_fit(&detail.more.pen, &detail.outline, closed).unwrap_or_default(), closed)
+                    })
                 }
-                let now = made(&nodes);
-                let same = now.len() == outline.len()
-                    && now.iter().zip(&outline).all(|(a, b)| (a[0] - b[0]).abs() < 0.004 && (a[1] - b[1]).abs() < 0.004);
-                if same {
-                    session.bp.details[d].more.pen = nodes.clone();
-                } else {
-                    session.bp.details[d].more.pen.clear();
-                    nodes.clear();
+                None => {
+                    let outline = session.bp.shape(v).loops.get(l)?;
+                    session.bp.curves.iter().enumerate().filter(|(_, c)| c.0 == v).find_map(|(e, c)| {
+                        curve_fit(&c.1, outline, true).map(|nodes| ((1, l, e), nodes, true))
+                    })
                 }
+            }
+        });
+        if let Some((target, mut nodes, closed)) = curve {
+            let made = |nodes: &[[f32; 4]]| curve_line(nodes, closed);
+            if nodes.is_empty() {
+                // Changed in some other way since: an ordinary outline now.
+                session.bp.details[target.1].more.pen.clear();
+            } else if target.0 == 0 {
+                session.bp.details[target.1].more.pen = nodes.clone();
+            } else {
+                session.bp.curves[target.2].1 = nodes.clone();
             }
             if !nodes.is_empty() {
                 // Every corner, and the two ends of its handle.
@@ -5051,8 +5088,15 @@ impl App {
                         1 => (node[2], node[3]) = (to[0] - node[0], to[1] - node[1]),
                         _ => (node[2], node[3]) = (node[0] - to[0], node[1] - to[1]),
                     }
-                    session.bp.details[d].outline = made(&nodes);
-                    session.bp.details[d].more.pen = nodes.clone();
+                    if target.0 == 0 {
+                        session.bp.details[target.1].outline = made(&nodes);
+                        session.bp.details[target.1].more.pen = nodes.clone();
+                    } else {
+                        if let Some(points) = loop_mut(&mut session.bp, view, target.1) {
+                            *points = made(&nodes);
+                        }
+                        session.bp.curves[target.2].1 = nodes.clone();
+                    }
                 }
                 let hot = session.curve_drag.or(pointer.filter(|_| response.hovered()).and_then(near));
                 curving = hot.is_some();
@@ -5844,15 +5888,29 @@ impl App {
                 convex
             } {
             } else {
-                for triangle in gc_kernel::sketch::triangulate(outline) {
-                    let corners: Vec<egui::Pos2> = triangle.iter().map(|p| to_screen(*p)).collect();
-                    // (A triangle with no area would only leave a stray line.)
-                    let (a, b, c) = (corners[0], corners[1], corners[2]);
-                    let area = ((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)).abs() / 2.0;
-                    if area < 0.5 {
-                        continue;
+                // A shape with dents: filled row by row, between where
+                // its outline crosses each row of the screen.
+                let on_screen: Vec<egui::Pos2> = outline.iter().map(|p| to_screen(*p)).collect();
+                let n = on_screen.len();
+                let top = on_screen.iter().map(|p| p.y).fold(f32::MAX, f32::min).floor();
+                let bottom = on_screen.iter().map(|p| p.y).fold(f32::MIN, f32::max).ceil();
+                let mut y = top + 0.5;
+                while y < bottom && n >= 3 && bottom - top < 6000.0 {
+                    let mut across: Vec<f32> = (0..n)
+                        .filter_map(|e| {
+                            let (a, b) = (on_screen[e], on_screen[(e + 1) % n]);
+                            ((a.y <= y) != (b.y <= y)).then(|| a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y))
+                        })
+                        .collect();
+                    across.sort_by(f32::total_cmp);
+                    for pair in across.chunks_exact(2) {
+                        painter.rect_filled(
+                            egui::Rect::from_min_max(egui::pos2(pair[0], y - 0.5), egui::pos2(pair[1], y + 0.5)),
+                            0.0,
+                            empty,
+                        );
                     }
-                    painter.add(egui::Shape::convex_polygon(corners, empty, egui::Stroke::new(1.0, empty)));
+                    y += 1.0;
                 }
             }
         }

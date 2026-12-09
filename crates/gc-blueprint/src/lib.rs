@@ -239,6 +239,11 @@ pub struct Blueprint {
     /// The hollow is open at the top, like a box, instead of closed.
     #[serde(default)]
     pub shell_open: bool,
+    /// Holes drawn with the pen: the drawing, and the corners with their
+    /// curve handles as in `More::pen`. Found again by their shape, so
+    /// the handles of such a hole can be pulled later.
+    #[serde(default)]
+    pub curves: Vec<(View, Vec<[f32; 4]>)>,
 }
 
 fn default_detail_view() -> View {
@@ -422,6 +427,7 @@ impl Default for Blueprint {
             inner: 0.0,
             shell: 0.0,
             shell_open: false,
+            curves: Vec::new(),
         }
     }
 }

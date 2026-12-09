@@ -299,7 +299,7 @@ shapes overlap the later one wins), and a "More" section:
   button.
 - **Pen (P)**: click corner after corner in a drawing to make any
   outline. Press and drag instead of clicking to make a curve through
-  that place, with handles as in a drawing program. A bump or bar drawn this way keeps
+  that place, with handles as in a drawing program. A shape drawn this way (hole, bump or bar) keeps
   its corners and curve handles: select it and they show in blue, to be
   pulled again (until its points are changed another way). Enter instead of
   closing leaves the line open and makes a raised bar along it (a hook, a
