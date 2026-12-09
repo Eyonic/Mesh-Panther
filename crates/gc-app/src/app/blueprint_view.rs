@@ -5416,6 +5416,11 @@ impl App {
         let raw_pointer = pointer;
         let pointer = if brushing || placing.is_some() || measuring || penning || curving {
             None
+        } else if response.drag_started() {
+            // A drag takes hold of what was under the mouse when it was
+            // pressed, not of where it has got to since: a small hole is
+            // easily left behind.
+            ui.input(|i| i.pointer.press_origin()).or(pointer)
         } else {
             pointer
         };
