@@ -149,6 +149,17 @@ PrusaSlicer installed, and there is no STL import), the AI assistant,
 clicking faces and edges of the solid, section view, measuring, autosave,
 the webcam and the files stored on the printer.
 
+### A drawing sheet
+
+**Drawing sheet…** (next to Save as STL) saves an A4 page as an SVG
+file: the front drawing, the view from the right and the view from
+above, laid out the European way (first angle), with the main sizes, a
+numbered table of the round holes and bosses (diameter, place, depth)
+and a title strip with the name and scale. It opens in a browser or
+Inkscape, to print or to hand to someone. The views are the outlines as
+drawn: sloped, tilted and rounded shapes show as their flat outline, and
+hidden edges are not worked out. From the command line: `--stl OUT.svg`.
+
 ## Checking the window without a person
 
 `gcode-cad --screenshot OUT.png FILE --mouse 'X,Y X,Y>X2,Y2 =TEXT'` (a drag

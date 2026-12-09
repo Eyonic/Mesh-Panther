@@ -10,6 +10,7 @@ mod embed;
 mod solid;
 pub mod corners;
 pub mod import;
+pub mod sheet;
 pub mod tidy;
 mod trace;
 

@@ -2625,9 +2625,14 @@ impl App {
         } else {
             path.to_path_buf()
         };
-        // Always at full detail, even if the screen shows a rough one.
-        let mesh = gc_blueprint::build(&session.bp, 0.0);
-        match crate::document::write_atomically(&path, &mesh.to_stl([0.0; 3])) {
+        // A drawing sheet instead, when asked for one by its name.
+        let bytes = if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg")) {
+            gc_blueprint::sheet::svg(&session.bp, &session.name).into_bytes()
+        } else {
+            // Always at full detail, even if the screen shows a rough one.
+            gc_blueprint::build(&session.bp, 0.0).to_stl([0.0; 3])
+        };
+        match crate::document::write_atomically(&path, &bytes) {
             Ok(()) => self.say(format!("Saved {}", path.display())),
             Err(e) => self.error = Some(format!("Could not save {}: {e}", path.display())),
         }
@@ -2922,6 +2927,12 @@ impl App {
             {
                 wanted = Some("stl");
             }
+            if icons::named(ui, "drawing", "Drawing sheet…")
+                .on_hover_text("An A4 page with the front, side and top drawings, the main sizes and a table of the round holes (SVG: opens in a browser or Inkscape, to print or to hand to someone)")
+                .clicked()
+            {
+                wanted = Some("sheet");
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 egui::widgets::global_theme_preference_buttons(ui);
                 if let Some((message, when)) = &self.status {
@@ -2953,6 +2964,11 @@ impl App {
                 self.print_wanted = false;
                 self.dialog_purpose = DialogPurpose::BlueprintGcode;
                 self.file_dialog.config_mut().default_file_name = format!("{name}.gcode");
+                self.file_dialog.save_file();
+            }
+            Some("sheet") => {
+                self.dialog_purpose = DialogPurpose::SaveStl;
+                self.file_dialog.config_mut().default_file_name = format!("{name}.svg");
                 self.file_dialog.save_file();
             }
             Some("stl") => {

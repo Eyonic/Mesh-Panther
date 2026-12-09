@@ -694,6 +694,23 @@ fn an_stl_is_brought_in_and_drilled() {
 }
 
 #[test]
+fn a_drawing_sheet_shows_the_sizes_and_the_round_holes() {
+    let mut bp = Blueprint { width: 80.0, depth: 50.0, height: 4.0, ..Default::default() };
+    bp.top.loops.push(gc_blueprint::tidy::circle_at([20.0, 12.5], 2.5, [80.0, 50.0]));
+    let sheet = gc_blueprint::sheet::svg(&bp, "a <plate>");
+    assert!(sheet.starts_with("<svg") && sheet.trim_end().ends_with("</svg>"));
+    // Its name (made safe), its three sizes, the hole and where it is.
+    assert!(sheet.contains("a &lt;plate&gt;"));
+    for words in [">80<", ">50<", ">4<", ">5<", ">20<", ">12.5<", ">through<", "Scale 1:1"] {
+        assert!(sheet.contains(words), "{words}");
+    }
+    // A turned part has one view, and its width is a diameter.
+    let turned = Blueprint { build: gc_blueprint::Build::Turned, ..bp };
+    let sheet = gc_blueprint::sheet::svg(&turned, "knob");
+    assert!(sheet.contains(">⌀80<") && !sheet.contains("From above"));
+}
+
+#[test]
 fn the_less_common_options_of_a_detail() {
     use gc_blueprint::{tidy, More};
     let block = Blueprint {
