@@ -45,6 +45,7 @@
     ("free-outline", include_bytes!("../../../../assets/icons/free-outline.svg") as &[u8]),
     ("from-above", include_bytes!("../../../../assets/icons/from-above.svg") as &[u8]),
     ("from-front", include_bytes!("../../../../assets/icons/from-front.svg") as &[u8]),
+    ("gear-shape", include_bytes!("../../../../assets/icons/gear-shape.svg") as &[u8]),
     ("go", include_bytes!("../../../../assets/icons/go.svg") as &[u8]),
     ("hexagon", include_bytes!("../../../../assets/icons/hexagon.svg") as &[u8]),
     ("hide", include_bytes!("../../../../assets/icons/hide.svg") as &[u8]),

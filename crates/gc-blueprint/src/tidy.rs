@@ -173,10 +173,11 @@ pub enum Basic {
     Triangle,
     Hexagon,
     Star,
+    Gear,
 }
 
 impl Basic {
-    pub const ALL: [Basic; 8] = [
+    pub const ALL: [Basic; 9] = [
         Basic::Box,
         Basic::Rounded,
         Basic::Circle,
@@ -185,6 +186,7 @@ impl Basic {
         Basic::Triangle,
         Basic::Hexagon,
         Basic::Star,
+        Basic::Gear,
     ];
 
     pub fn label(self) -> &'static str {
@@ -197,6 +199,7 @@ impl Basic {
             Basic::Triangle => "Triangle",
             Basic::Hexagon => "Hexagon",
             Basic::Star => "Star",
+            Basic::Gear => "Gear",
         }
     }
 
@@ -274,6 +277,21 @@ pub fn basic(kind: Basic, lo: Point, hi: Point, size: [f32; 2]) -> Vec<Point> {
         Basic::Oval => ring(c, half),
         Basic::Triangle => fill(around(3, quarter, &|_| 1.0)),
         Basic::Hexagon => fill(around(6, 0.0, &|_| 1.0)),
+        Basic::Gear => {
+            // Teeth about 2.5 mm apart on the rim, at least eight of them;
+            // each is narrower at its tip than at its root.
+            let r = half[0].min(half[1]);
+            let teeth = ((r * std::f32::consts::TAU / 5.0).round() as usize).clamp(8, 60);
+            let deep = (r * 0.22).min(2.6).max(r * 0.08);
+            let mut unit = Vec::new();
+            for t in 0..teeth {
+                for (part, radius) in [(-0.27, r - deep), (-0.13, r), (0.13, r), (0.27, r - deep)] {
+                    let a = (t as f32 + part) / teeth as f32 * std::f32::consts::TAU;
+                    unit.push([a.cos() * radius, a.sin() * radius]);
+                }
+            }
+            fill(unit)
+        }
         Basic::Star => fill(around(10, quarter, &|i| if i % 2 == 0 { 1.0 } else { 0.45 })),
     };
     mm.into_iter()
@@ -284,6 +302,24 @@ pub fn basic(kind: Basic, lo: Point, hi: Point, size: [f32; 2]) -> Vec<Point> {
             ]
         })
         .collect()
+}
+
+/// Whether the outline is an oval: every point lies on the ellipse that
+/// fills its box.
+pub fn is_oval(outline: &[Point], size: [f32; 2]) -> bool {
+    if outline.len() < 12 {
+        return false;
+    }
+    let (lo, hi) = box_mm(outline, size);
+    let (a, b) = ((hi[0] - lo[0]) / 2.0, (hi[1] - lo[1]) / 2.0);
+    if a < 0.05 || b < 0.05 {
+        return false;
+    }
+    outline.iter().all(|p| {
+        let x = (p[0] * size[0] - lo[0] - a) / a;
+        let y = (p[1] * size[1] - lo[1] - b) / b;
+        ((x * x + y * y).sqrt() - 1.0).abs() < 0.02
+    })
 }
 
 /// The outline's box in mm, in a view of `size` mm.

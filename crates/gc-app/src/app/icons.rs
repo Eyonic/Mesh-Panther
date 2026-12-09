@@ -96,6 +96,7 @@ pub fn for_label(label: &str) -> Option<&'static str> {
         "Triangle" => "triangle",
         "Hexagon" => "hexagon",
         "Star" => "star",
+        "Gear" => "gear-shape",
         "x" | "Dismiss" | "Close the blueprint" => "close",
         "Use the settings of an earlier print" => "profile",
         "Forget" => "forget",

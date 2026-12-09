@@ -344,6 +344,7 @@ fn details_in_a_photo_are_found_and_change_the_solid() {
                 both: false,
                 far: false,
                 pin: false,
+                start: 0.0,
                 view: None,
             })
             .collect();
@@ -371,6 +372,7 @@ fn details_in_a_photo_are_found_and_change_the_solid() {
             both: false,
             far: false,
             pin: false,
+            start: 0.0,
             view: None,
         }],
         detail_view: View::Front,
@@ -486,6 +488,7 @@ fn a_hole_goes_through_a_bump_on_top_of_it() {
             both: false,
             far: false,
             pin: false,
+            start: 0.0,
             view: None,
         }],
         detail_view: View::Top,
@@ -500,6 +503,31 @@ fn a_hole_goes_through_a_bump_on_top_of_it() {
         "{} vs {expected}",
         mesh.volume()
     );
+}
+
+#[test]
+fn a_pocket_can_begin_inside_the_part() {
+    let mut bp = Blueprint {
+        width: 40.0,
+        depth: 30.0,
+        height: 20.0,
+        ..Default::default()
+    };
+    let plain = build(&bp, 0.5).volume();
+    // From the right: a 10 x 10 opening from 10 to 30 mm in.
+    bp.details.push(Detail {
+        outline: vec![[0.3, 0.25], [0.6333, 0.25], [0.6333, 0.75], [0.3, 0.75]],
+        raise: -30.0,
+        both: false,
+        far: false,
+        pin: false,
+        start: 10.0,
+        view: Some(View::Side),
+    });
+    let mesh = build(&bp, 0.5);
+    assert!(is_closed(&mesh));
+    let gone = plain - mesh.volume();
+    assert!((gone - 10.0 * 10.0 * 20.0).abs() < 150.0, "{gone}");
 }
 
 #[test]
@@ -520,6 +548,7 @@ fn bumps_and_pockets_on_any_face() {
             both,
             far,
             pin: false,
+            start: 0.0,
             view: Some(view),
         });
         let mesh = build(&bp, 0.5);
@@ -562,6 +591,7 @@ fn a_turned_part_takes_holes_and_bumps_from_the_top_drawing() {
         both: false,
         far: false,
         pin: false,
+        start: 0.0,
         view: Some(View::Top),
     });
     let mesh = build(&bp, 0.5);
@@ -577,6 +607,7 @@ fn a_turned_part_takes_holes_and_bumps_from_the_top_drawing() {
         both: false,
         far: false,
         pin: false,
+        start: 0.0,
         view: Some(View::Front),
     });
     let flat = build(&bp, 0.5);
@@ -600,6 +631,7 @@ fn a_pin_stands_in_a_pocket_and_a_pocket_sinks_into_a_bump() {
         both: false,
         far: false,
         pin: false,
+        start: 0.0,
         view: Some(View::Top),
     };
     let plain = 40.0 * 40.0 * 20.0;
@@ -640,6 +672,7 @@ fn a_bump_on_a_cut_away_face_reaches_down_to_the_part() {
         both: false,
         far: false,
         pin: false,
+        start: 0.0,
         view: Some(View::Top),
     });
     let mesh = build(&bp, 0.5);

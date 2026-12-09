@@ -239,6 +239,10 @@ pub struct Detail {
     /// made before it: a post, a rib or a divider.
     #[serde(default)]
     pub pin: bool,
+    /// A pocket that begins this many mm below the face instead of at it:
+    /// a hole in the middle of the part that leaves the outer wall whole.
+    #[serde(default)]
+    pub start: f32,
     /// The drawing it is drawn in: its near face is the front (front
     /// drawing), the top (top drawing) or the right side (side drawing).
     /// None in older files: the blueprint's `detail_view`.

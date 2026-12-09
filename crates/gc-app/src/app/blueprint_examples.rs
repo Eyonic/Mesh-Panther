@@ -95,6 +95,12 @@ impl Maker {
         self
     }
 
+    /// The "from" number: the pocket begins this far in from the face.
+    fn from(&mut self, start: f32) -> &mut Self {
+        self.0.selected_detail_mut().expect("a pocket is selected").start = start;
+        self
+    }
+
     /// The "stands" tick: material is left standing in a deeper pocket.
     fn pin(&mut self) -> &mut Self {
         self.0.selected_detail_mut().expect("a pocket is selected").pin = true;
@@ -1115,10 +1121,7 @@ pub fn make(name: &str) -> Option<Session> {
             .mirror(true)
             .done(),
         "spur gear" => Maker::new(name, 80.0, 80.0, 10.0)
-            .outside(Basic::Circle)
-            // Teeth: gaps cut into the rim, copied round.
-            .draw(Basic::Triangle, [36.0, 71.0], [44.0, 80.0])
-            .ring(20, [40.0, 40.0])
+            .outside(Basic::Gear)
             .circle([40.0, 40.0], 26.0)
             .depth(6.0, true)
             .circle([40.0, 40.0], 10.0)
@@ -1126,9 +1129,9 @@ pub fn make(name: &str) -> Option<Session> {
             .circle([40.0, 60.0], 9.0)
             .ring(6, [40.0, 40.0])
             // A groove in the web, on both faces.
-            .circle([40.0, 40.0], 62.0)
+            .circle([40.0, 40.0], 60.0)
             .depth(-2.0, true)
-            .frame(14.0)
+            .frame(13.0)
             .done(),
         "piston" => Maker::new(name, 60.0, 60.0, 62.0)
             .view(View::Front)
@@ -1325,12 +1328,12 @@ pub fn make(name: &str) -> Option<Session> {
             .draw(Basic::Box, [12.0, 12.0], [78.0, 78.0])
             .round(5.0)
             .depth(-14.0, false)
-            .draw(Basic::Box, [24.0, 0.0], [32.0, 90.0])
+            .draw(Basic::Box, [22.0, 0.0], [28.0, 90.0])
             .depth(-7.0, false)
-            .grid(5, 1, [8.5, 0.0])
-            .draw(Basic::Box, [0.0, 24.0], [90.0, 32.0])
+            .grid(5, 1, [10.0, 0.0])
+            .draw(Basic::Box, [0.0, 22.0], [90.0, 28.0])
             .depth(-7.0, false)
-            .grid(1, 5, [0.0, 8.5])
+            .grid(1, 5, [0.0, 10.0])
             // Four round towers, taller than the walls and hollow on top.
             .circle([10.0, 10.0], 20.0)
             .depth(16.0, false)
@@ -1610,6 +1613,8 @@ pub fn make(name: &str) -> Option<Session> {
             .depth(36.0, false)
             .view(View::Side)
             .draw(Basic::Slot, [30.0, 62.0], [80.0, 78.0])
+            .depth(-108.0, false)
+            .from(92.0)
             .done(),
         "chess rook" => Maker::new(name, 44.0, 44.0, 64.0)
             .view(View::Front)

@@ -392,6 +392,7 @@ impl Session {
                 both: false,
                 far: false,
                 pin: false,
+                start: 0.0,
                 view: Some(view),
             });
             self.bp.shape(view).loops.len() + self.bp.details_in(view).len() - 1
@@ -443,6 +444,7 @@ impl Session {
             both: false,
             far: false,
             pin: false,
+            start: 0.0,
             view: Some(view),
         });
         let index = self.bp.shape(view).loops.len() + self.bp.details_in(view).len() - 1;
@@ -494,6 +496,26 @@ impl Session {
                 self.set_faces(face);
             }
             if sunk {
+                let was = self.selected_detail().map_or(0.0, |d| d.start);
+                let mut start = was;
+                ui.label("from");
+                let field = ui
+                    .add(
+                        egui::DragValue::new(&mut start)
+                            .speed(0.1)
+                            .range(0.0..=(amount - 0.1).max(0.0))
+                            .suffix(" mm")
+                            .max_decimals(1),
+                    )
+                    .on_hover_text("Where it begins, measured in from the face. 0: at the face. More: a hole inside the part that leaves the outer wall whole.");
+                if field.drag_started() || field.gained_focus() {
+                    self.checkpoint();
+                }
+                if start != was {
+                    if let Some(d) = self.selected_detail_mut() {
+                        d.start = start;
+                    }
+                }
                 let was = self.selected_detail().is_some_and(|d| d.pin);
                 let mut pin = was;
                 ui.checkbox(&mut pin, "stands")
@@ -968,6 +990,7 @@ impl Session {
                     both: false,
                     far: false,
                     pin: false,
+                    start: 0.0,
                     view: Some(view),
                 });
                 self.bp.shape(view).loops.len() + self.bp.details_in(view).len() - 1
@@ -1503,6 +1526,7 @@ fn retrace(session: &mut Session, resize: bool) -> Result<(), String> {
             both: false,
             far: false,
             pin: false,
+            start: 0.0,
             view: Some(view),
         }));
     }
@@ -2351,6 +2375,7 @@ impl App {
                             both: false,
                             far: false,
                             pin: false,
+                            start: 0.0,
                             view: Some(dv),
                         });
                         session.outline = Some((dv, own + session.bp.details_in(dv).len() - 1));
@@ -3640,7 +3665,9 @@ impl App {
                 let Some(nodes) = corner_lists.get(l).and_then(|n| n.as_ref()) else {
                     continue;
                 };
-                if gc_blueprint::corners::any_round(nodes) {
+                if l > 0 && gc_blueprint::tidy::is_oval(outline, size) {
+                    // An oval is resized by its box, not point by point.
+                } else if gc_blueprint::corners::any_round(nodes) {
                     // Round corners: one handle each, where the sides would meet.
                     for (k, node) in nodes.iter().enumerate() {
                         let d = mm_screen(node.at).distance(at);
@@ -3685,7 +3712,7 @@ impl App {
                 if gc_blueprint::tidy::as_circle(outline, size).is_some() {
                     continue; // no extra points on a circle
                 }
-                if l > 0 && active != Some(l) {
+                if (l > 0 && active != Some(l)) || (l > 0 && gc_blueprint::tidy::is_oval(outline, size)) {
                     continue;
                 }
                 if let Some(nodes) = corner_lists
@@ -4201,7 +4228,7 @@ impl App {
                 }
             }
             for (i, at) in points.iter().enumerate() {
-                if (l > 0 && !chosen) || round_here {
+                if (l > 0 && !chosen) || round_here || (l > 0 && gc_blueprint::tidy::is_oval(outline, size)) {
                     break;
                 }
                 let selected =

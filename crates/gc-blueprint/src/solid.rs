@@ -459,7 +459,7 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
             View::Top => ([ox, oy], nx, ny),
             View::Side => ([oy, oz], ny, nz),
         };
-        let detail_fields: Vec<(Field2, View, f32, (bool, bool), bool)> = details
+        let detail_fields: Vec<(Field2, View, f32, (bool, bool), bool, f32)> = details
             .iter()
             .filter(|d| d.raise != 0.0 || overlapped(d))
             .map(|d| {
@@ -467,7 +467,7 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                 let (origin, na, nb) = grid(view);
                 let field =
                     Field2::new(&[d.outline.clone()], bp.view_size(view), cell, origin, na, nb);
-                (field, view, d.raise, d.faces(), d.pin)
+                (field, view, d.raise, d.faces(), d.pin, if d.raise < 0.0 { d.start.max(0.0) } else { 0.0 })
             })
             .collect();
         // The holes of a drawing go through the bumps drawn in it too.
@@ -558,7 +558,7 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                         // to its level; a pocket only does when it is marked
                         // as a pin standing in a deeper pocket.
                         let mut lowest = [0.0f32; 6];
-                        for (detail, view, raise, (near, far), pin) in &detail_fields {
+                        for (detail, view, raise, (near, far), pin, start) in &detail_fields {
                             let s = at(detail, *view);
                             // How far the node is outside each of the two faces.
                             let (out_near, out_far, slot) = match view {
@@ -571,6 +571,12 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                                     .into_iter()
                                     .flatten()
                             {
+                                if *start > 0.0 {
+                                    // Cut only between where it begins
+                                    // and its depth; the face stays whole.
+                                    f = f.max(-(s.max(raise - beyond).max(beyond + start)));
+                                    continue;
+                                }
                                 // Nothing above its level...
                                 f = f.max(-(s.max(raise - beyond)));
                                 // ...and material up to it, from the deepest
