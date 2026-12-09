@@ -281,7 +281,10 @@ shapes overlap the later one wins), and a "More" section:
   groove. The bar can be square instead of round. It can also be higher
   or flatter than it is thick: a flat band, or a thin wall standing along
   the line (a cookie cutter). And it can have its own cross-section,
-  picked from the plain shapes: a triangle for a ridge or knife edge.
+  picked from the plain shapes: a triangle for a ridge or knife edge. Or
+  draw the cross-section yourself as a shape in the same drawing and pick
+  it with "like a shape": the bar takes its outline and size, and that
+  shape is switched off.
 - **Tilted**: the shape's whole drawing plane is tilted about its middle,
   as if it were drawn on a slanted plane. It keeps its true shape: a
   tilted hole stays round and its floor is square to it (a pen hole

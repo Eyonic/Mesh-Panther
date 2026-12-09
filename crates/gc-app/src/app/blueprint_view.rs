@@ -2089,11 +2089,17 @@ impl App {
                     .iter()
                     .filter_map(|p| {
                         let (u, v) = (p[0] * size[0], p[1] * size[1]);
-                        on_screen(offset + match view {
-                            View::Top => glam::Vec3::new(u, v, hit.z),
-                            View::Front => glam::Vec3::new(u, hit.y, v),
-                            View::Side => glam::Vec3::new(hit.x, u, v),
-                        })
+                        // On the surface itself where there is one (a
+                        // slope), else level with where the drag began.
+                        let out = if near { 1.0e4 } else { -1.0e4 };
+                        let (above, toward, level) = match view {
+                            View::Top => (glam::Vec3::new(u, v, out), -glam::Vec3::Z, glam::Vec3::new(u, v, hit.z)),
+                            View::Front => (glam::Vec3::new(u, -out, v), glam::Vec3::Y, glam::Vec3::new(u, hit.y, v)),
+                            View::Side => (glam::Vec3::new(out, u, v), -glam::Vec3::X, glam::Vec3::new(hit.x, u, v)),
+                        };
+                        let toward = if near { toward } else { -toward };
+                        let on = hit_part(session, &bed, above + offset, toward).map_or(level, |h| h.0);
+                        on_screen(offset + on)
                     })
                     .collect();
                 let stroke = egui::Stroke::new(2.0, egui::Color32::from_rgb(90, 200, 120));
@@ -2838,6 +2844,7 @@ impl App {
                     // A step moved earlier (false) or later (true) in the order.
                     let mut shift: Option<(usize, bool)> = None;
                     let mut stand: Option<usize> = None;
+                    let mut section_like: Option<(usize, usize)> = None;
                     for (i, detail) in session.bp.details.iter_mut().enumerate() {
                         let Some(number) = in_view.iter().position(|&d| d == i) else {
                             continue;
@@ -3026,15 +3033,27 @@ impl App {
                                             ui.end_row();
                                             ui.label("Its cross-section")
                                                 .on_hover_text("The shape of the bar when cut through: from the inside of the line (left) to the outside, and from low to high. A triangle gives a ridge or a knife edge, a half-round shape a bead.");
-                                            ui.horizontal(|ui| {
+                                            ui.vertical(|ui| {
+                                                ui.set_max_width(190.0);
                                                 ui.push_id("section", |ui| {
                                                     if let Some(kind) = palette(ui, "Its cross-section is a") {
                                                         more.profile = gc_blueprint::tidy::basic(kind, [0.0, 0.0], [1.0, 1.0], [1.0, 1.0]);
                                                     }
                                                 });
+                                                ui.horizontal(|ui| {
                                                 if !more.profile.is_empty() && ui.button("plain").clicked() {
                                                     more.profile.clear();
                                                 }
+                                                ui.menu_button("like a shape", |ui| {
+                                                    for (n, &other) in in_view.iter().enumerate() {
+                                                        if other != i && ui.button(format!("Detail {}", n + 1)).clicked() {
+                                                            section_like = Some((i, other));
+                                                        }
+                                                    }
+                                                })
+                                                .response
+                                                .on_hover_text("Draw the cross-section yourself as a shape in this drawing and pick it here: the bar takes its outline and its size, and that shape is switched off");
+                                                });
                                             });
                                             ui.end_row();
                                         }
@@ -3106,6 +3125,16 @@ impl App {
                     if let Some(i) = choose {
                         session.outline = loop_of_detail(&session.bp, i);
                         session.selected = None;
+                    }
+                    if let Some((i, other)) = section_like {
+                        let size = session.bp.view_size(dv);
+                        let outline = session.bp.details[other].outline.clone();
+                        let (lo, hi) = gc_blueprint::tidy::box_mm(&outline, size);
+                        let more = &mut session.bp.details[i].more;
+                        more.profile = gc_blueprint::tidy::within(&outline, &outline, size);
+                        (more.sweep, more.sweep_tall) = ((hi[0] - lo[0]).max(0.2), (hi[1] - lo[1]).max(0.2));
+                        session.bp.details[other].more.off = true;
+                        session.outline = None;
                     }
                     if let Some(i) = stand {
                         match gc_blueprint::stand_on(&session.bp, i) {
