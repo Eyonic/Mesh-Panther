@@ -31,6 +31,22 @@ pub fn lines(shapes: &Shapes, room: f64, angle: f64) -> Vec<Vec<P>> {
     let first = (lo / room).ceil() as i64;
     let last = (hi / room).floor() as i64;
     edges.sort_by(|a, b| a.0[1].total_cmp(&b.0[1]));
+    // Whether a place lies in the shape, or so close to its edge that a
+    // line there still lies on the wall around it.
+    let all = edges.clone();
+    let held = |p: P| {
+        let mut inside = false;
+        let mut near = f64::MAX;
+        for (a, b) in &all {
+            if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) {
+                inside = !inside;
+            }
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let t = (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy).max(1e-12)).clamp(0.0, 1.0);
+            near = near.min((p[0] - a[0] - t * dx).hypot(p[1] - a[1] - t * dy));
+        }
+        inside || near < 0.3
+    };
     let mut rows: Vec<Vec<(f64, f64, bool)>> = Vec::new();
     let mut from = 0;
     let mut live: Vec<(P, P)> = Vec::new();
@@ -65,13 +81,17 @@ pub fn lines(shapes: &Shapes, room: f64, angle: f64) -> Vec<Vec<P>> {
                     .filter(|(_, p)| !p.2)
                     .map(|(n, p)| (n, (p.0 - x).abs().min((p.1 - x).abs())))
                     .min_by(|a, b| a.1.total_cmp(&b.1));
-                let Some((n, away)) = near.filter(|n| n.1 <= room * 2.0) else {
+                let Some((n, _)) = near.filter(|n| n.1 <= room * 2.0) else {
                     break;
                 };
-                let _ = away;
                 let p = &mut rows[row + 1][n];
-                p.2 = true;
                 let (near_end, far_end) = if (p.0 - x).abs() <= (p.1 - x).abs() { (p.0, p.1) } else { (p.1, p.0) };
+                // (Never on through the air to the next piece of the part.)
+                let (from, to) = ([x, y(row)], [near_end, y(row + 1)]);
+                if ![0.25, 0.5, 0.75].iter().all(|t| held([from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t])) {
+                    break;
+                }
+                p.2 = true;
                 run.push([near_end, y(row + 1)]);
                 run.push([far_end, y(row + 1)]);
                 (row, x) = (row + 1, far_end);
@@ -196,4 +216,23 @@ fn joined(pieces: Vec<Vec<P>>) -> Vec<Vec<P>> {
         out.push(run);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lines_never_join_through_the_air_between_two_pieces() {
+        let square = |x: f64| vec![vec![[x, 0.0], [x + 3.0, 0.0], [x + 3.0, 3.0], [x, 3.0]]];
+        let shapes: Shapes = vec![square(0.0), square(4.5)];
+        for angle in [0.0f64, 45.0, 135.0] {
+            for run in lines(&shapes, 2.0, angle.to_radians()) {
+                for pair in run.windows(2) {
+                    let mid = [(pair[0][0] + pair[1][0]) / 2.0, (pair[0][1] + pair[1][1]) / 2.0];
+                    assert!(!(3.4..4.1).contains(&mid[0]), "a line crosses the gap at {mid:?}");
+                }
+            }
+        }
+    }
 }
