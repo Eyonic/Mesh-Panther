@@ -790,6 +790,13 @@ fn the_less_common_options_of_a_detail() {
         more: More { sweep: 4.0, open: true, ..Default::default() },
         view: Some(View::Top),
     });
+    // Its height from a line in the front drawing: 12 mm above the
+    // underside at the left of the part, 22 mm at the right. The bar is
+    // around x = 20..28, so its top is near 17 + 2 + 2.
+    let mut lifted = hook.clone();
+    lifted.details[0].more.rise = vec![[0.0, 12.0], [1.0, 22.0]];
+    let high = build(&lifted, 0.4).bounds().unwrap().1[2];
+    assert!(high > 19.5 && high < 21.8, "{high}");
     // Climbing 10 mm from its start to its end, it ends that much higher.
     let mut ramp = hook.clone();
     ramp.details[0].more.climb = 10.0;

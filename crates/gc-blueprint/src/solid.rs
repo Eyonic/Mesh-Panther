@@ -357,9 +357,12 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
     // Room for what sticks out of each face.
     let mut lo = [0.0f32; 3];
     let mut hi = [bp.width, bp.depth, bp.height];
-    for d in details.iter().filter(|d| d.raise + d.more.sweep.max(d.more.sweep_tall) / 2.0 > 0.0) {
+    for d in details
+        .iter()
+        .filter(|d| d.raise + d.more.sweep.max(d.more.sweep_tall) / 2.0 > 0.0 || !d.more.rise.is_empty())
+    {
         // (A swept bar reaches half its thickness further.)
-        let mut reach = d.raise
+        let mut reach = d.raise.max(d.more.rise.iter().map(|p| p[1] - bp.height).fold(f32::MIN, f32::max))
             + if d.more.sweep > 0.0 { (d.more.climb * d.more.turns.max(1.0)).max(0.0) } else { 0.0 }
             + if d.more.sweep > 0.0 { d.more.sweep.max(d.more.sweep_tall) / 2.0 } else { 0.0 };
         if d.more.tilt != [0.0; 2] {
@@ -635,6 +638,19 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                     top,
                     sweep: d.more.sweep.max(0.0),
                     square: d.more.sweep_square,
+                    rise: (view == View::Top && d.more.rise.len() >= 2 && d.more.sweep > 0.0).then(|| {
+                        let mut line = d.more.rise.clone();
+                        line.sort_by(|a, b| a[0].total_cmp(&b[0]));
+                        (0..na)
+                            .map(|i| {
+                                let x = (origin[0] + i as f32 * cell) / bp.width.max(1e-6);
+                                let after = line.partition_point(|p| p[0] < x).clamp(1, line.len() - 1);
+                                let (a, b) = (line[after - 1], line[after]);
+                                let t = ((x - a[0]) / (b[0] - a[0]).max(1e-6)).clamp(0.0, 1.0);
+                                a[1] + (b[1] - a[1]) * t - bp.height
+                            })
+                            .collect()
+                    }),
                     drape: d.more.drape,
                     open: (d.more.open && d.more.sweep > 0.0 && d.outline.len() >= 2).then(|| {
                         let size = bp.view_size(view);
@@ -939,6 +955,12 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                                         }],
                                         None => straight,
                                     };
+                                    // Its height given by a line in the
+                                    // front drawing.
+                                    let raise = &match &extra.rise {
+                                        Some(high) => high[i],
+                                        None => *raise,
+                                    };
                                     // Climbing: the turn of the bar nearest
                                     // in height to this node.
                                     let raise = &match &extra.coil {
@@ -1187,6 +1209,9 @@ struct Extra {
     open: Option<Vec<f32>>,
     /// Measured from the part's own surface, not from the flat face.
     drape: bool,
+    /// For a bar drawn from above: how far out of the top face its middle
+    /// lies, for every grid step across the width.
+    rise: Option<Vec<f32>>,
     /// How high the swept bar is (`sweep` is its width).
     tall: f32,
     /// The swept bar is square.

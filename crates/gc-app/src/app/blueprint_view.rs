@@ -1611,6 +1611,30 @@ fn pen_line(nodes: &[([f32; 2], [f32; 2])], closed: bool) -> Vec<[f32; 2]> {
     line
 }
 
+/// The top edge of a shape in the front drawing, as the height line of a
+/// bar: points of (share of the part's width, mm above the underside).
+fn rise_from(bp: &Blueprint, front_shape: usize) -> Vec<[f32; 2]> {
+    let shape = &bp.details[front_shape];
+    let size = bp.view_size(View::Front);
+    let points: Vec<[f32; 2]> = shape.outline.iter().map(|p| [p[0] * size[0], p[1] * size[1]]).collect();
+    let lo = points.iter().map(|p| p[0]).fold(f32::MAX, f32::min);
+    let hi = points.iter().map(|p| p[0]).fold(f32::MIN, f32::max);
+    let n = points.len();
+    (0..=48)
+        .filter_map(|s| {
+            // (Just inside its ends, where its sides are.)
+            let x = lo + (hi - lo) * (s as f32 * 0.998 + 0.048) / 48.1;
+            let top = (0..n)
+                .filter_map(|e| {
+                    let (a, b) = (points[e], points[(e + 1) % n]);
+                    ((a[0] <= x) != (b[0] <= x)).then(|| a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0]))
+                })
+                .fold(f32::MIN, f32::max);
+            (top > f32::MIN).then(|| [x / size[0], top + shape.more.up.max(0.0)])
+        })
+        .collect()
+}
+
 /// Where the part stands on the bed.
 fn part_offset(session: &Session, bed: &super::Bed) -> glam::Vec3 {
     glam::Vec3::new(
@@ -3101,6 +3125,8 @@ impl App {
                     let mut shift: Option<(usize, bool)> = None;
                     let mut stand: Option<usize> = None;
                     let mut section_like: Option<(usize, usize)> = None;
+                    let mut rise_like: Option<(usize, usize)> = None;
+                    let in_front = session.bp.details_in(View::Front);
                     for (i, detail) in session.bp.details.iter_mut().enumerate() {
                         let Some(number) = in_view.iter().position(|&d| d == i) else {
                             continue;
@@ -3319,6 +3345,26 @@ impl App {
                                                 }
                                             });
                                             ui.end_row();
+                                            if dv == View::Top {
+                                                ui.label("Its height")
+                                                    .on_hover_text("Draw a shape in the front drawing whose top edge is the line the bar should follow in height, and pick it here. The bar then runs where it is drawn from above, as high as that line: its path through space is given by the two drawings. That shape is switched off.");
+                                                ui.horizontal(|ui| {
+                                                    ui.menu_button("like a front shape", |ui| {
+                                                        if in_front.is_empty() {
+                                                            ui.label("There is no shape in the front drawing yet.");
+                                                        }
+                                                        for (n, &other) in in_front.iter().enumerate() {
+                                                            if ui.button(format!("Front shape {}", n + 1)).clicked() {
+                                                                rise_like = Some((i, other));
+                                                            }
+                                                        }
+                                                    });
+                                                    if !more.rise.is_empty() && ui.button("level").clicked() {
+                                                        more.rise.clear();
+                                                    }
+                                                });
+                                                ui.end_row();
+                                            }
                                             ui.label("Its cross-section")
                                                 .on_hover_text("The shape of the bar when cut through: from the inside of the line (left) to the outside, and from low to high. A triangle gives a ridge or a knife edge, a half-round shape a bead.");
                                             ui.vertical(|ui| {
@@ -3413,6 +3459,11 @@ impl App {
                     if let Some(i) = choose {
                         session.outline = loop_of_detail(&session.bp, i);
                         session.selected = None;
+                    }
+                    if let Some((i, other)) = rise_like {
+                        session.bp.details[i].more.rise = rise_from(&session.bp, other);
+                        session.bp.details[other].more.off = true;
+                        session.outline = None;
                     }
                     if let Some((i, other)) = section_like {
                         let size = session.bp.view_size(dv);

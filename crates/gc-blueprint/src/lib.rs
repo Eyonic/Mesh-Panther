@@ -309,6 +309,12 @@ pub struct More {
     /// in a curved top, a bar that runs over a hill.
     #[serde(default)]
     pub drape: bool,
+    /// For a bar drawn from above: how high its middle lies along the
+    /// width of the part, as points (share of the width, mm above the
+    /// underside), taken from a line drawn in the front drawing. Its path
+    /// through space is then given by two drawings. Empty: level.
+    #[serde(default)]
+    pub rise: Vec<Point>,
     /// The bar of a sweep is square instead of round.
     #[serde(default)]
     pub sweep_square: bool,

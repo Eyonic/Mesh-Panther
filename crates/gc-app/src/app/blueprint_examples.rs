@@ -294,7 +294,7 @@ impl Maker {
 }
 
 /// The names of the examples, easiest first.
-pub const NAMES: [&str; 119] = [
+pub const NAMES: [&str; 120] = [
     "key tag",
     "washer",
     "coaster",
@@ -414,6 +414,7 @@ pub const NAMES: [&str; 119] = [
     "spring",
     "marble run",
     "domed badge",
+    "wave rail",
 ];
 
 /// The example with that name.
@@ -2604,6 +2605,43 @@ pub fn make(name: &str) -> Option<Session> {
             m.draw(Basic::Star, [22.0, 22.0], [58.0, 58.0]).depth(1.6, false).drape();
             m.circle([40.0, 40.0], 46.0).depth(0.0, false).bar(1.6).drape();
             m.circle([40.0, 40.0], 62.0).depth(0.6, false).bar(3.0).drape();
+            m.done()
+        }
+        // A rail whose path is given by two drawings: from above it
+        // snakes along the block, and in the front drawing a wavy line
+        // says how high it runs.
+        "wave rail" => {
+            let mut m = Maker::new(name, 120.0, 50.0, 30.0);
+            m.outside(Basic::Rounded);
+            // The height line: the top edge of a shape in the front drawing.
+            m.view(View::Front).draw(Basic::Box, [6.0, 0.0], [114.0, 20.0]).depth(1.0, false);
+            {
+                let wave = m.0.selected_detail_mut().expect("the height line");
+                wave.outline = (0..=48)
+                    .map(|i| {
+                        let t = i as f32 / 48.0;
+                        [(6.0 + 108.0 * t) / 120.0, (20.0 + 8.0 * (t * 2.5 * std::f32::consts::TAU).sin()) / 30.0]
+                    })
+                    .chain([[114.0 / 120.0, 0.0], [6.0 / 120.0, 0.0]])
+                    .collect();
+                wave.more.up = 24.0;
+            }
+            let front_shape = m.0.bp.details.len() - 1;
+            m.view(View::Top).draw(Basic::Box, [10.0, 20.0], [20.0, 30.0]).depth(1.0, false);
+            let rise = rise_from(&m.0.bp, front_shape);
+            {
+                let rail = m.0.selected_detail_mut().expect("the rail");
+                rail.outline = (0..=48)
+                    .map(|i| {
+                        let t = i as f32 / 48.0;
+                        [(8.0 + 104.0 * t) / 120.0, (25.0 + 14.0 * (t * std::f32::consts::TAU).sin()) / 50.0]
+                    })
+                    .collect();
+                rail.more.sweep = 5.0;
+                rail.more.open = true;
+                rail.more.rise = rise;
+            }
+            m.0.bp.details[front_shape].more.off = true;
             m.done()
         }
         _ => return None,

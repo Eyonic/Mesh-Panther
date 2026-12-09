@@ -335,6 +335,12 @@ shapes overlap the later one wins), and a "More" section:
   part under it instead of from the flat face. A raised shape is evenly
   high on a dome, an engraving evenly deep in a curved top, and a bar
   along a line runs over the hills of the part.
+- **Its height: like a front shape** (for a bar drawn from above): draw
+  a shape in the front drawing whose top edge is the line the bar should
+  follow in height, and pick it. The bar then runs where it is drawn
+  from above and as high as that line, so its path through space is
+  given by two drawings. "Placed higher" on the front shape lifts the
+  line above the part.
 - **Changes into**: a second shape it changes into along its height or
   depth: square to round, wide to narrow, or narrow to wide. A third
   shape can be passed halfway (a belly, a waist). The three are joined
