@@ -3394,52 +3394,60 @@ impl App {
         if session.tool == Tool::Measure {
             // The ruler on the part: click two places on it, and the
             // distance between them is shown. A third click starts anew.
-            if response.clicked() {
-                if let Some(at) = response.interact_pointer_pos() {
-                    let (eye, toward) = rays(at);
-                    // A click in or on the rim of a round hole (or on a
-                    // round boss) of the top means its middle.
-                    let top = session.bp.height;
-                    let from = eye - part_offset(session, &bed);
-                    let round = (toward.z.abs() > 1e-4)
-                        .then(|| from + toward * ((top - from.z) / toward.z))
-                        .and_then(|on_top| {
-                            top_rounds(&session.bp)
-                                .into_iter()
-                                .filter(|(c, r)| ((on_top.x - c[0]).powi(2) + (on_top.y - c[1]).powi(2)).sqrt() <= r * 1.15 + 0.5)
-                                .min_by(|a, b| a.1.total_cmp(&b.1))
-                                .map(|(c, _)| glam::Vec3::new(c[0], c[1], top))
-                        });
-                    // Otherwise a corner of the part close to the click, or
-                    // else an edge, is meant (Alt: just where the click is).
-                    let free = ui.input(|i| i.modifiers.alt);
-                    let offset = part_offset(session, &bed);
-                    let caught = |hit: glam::Vec3| {
-                        if free {
-                            return hit;
-                        }
-                        let mesh = session.opened.as_ref().unwrap_or(&session.mesh);
-                        let reach = (session.bp.width.max(session.bp.depth).max(session.bp.height) * 0.06).max(1.5);
-                        let mut best: Option<(f32, glam::Vec3)> = None;
-                        for (place, corner) in sharp_near(mesh, hit, reach) {
-                            let Some(there) = on_screen(place + offset) else { continue };
-                            let far = there.distance(at);
-                            // (A corner wins over an edge that is a little nearer.)
-                            let (within, score) = if corner { (14.0, far - 8.0) } else { (8.0, far) };
-                            if far <= within && best.is_none_or(|b| score < b.0) {
-                                best = Some((score, place));
-                            }
-                        }
-                        best.map_or(hit, |b| b.1)
-                    };
-                    if let Some(hit) = round.or_else(|| ray_hit(session, &bed, eye, toward).map(|h| caught(h.0))) {
-                        if session.ruler.len() >= 2 {
-                            session.ruler.clear();
-                        }
-                        session.ruler.push(hit);
+            // What a click at a place on screen means: the middle of a
+            // round hole (or boss) of the top when it is in or on the rim
+            // of one; else a corner of the part close to it, or an edge
+            // (Alt: just where the click is).
+            let free = ui.input(|i| i.modifiers.alt);
+            let aim = |session: &Session, at: egui::Pos2| -> Option<(glam::Vec3, &'static str)> {
+                let (eye, toward) = rays(at);
+                let offset = part_offset(session, &bed);
+                let top = session.bp.height;
+                let from = eye - offset;
+                let round = (toward.z.abs() > 1e-4 && !free)
+                    .then(|| from + toward * ((top - from.z) / toward.z))
+                    .and_then(|on_top| {
+                        top_rounds(&session.bp)
+                            .into_iter()
+                            .filter(|(c, r)| ((on_top.x - c[0]).powi(2) + (on_top.y - c[1]).powi(2)).sqrt() <= r * 1.15 + 0.5)
+                            .min_by(|a, b| a.1.total_cmp(&b.1))
+                            .map(|(c, _)| glam::Vec3::new(c[0], c[1], top))
+                    });
+                if let Some(middle) = round {
+                    return Some((middle, "middle of the hole"));
+                }
+                let hit = ray_hit(session, &bed, eye, toward)?.0;
+                if free {
+                    return Some((hit, ""));
+                }
+                let mesh = session.opened.as_ref().unwrap_or(&session.mesh);
+                let reach = (session.bp.width.max(session.bp.depth).max(session.bp.height) * 0.06).max(1.5);
+                let mut best: Option<(f32, glam::Vec3, bool)> = None;
+                for (place, corner) in sharp_near(mesh, hit, reach) {
+                    let Some(there) = on_screen(place + offset) else { continue };
+                    let far = there.distance(at);
+                    // (A corner wins over an edge that is a little nearer.)
+                    let (within, score) = if corner { (14.0, far - 8.0) } else { (8.0, far) };
+                    if far <= within && best.is_none_or(|b| score < b.0) {
+                        best = Some((score, place, corner));
                     }
                 }
+                Some(match best {
+                    Some((_, place, true)) => (place, "corner"),
+                    Some((_, place, false)) => (place, "edge"),
+                    None => (hit, ""),
+                })
+            };
+            if response.clicked() {
+                if let Some((hit, _)) = response.interact_pointer_pos().and_then(|at| aim(session, at)) {
+                    if session.ruler.len() >= 2 {
+                        session.ruler.clear();
+                    }
+                    session.ruler.push(hit);
+                }
             }
+            // Before the click: a mark where it would land, and on what.
+            let aimed = ui.input(|i| i.pointer.hover_pos()).filter(|_| response.hovered()).and_then(|at| aim(session, at));
             let offset = part_offset(session, &bed);
             let painter = ui
                 .ctx()
@@ -3466,9 +3474,20 @@ impl App {
                 let frame = egui::Rect::from_center_size(middle, galley.size() + egui::vec2(12.0, 8.0));
                 painter.rect_filled(frame, 4.0, egui::Color32::from_black_alpha(210));
                 painter.galley(frame.min + egui::vec2(6.0, 4.0), galley, egui::Color32::WHITE);
-            } else if session.ruler.len() == 1 {
-                if let (Some(from), Some(now)) = (places[0], ui.input(|i| i.pointer.hover_pos()).filter(|_| response.hovered())) {
-                    painter.line_segment([from, now], egui::Stroke::new(1.0, colour));
+            }
+            if let Some((place, what)) = aimed {
+                if let Some(there) = on_screen(place + offset) {
+                    if let ([_], [Some(from)]) = (&session.ruler[..], &places[..]) {
+                        painter.line_segment([*from, there], egui::Stroke::new(1.0, colour));
+                    }
+                    painter.circle_stroke(there, 6.0, egui::Stroke::new(2.0, colour));
+                    if !what.is_empty() {
+                        painter.circle_filled(there, 2.5, colour);
+                        let galley = painter.layout_no_wrap(what.to_string(), egui::FontId::proportional(12.0), egui::Color32::WHITE);
+                        let frame = egui::Rect::from_min_size(there + egui::vec2(10.0, 8.0), galley.size() + egui::vec2(8.0, 4.0));
+                        painter.rect_filled(frame, 3.0, egui::Color32::from_black_alpha(200));
+                        painter.galley(frame.min + egui::vec2(4.0, 2.0), galley, egui::Color32::WHITE);
+                    }
                 }
             }
             return false;

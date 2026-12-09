@@ -158,6 +158,8 @@ rim) means the middle of the hole, so hole-to-hole distances are exact.
 Elsewhere a click catches on a corner of the part close to it,
 or else on an edge (Alt: exactly where you click); the solid's corners
 are true to about a quarter of a millimetre on a part of 100 mm.
+Before you click, a ring follows the mouse and shows where the click
+would land and on what: "corner", "edge" or "middle of the hole".
 A third click starts a new measurement. With "Look inside" on, the inside
 can be measured as well.
 
