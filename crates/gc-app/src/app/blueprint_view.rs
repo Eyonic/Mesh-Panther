@@ -386,6 +386,10 @@ pub struct Session {
     /// the 3D view (none: all of them), and what the view was built with.
     upto: Option<usize>,
     built_upto: Option<usize>,
+    /// Look inside: the front is cut away on screen up to this part of
+    /// the depth. The part itself is not changed.
+    cut: Option<f32>,
+    built_cut: Option<f32>,
     /// The corners clicked so far with the pen, and in which drawing.
     pen: (View, Vec<([f32; 2], [f32; 2])>),
     /// A bump or pocket being dragged over the part in the 3D view: which,
@@ -492,6 +496,8 @@ impl Session {
             built: None,
             upto: None,
             built_upto: None,
+            cut: None,
+            built_cut: None,
             draw_on_part: None,
             pen: (View::Top, Vec::new()),
             pen_face: None,
@@ -2550,6 +2556,7 @@ impl App {
             .as_ref()
             .is_some_and(|(bp, c)| *bp == session.bp && *c == coarse)
             && session.built_upto == session.upto
+            && session.built_cut == session.cut
         {
             return;
         }
@@ -2580,6 +2587,15 @@ impl App {
             None => gc_blueprint::build(&session.bp, cell),
         };
         session.built_upto = session.upto;
+        session.built_cut = session.cut;
+        // Looking inside: what is shown has its front cut away.
+        let opened = session.cut.map(|part| {
+            let mut shown = session.bp.clone();
+            if let Some(steps) = session.upto {
+                shown.details.truncate(steps);
+            }
+            gc_blueprint::build_cut(&shown, cell, Some(part * shown.depth))
+        });
         session.overhang = session.mesh.overhang_area();
         // Parts shown with it that are kept in place follow its changes.
         if session.bp.with.iter().any(|o| o.stay != [0; 3]) {
@@ -2604,10 +2620,10 @@ impl App {
             (self.bed.min[0] + self.bed.max[0]) / 2.0 - session.bp.width / 2.0,
             (self.bed.min[1] + self.bed.max[1]) / 2.0 - session.bp.depth / 2.0,
         ];
-        let mesh = &session.mesh;
         // What hangs below the part's underside stands on the bed, as it
         // will when it is printed.
-        let lift = mesh.bounds().map_or(0.0, |(lo, _)| (-lo[2]).max(0.0));
+        let lift = session.mesh.bounds().map_or(0.0, |(lo, _)| (-lo[2]).max(0.0));
+        let mesh = opened.as_ref().unwrap_or(&session.mesh);
         let block = [session.bp.width, session.bp.depth, session.bp.height];
         let smooth = mesh.smooth_normals();
         let mut triangles = Vec::with_capacity(mesh.triangles.len());
@@ -3909,6 +3925,20 @@ impl App {
                 .clicked()
             {
                 wanted = Some("sheet");
+            }
+            if let Some(session) = &mut self.blueprint {
+                let mut inside = session.cut.is_some();
+                if icons::selectable_named(ui, inside, "look-inside", "Look inside")
+                    .on_hover_text("Cut the front of the part away on screen, to see pockets, walls and holes from the inside; the part itself is not changed")
+                    .clicked()
+                {
+                    inside = !inside;
+                    session.cut = inside.then_some(0.5);
+                }
+                if let Some(cut) = &mut session.cut {
+                    ui.add(egui::Slider::new(cut, 0.02..=0.98).show_value(false))
+                        .on_hover_text("How far the cut goes, from the front to the back");
+                }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 egui::widgets::global_theme_preference_buttons(ui);

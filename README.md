@@ -146,8 +146,15 @@ Fewer steps
 
 Not built yet: its own slicer (G-code from a design or blueprint needs
 PrusaSlicer installed, and there is no STL import), the AI assistant,
-clicking faces and edges of the solid, section view, measuring, autosave,
+clicking faces and edges of the solid, measuring in 3D,
 the webcam and the files stored on the printer.
+
+### Looking inside
+
+"Look inside" in the top bar of the blueprint cuts the front of the part
+away on screen, with a slider for how far: pockets, walls, holes and
+hollow parts are seen from the inside. Only the picture changes; the part,
+its STL and its G-code stay whole.
 
 ### Making one shape of two, and growing a shape
 

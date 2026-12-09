@@ -343,6 +343,13 @@ pub fn auto_cell(bp: &Blueprint) -> f32 {
 /// x 0..width, y 0..depth, z 0..height. Raised details stick out above the
 /// top (top view) or in front of the front face (front view, towards -y).
 pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
+    build_cut(bp, cell, None)
+}
+
+/// The solid with its front cut away, to look inside: everything nearer
+/// than `cut` mm from the front face (y below it) is left out, and the cut
+/// is closed. The part itself is `build`; this is only for showing.
+pub fn build_cut(bp: &Blueprint, cell: f32, cut: Option<f32>) -> Mesh {
     let mut bp = bp.clone();
     bp.sanitize();
     bp.details.retain(|d| !d.more.off);
@@ -1072,6 +1079,16 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
     }
     if bp.shell > 0.0 {
         hollow(&mut field, [nx, ny, nz], bp.shell, bp.shell_open);
+    }
+    if let Some(cut) = cut {
+        for k in 0..nz {
+            for j in 0..ny {
+                let before = cut - (origin[1] + j as f32 * cell);
+                for value in &mut field[(k * ny + j) * nx..(k * ny + j + 1) * nx] {
+                    *value = value.max(before);
+                }
+            }
+        }
     }
     surface(&field, [nx, ny, nz], cell, origin)
 }

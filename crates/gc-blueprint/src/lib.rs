@@ -20,7 +20,7 @@ mod trace;
 use serde::{Deserialize, Serialize};
 
 pub use embed::{embed, extract, strip};
-pub use solid::{auto_cell, build, Mesh, stand_on};
+pub use solid::{auto_cell, build, build_cut, Mesh, stand_on};
 pub use trace::{trace, trace_painted, TraceOptions, Traced};
 
 pub type Point = [f32; 2];
