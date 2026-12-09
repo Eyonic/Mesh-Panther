@@ -315,6 +315,10 @@ shapes overlap the later one wins), and a "More" section:
   begins on the selected bump or pocket moves it over its face while you
   look at the part. One that stood on the surface stands on it again
   where you let go. A drag that begins anywhere else turns the view.
+- **Corners on the part**: the corners of the selected bump or pocket
+  show as dots on the part in the 3D view and can be dragged there. (Not
+  for circles or for curves with many points; those are reshaped in the
+  drawing.)
 - **Click a face of the part**: with a bump or pocket selected, a click
   on the part in the 3D view puts that shape where you clicked, in the
   drawing that looks at that face (it switches to it), standing square

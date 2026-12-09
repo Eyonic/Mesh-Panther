@@ -381,6 +381,9 @@ pub struct Session {
     /// A bump or pocket being dragged over the part in the 3D view: which,
     /// where on the part the drag began, and where it is in its drawing.
     move_on_part: Option<(usize, glam::Vec3, [f32; 2])>,
+    /// A corner of a bump or pocket being dragged on the part in the 3D
+    /// view: which shape, which corner, and where on the part it was.
+    corner_on_part: Option<(usize, usize, glam::Vec3)>,
     /// The pen began on a face of the part in the 3D view: its near face?
     pen_face: Option<bool>,
     /// A shape being drawn on the part in the 3D view: where on the
@@ -450,6 +453,7 @@ impl Session {
             pen: (View::Top, Vec::new()),
             pen_face: None,
             move_on_part: None,
+            corner_on_part: None,
             mesh: Mesh::default(),
             slicing: None,
             slicer: find_slicer(),
@@ -1635,6 +1639,23 @@ fn rise_from(bp: &Blueprint, front_shape: usize) -> Vec<[f32; 2]> {
         .collect()
 }
 
+/// A place of a drawing (in 0..1 of it) on the part as it stands on the
+/// bed: on the surface there, or on the flat face where there is none.
+fn on_part(session: &Session, bed: &super::Bed, view: View, near: bool, p: [f32; 2]) -> glam::Vec3 {
+    let size = session.bp.view_size(view);
+    let offset = part_offset(session, bed);
+    let (u, v) = (p[0] * size[0], p[1] * size[1]);
+    let out = if near { 1.0e4 } else { -1.0e4 };
+    let block = [session.bp.width, session.bp.depth, session.bp.height];
+    let (above, toward, level) = match view {
+        View::Top => (glam::Vec3::new(u, v, out), -glam::Vec3::Z, glam::Vec3::new(u, v, if near { block[2] } else { 0.0 })),
+        View::Front => (glam::Vec3::new(u, -out, v), glam::Vec3::Y, glam::Vec3::new(u, if near { 0.0 } else { block[1] }, v)),
+        View::Side => (glam::Vec3::new(out, u, v), -glam::Vec3::X, glam::Vec3::new(if near { block[0] } else { 0.0 }, u, v)),
+    };
+    let toward = if near { toward } else { -toward };
+    offset + hit_part(session, bed, above + offset, toward).map_or(level, |h| h.0)
+}
+
 /// Where the part stands on the bed.
 fn part_offset(session: &Session, bed: &super::Bed) -> glam::Vec3 {
     glam::Vec3::new(
@@ -2246,9 +2267,84 @@ impl App {
             // The pointer on the part: a drag that begins on the selected
             // bump or pocket moves it over its face.
             let pressed = ui.input(|i| i.pointer.press_origin());
+            let chosen = session.outline.and_then(|(view, l)| detail_at(&session.bp, view, l));
+            // The corners of the selected shape show on the part and can
+            // be dragged there (not a circle's, nor a curve's many points).
+            let corners: Vec<(usize, egui::Pos2, glam::Vec3)> = chosen
+                .map(|i| {
+                    let d = &session.bp.details[i];
+                    let view = session.bp.face_of(d);
+                    let plain = d.outline.len() <= 24
+                        && gc_blueprint::tidy::as_circle(&d.outline, session.bp.view_size(view)).is_none();
+                    let near = d.faces().0;
+                    d.outline
+                        .iter()
+                        .enumerate()
+                        .filter(|_| plain)
+                        .filter_map(|(k, p)| {
+                            let at = on_part(session, &bed, view, near, *p);
+                            on_screen(at).map(|s| (k, s, at))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            if !corners.is_empty() {
+                let painter = ui
+                    .ctx()
+                    .layer_painter(egui::LayerId::new(egui::Order::Foreground, ui.scope_id().with("corners on part")))
+                    .with_clip_rect(response.rect);
+                let hover = ui.input(|i| i.pointer.hover_pos());
+                for (k, at, _) in &corners {
+                    let hot = session.corner_on_part.is_some_and(|c| c.1 == *k)
+                        || hover.is_some_and(|h| h.distance(*at) < 9.0);
+                    painter.circle(
+                        *at,
+                        if hot { 6.5 } else { 4.5 },
+                        ui.visuals().extreme_bg_color,
+                        egui::Stroke::new(1.5, egui::Color32::from_rgb(90, 200, 120)),
+                    );
+                }
+            }
+            if response.drag_started_by(egui::PointerButton::Primary) {
+                session.corner_on_part = None;
+                if let (Some(i), Some(from)) = (chosen, pressed) {
+                    let nearest = corners
+                        .iter()
+                        .filter(|c| c.1.distance(from) < 9.0)
+                        .min_by(|a, b| a.1.distance(from).total_cmp(&b.1.distance(from)));
+                    if let Some((k, _, at)) = nearest {
+                        session.checkpoint();
+                        session.corner_on_part = Some((i, *k, *at - part_offset(session, &bed)));
+                    }
+                }
+            }
+            if let Some((i, k, hit)) = session.corner_on_part {
+                let alive = session.bp.details.get(i).is_some_and(|d| k < d.outline.len());
+                if !response.dragged_by(egui::PointerButton::Primary) || !alive {
+                    session.corner_on_part = None;
+                    return response.drag_stopped();
+                }
+                let view = session.bp.face_of(&session.bp.details[i]);
+                if let Some(now) = ui.input(|i| i.pointer.latest_pos()) {
+                    let (eye, toward) = rays(now);
+                    let eye = eye - part_offset(session, &bed);
+                    let axis = match view {
+                        View::Top => glam::Vec3::Z,
+                        View::Front => glam::Vec3::Y,
+                        View::Side => glam::Vec3::X,
+                    };
+                    let down = toward.dot(axis);
+                    if down.abs() > 1e-4 {
+                        let at = in_view(view, eye + toward * ((hit - eye).dot(axis) / down));
+                        let size = session.bp.view_size(view);
+                        session.bp.details[i].outline[k] =
+                            [(at[0] / size[0]).clamp(0.0, 1.0), (at[1] / size[1]).clamp(0.0, 1.0)];
+                    }
+                }
+                return true;
+            }
             if response.drag_started_by(egui::PointerButton::Primary) {
                 session.move_on_part = None;
-                let chosen = session.outline.and_then(|(view, l)| detail_at(&session.bp, view, l));
                 if let (Some(i), Some(from)) = (chosen, pressed) {
                     let (eye, toward) = rays(from);
                     if let Some((hit, ..)) = hit_part(session, &bed, eye, toward) {
