@@ -72,7 +72,19 @@ fn script(actions: &[String]) -> Result<Vec<Vec<egui::Event>>, String> {
     };
     let mut frames = Vec::new();
     for action in actions {
-        if let Some(text) = action.strip_prefix('=') {
+        if let Some(name) = action.strip_prefix('^') {
+            // A key by its name: ^Enter, ^Backspace, ^Escape.
+            let key = egui::Key::from_name(name).ok_or(format!("--mouse: no key called {name}"))?;
+            for pressed in [true, false] {
+                frames.push(vec![egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }]);
+            }
+        } else if let Some(text) = action.strip_prefix('=') {
             // Typed into whatever has the keyboard, then Enter.
             frames.push(vec![egui::Event::Text(text.to_string())]);
             for pressed in [true, false] {

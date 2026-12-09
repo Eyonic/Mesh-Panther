@@ -3873,7 +3873,7 @@ impl App {
                         ui,
                         session.tool == Tool::Pen,
                         "free-outline",
-                        "Pen (P): click corner after corner to draw any outline; press and drag instead to make a curve there. Click the first corner again, or double-click, to close it. Backspace takes the last corner back.",
+                        "Pen (P): click corner after corner to draw any outline; press and drag instead to make a curve there. Click the first corner again, or double-click, to close it; Enter leaves it open, as a bar along the line. Backspace takes the last corner back.",
                     )
                     .clicked()
                     {
@@ -4552,7 +4552,35 @@ impl App {
                     }
                 }
             }
-            if finish {
+            // Enter: not closed, but left as a line: a bar along it.
+            if session.pen.1.len() >= 2 && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                let there: Vec<[f32; 2]> = pen_line(&session.pen.1, false)
+                    .into_iter()
+                    .map(|p| p.map(|c| c.clamp(0.0, 1.0)))
+                    .collect();
+                session.pen.1.clear();
+                let mut outline = there;
+                if outline.len() == 2 {
+                    // (An outline has three points at least.)
+                    let middle = [0, 1].map(|k| (outline[0][k] + outline[1][k]) / 2.0);
+                    outline.insert(1, middle);
+                }
+                session.checkpoint();
+                session.bp.details.push(Detail {
+                    outline,
+                    raise: 1.0,
+                    both: false,
+                    far: false,
+                    pin: false,
+                    start: 0.0,
+                    slant: 0.0,
+                    more: gc_blueprint::More { sweep: 2.0, open: true, ..Default::default() },
+                    view: Some(view),
+                });
+                session.outline = loop_of_detail(&session.bp, session.bp.details.len() - 1);
+                session.selected = None;
+                session.tool = Tool::Pointer;
+            } else if finish {
                 let mut points: Vec<[f32; 2]> = pen_line(&session.pen.1, true)
                     .into_iter()
                     .map(|p| p.map(|c| c.clamp(0.0, 1.0)))
@@ -4844,6 +4872,16 @@ impl App {
                 let u = from_screen(at);
                 (1..shape_now.loops.len())
                     .filter(|&l| {
+                        // An open line has no inside: near it counts.
+                        let open = detail_at(&session.bp, view, l)
+                            .is_some_and(|d| session.bp.details[d].more.open);
+                        if open {
+                            return shape_now.loops[l].windows(2).any(|pair| {
+                                let (a, b) = (to_screen(pair[0]), to_screen(pair[1]));
+                                let along = ((at - a).dot(b - a) / (b - a).length_sq().max(1e-6)).clamp(0.0, 1.0);
+                                (a + (b - a) * along).distance(at) < 7.0
+                            });
+                        }
                         Shape {
                             loops: vec![shape_now.loops[l].clone()],
                         }
@@ -5424,7 +5462,13 @@ impl App {
             } else {
                 stroke
             };
-            painter.add(egui::Shape::closed_line(points.clone(), stroke));
+            // (An open line is not drawn back to its start.)
+            let open = detail_at(&session.bp, view, l).is_some_and(|d| session.bp.details[d].more.open);
+            if open {
+                painter.add(egui::Shape::line(points.clone(), stroke));
+            } else {
+                painter.add(egui::Shape::closed_line(points.clone(), stroke));
+            }
             let mut shown_handles: Vec<bool> = Vec::new();
             let nodes_here = gc_blueprint::corners::nodes(outline, size);
             let round_here = gc_blueprint::corners::any_round(&nodes_here);

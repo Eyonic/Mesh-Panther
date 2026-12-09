@@ -776,6 +776,23 @@ fn the_less_common_options_of_a_detail() {
     assert!((top - 10.0 - 22.5).abs() < 0.8, "{top}");
     let coil = spring.volume() - plain;
     assert!((coil - 3.0 * 355.0).abs() < 3.0 * 355.0 * 0.15, "{coil}");
+    // An open line: the same 4 mm bar, half sunk, along only the circle's
+    // first quarter and a bit: well under half of the whole ring.
+    let mut hook = block.clone();
+    hook.details.push(Detail {
+        outline: tidy::circle_at([20.0, 20.0], 8.0, size).into_iter().take(12).collect(),
+        raise: 0.5,
+        both: false,
+        far: false,
+        pin: false,
+        start: 0.0,
+        slant: 0.0,
+        more: More { sweep: 4.0, open: true, ..Default::default() },
+        view: Some(View::Top),
+    });
+    let ring = with(0.5, More { sweep: 4.0, ..Default::default() }).volume() - plain;
+    let part = build(&hook, 0.4).volume() - plain;
+    assert!(part > ring * 0.05 && part < ring * 0.5, "{part} {ring}");
     // A sweep: a 4 mm bar along the circle, half sunk in the face: half a ring.
     let bar = with(0.5, More { sweep: 4.0, ..Default::default() }).volume() - plain;
     assert!(bar > 0.4 * 632.0 && bar < 0.75 * 632.0, "{bar}");

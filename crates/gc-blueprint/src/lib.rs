@@ -300,6 +300,10 @@ pub struct More {
     /// ...and goes round this many times (nothing: once).
     #[serde(default)]
     pub turns: f32,
+    /// The line of a sweep is open: the bar does not go back from the
+    /// last point to the first (a hook, a handle, a stroke of writing).
+    #[serde(default)]
+    pub open: bool,
     /// The bar of a sweep is square instead of round.
     #[serde(default)]
     pub sweep_square: bool,

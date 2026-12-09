@@ -152,7 +152,7 @@ the webcam and the files stored on the printer.
 ## Checking the window without a person
 
 `gcode-cad --screenshot OUT.png FILE --mouse 'X,Y X,Y>X2,Y2 =TEXT'` (a drag
-ending in `!` keeps the button down) plays
+ending in `!` keeps the button down; `^Enter`, `^Backspace`, `^Escape` press a key) plays
 mouse clicks, drags and typed text in the real window before the picture
 is taken. The events are the same ones a real mouse gives, so buttons,
 number boxes and the drawing are exercised the way a person would.
@@ -299,7 +299,10 @@ shapes overlap the later one wins), and a "More" section:
   button.
 - **Pen (P)**: click corner after corner in a drawing to make any
   outline. Press and drag instead of clicking to make a curve through
-  that place, with handles as in a drawing program. Click the first corner again, or double-click, to close it;
+  that place, with handles as in a drawing program. Enter instead of
+  closing leaves the line open and makes a raised bar along it (a hook, a
+  handle, a stroke of writing); its thickness and height are under More,
+  and a click on the line selects it. Click the first corner again, or double-click, to close it;
   Backspace takes the last corner back, Esc drops it. The new outline is
   a hole or a bump like any other shape, and its corners can be dragged
   and rounded afterwards.

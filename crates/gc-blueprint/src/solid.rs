@@ -635,6 +635,25 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                     top,
                     sweep: d.more.sweep.max(0.0),
                     square: d.more.sweep_square,
+                    open: (d.more.open && d.more.sweep > 0.0 && d.outline.len() >= 2).then(|| {
+                        let size = bp.view_size(view);
+                        let points: Vec<[f32; 2]> =
+                            d.outline.iter().map(|p| [p[0] * size[0], p[1] * size[1]]).collect();
+                        (0..na * nb)
+                            .map(|index| {
+                                let at = [origin[0] + (index % na) as f32 * cell, origin[1] + (index / na) as f32 * cell];
+                                let mut best = f32::MAX;
+                                for pair in points.windows(2) {
+                                    let (a, b) = (pair[0], pair[1]);
+                                    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                                    let t = (((at[0] - a[0]) * dx + (at[1] - a[1]) * dy) / (dx * dx + dy * dy).max(1e-9))
+                                        .clamp(0.0, 1.0);
+                                    best = best.min((a[0] + dx * t - at[0]).powi(2) + (a[1] + dy * t - at[1]).powi(2));
+                                }
+                                best.sqrt()
+                            })
+                            .collect()
+                    }),
                     coil: (d.more.climb != 0.0 && d.more.sweep > 0.0 && d.outline.len() >= 2).then(|| {
                         let size = bp.view_size(view);
                         let points: Vec<[f32; 2]> =
@@ -884,6 +903,16 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                                 // a groove when it lies in the face.
                                 if extra.sweep > 0.0 {
                                     let (wide, tall) = (extra.sweep / 2.0, extra.tall / 2.0);
+                                    // (An open line has no inside: only how
+                                    // far the node is from it counts.)
+                                    let straight = match &extra.open {
+                                        Some(away) => away[match view {
+                                            View::Front => k * nx + i,
+                                            View::Top => j * nx + i,
+                                            View::Side => k * ny + j,
+                                        }],
+                                        None => straight,
+                                    };
                                     // Climbing: the turn of the bar nearest
                                     // in height to this node.
                                     let raise = &match &extra.coil {
@@ -1128,6 +1157,8 @@ struct Extra {
     /// A climbing bar: how far along the outline (0..1) each node of the
     /// drawing's grid is, mm climbed per turn, and the number of turns.
     coil: Option<(Vec<f32>, f32, usize)>,
+    /// An open line: how far each node of the drawing's grid is from it.
+    open: Option<Vec<f32>>,
     /// How high the swept bar is (`sweep` is its width).
     tall: f32,
     /// The swept bar is square.
