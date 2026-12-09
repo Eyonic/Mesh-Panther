@@ -212,7 +212,7 @@ drawing works like a drawing program: the pointer, one shape icon with all
 shapes behind it, the measure tool (click two things, type the distance),
 copies in rows and in a ring, a mirrored copy, extrude (a shape that
 sticks out, on one face or both) and hole depth (a hole that goes only
-part-way in). **New part → Drawn examples** has sixty parts made this
+part-way in). **New part → Drawn examples** has eighty parts made this
 way; `gcode-cad new:drawing:flange` opens one directly.
 
 ![Twenty drawn parts](docs/img/drawn-examples.png)
@@ -226,4 +226,18 @@ The last twenty are the hard ones: posts standing in a tray, round parts
 with a bore and bolt holes, a chimney on a sloping roof.
 
 ![Twenty hard drawn parts](docs/img/drawn-examples-3.png)
+
+Twenty more, harder again: round parts with holes across them, frames and
+rings, posts standing in pockets, features on all six faces.
+
+![Twenty harder drawn parts](docs/img/drawn-examples-4.png)
+
+### Resizing and round corners
+
+Select a shape and drag the squares around it to resize it (Shift keeps
+its proportions). A round corner is one corner, not a row of points: drag
+the small ring inside a corner to make it rounder (Alt: only that corner,
+right-click: sharp again), or type the roundness in the panel.
+
+![Corner rings and the resize box](docs/img/corner-handles.png)
 

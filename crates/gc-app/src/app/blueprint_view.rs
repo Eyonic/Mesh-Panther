@@ -70,6 +70,142 @@ struct BrushStroke {
 /// Handles of an outline that is a circle: its middle and a point on the rim.
 const CENTRE: usize = usize::MAX - 1;
 const RIM: usize = usize::MAX;
+/// Handles that are not points of the outline. In a shape with round
+/// corners, corner k is held at `CORNER + k`. The small ring that sets
+/// how round corner k is, is `ROUND + k`, and the eight handles of the box
+/// around the selected shape are `BOX + 0..8` (from bottom left, going
+/// round anticlockwise).
+const CORNER: usize = usize::MAX / 2;
+const ROUND: usize = CORNER + (1 << 24);
+const BOX: usize = ROUND + (1 << 24);
+/// How far (on screen) a roundness ring sits past the middle of its round,
+/// and how far the resize handles sit outside the shape.
+const RING_GAP: f32 = 16.0;
+const BOX_GAP: f32 = 12.0;
+
+/// A shape being pulled by a corner, a roundness ring or a resize handle:
+/// the corners it had when the pull began, and which rings move together.
+#[derive(Clone)]
+struct Shaping {
+    view: View,
+    outline: usize,
+    handle: usize,
+    nodes: Vec<gc_blueprint::corners::Node>,
+    together: Vec<usize>,
+    lo: [f32; 2],
+    hi: [f32; 2],
+}
+
+impl Shaping {
+    fn begin(
+        view: View,
+        outline: usize,
+        handle: usize,
+        nodes: Vec<gc_blueprint::corners::Node>,
+        points: &[[f32; 2]],
+        size: [f32; 2],
+        alone: bool,
+    ) -> Option<Self> {
+        use gc_blueprint::corners;
+        let k = match handle {
+            h if h >= BOX => 0,
+            h if h >= ROUND => h - ROUND,
+            h => h.checked_sub(CORNER)?,
+        };
+        if handle < BOX && k >= nodes.len() {
+            return None;
+        }
+        // Rings of corners that are equally round move together.
+        let together = if (ROUND..BOX).contains(&handle) && !alone {
+            (0..nodes.len())
+                .filter(|&j| {
+                    (nodes[j].radius - nodes[k].radius).abs() < 0.01
+                        && corners::bisector(&nodes, j).is_some()
+                })
+                .collect()
+        } else if (ROUND..BOX).contains(&handle) {
+            vec![k]
+        } else {
+            Vec::new()
+        };
+        let (lo, hi) = gc_blueprint::tidy::box_mm(points, size);
+        Some(Shaping {
+            view,
+            outline,
+            handle,
+            nodes,
+            together,
+            lo,
+            hi,
+        })
+    }
+
+    /// The outline with the handle pulled to `to` mm. `gap` is how far a
+    /// roundness ring sits past the middle of its round, in mm.
+    fn pulled(&self, to: [f32; 2], even: bool, gap: f32, size: [f32; 2]) -> Vec<[f32; 2]> {
+        use gc_blueprint::corners;
+        let to = [to[0].clamp(0.0, size[0]), to[1].clamp(0.0, size[1])];
+        let mut nodes = self.nodes.clone();
+        if self.handle >= BOX {
+            let (lo, hi) = pulled_box(self.lo, self.hi, self.handle - BOX, to, even);
+            for node in &mut nodes {
+                for a in 0..2 {
+                    let was = (self.hi[a] - self.lo[a]).max(1e-3);
+                    node.at[a] = lo[a] + (node.at[a] - self.lo[a]) * (hi[a] - lo[a]) / was;
+                }
+            }
+        } else if self.handle >= ROUND {
+            let k = self.handle - ROUND;
+            if let Some((toward, sin_half)) = corners::bisector(&self.nodes, k) {
+                let at = self.nodes[k].at;
+                let far = (to[0] - at[0]) * toward[0] + (to[1] - at[1]) * toward[1] - gap;
+                let radius = ((far * sin_half).max(0.0) * 10.0).round() / 10.0;
+                for &j in &self.together {
+                    nodes[j].radius = radius;
+                    nodes[j].segments = 0;
+                }
+            }
+        } else {
+            nodes[self.handle - CORNER].at = to;
+        }
+        corners::outline(&nodes, size)
+    }
+}
+
+/// The box `lo`..`hi` after handle `k` is pulled to `to` (all in mm).
+/// `even` keeps its proportions.
+fn pulled_box(lo: [f32; 2], hi: [f32; 2], k: usize, to: [f32; 2], even: bool) -> ([f32; 2], [f32; 2]) {
+    // Which side each handle moves: -1 the low one, 1 the high one.
+    const SIDES: [[i8; 2]; 8] = [[-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0]];
+    let side = SIDES[k % 8];
+    let (mut new_lo, mut new_hi) = (lo, hi);
+    for a in 0..2 {
+        match side[a] {
+            -1 => new_lo[a] = to[a].min(hi[a] - 0.5),
+            1 => new_hi[a] = to[a].max(lo[a] + 0.5),
+            _ => {}
+        }
+    }
+    if even {
+        let was = [hi[0] - lo[0], hi[1] - lo[1]];
+        let grow = (0..2)
+            .filter(|&a| side[a] != 0 && was[a] > 1e-3)
+            .map(|a| (new_hi[a] - new_lo[a]) / was[a])
+            .fold(0.0f32, f32::max);
+        for a in 0..2 {
+            let long = was[a] * grow;
+            match side[a] {
+                -1 => new_lo[a] = hi[a] - long,
+                1 => new_hi[a] = lo[a] + long,
+                _ => {
+                    let mid = (lo[a] + hi[a]) / 2.0;
+                    (new_lo[a], new_hi[a]) = (mid - long / 2.0, mid + long / 2.0);
+                }
+            }
+        }
+    }
+    (new_lo, new_hi)
+}
 
 /// The strokes as one byte per photo pixel (empty when there are none).
 fn paint_mask(photo: &Photo) -> Vec<u8> {
@@ -129,6 +265,7 @@ pub struct Session {
     undo: Vec<Blueprint>,
     redo: Vec<Blueprint>,
     drag: Option<PointRef>,
+    shaping: Option<Shaping>,
     selected: Option<PointRef>,
     /// Several points selected together (with a box or Shift-click).
     multi: Vec<PointRef>,
@@ -152,6 +289,8 @@ pub struct Session {
     /// The print settings tab is shown in place of the drawing.
     pub print_tab: bool,
     tool: Tool,
+    /// How wide the wall of a frame is made.
+    frame_wall: f32,
     /// What the copies box holds: how many across and how far apart, how
     /// many rows and how far apart, and how many in a ring.
     copies: (usize, f32, usize, f32, usize),
@@ -200,6 +339,7 @@ impl Session {
             undo: Vec::new(),
             redo: Vec::new(),
             drag: None,
+            shaping: None,
             selected: None,
             outline: None,
             clip: None,
@@ -208,6 +348,7 @@ impl Session {
             add_bumps: false,
             print_tab: false,
             tool: Tool::Pointer,
+            frame_wall: 2.0,
             copies: (3, 10.0, 1, 10.0, 6),
             last_shape: gc_blueprint::tidy::Basic::Box,
             open_shapes: false,
@@ -244,12 +385,13 @@ impl Session {
     /// Add an outline to a drawing as a hole (or a bump, when the strip
     /// says so) and select it. Gives its index in `all_loops`.
     fn add_outline(&mut self, view: View, points: Vec<[f32; 2]>) -> usize {
-        let index = if self.add_bumps && (self.bp.build == Build::Views || view == View::Top) {
+        let index = if self.add_bumps {
             self.bp.details.push(Detail {
                 outline: points,
                 raise: DETAIL_RAISE,
                 both: false,
                 far: false,
+                pin: false,
                 view: Some(view),
             });
             self.bp.shape(view).loops.len() + self.bp.details_in(view).len() - 1
@@ -289,9 +431,7 @@ impl Session {
         let Some((view, l)) = self.outline.filter(|o| o.1 > 0) else {
             return Err("Click a hole or shape in the drawing first".into());
         };
-        if self.bp.build != Build::Views && view != View::Top {
-            return Err("On a round part, bumps and pockets are drawn in the top drawing".into());
-        }
+
         if let Some(d) = self.selected_detail_mut() {
             d.raise = height;
             return Ok(());
@@ -302,6 +442,7 @@ impl Session {
             raise: height,
             both: false,
             far: false,
+            pin: false,
             view: Some(view),
         });
         let index = self.bp.shape(view).loops.len() + self.bp.details_in(view).len() - 1;
@@ -352,12 +493,112 @@ impl Session {
                 self.checkpoint();
                 self.set_faces(face);
             }
+            if sunk {
+                let was = self.selected_detail().is_some_and(|d| d.pin);
+                let mut pin = was;
+                ui.checkbox(&mut pin, "stands")
+                    .on_hover_text("Instead of cutting, leave material standing up to this depth inside a deeper pocket drawn before it: a post, a rib or a divider");
+                if pin != was {
+                    self.checkpoint();
+                    if let Some(d) = self.selected_detail_mut() {
+                        d.pin = pin;
+                    }
+                }
+            }
+            ui.separator();
+            if ui
+                .button("frame")
+                .on_hover_text("Keep only an edge this wide: the middle goes back level with the face. A bump becomes a frame or a ring, a pocket becomes a groove.")
+                .clicked()
+            {
+                let wall = self.frame_wall;
+                if !self.frame_selected(wall) {
+                    self.pending_error = Some("The shape is too small for a frame that wide".into());
+                }
+            }
+            ui.add(
+                egui::DragValue::new(&mut self.frame_wall)
+                    .speed(0.1)
+                    .range(0.4..=50.0)
+                    .suffix(" mm")
+                    .max_decimals(1),
+            );
+            ui.separator();
             if icons::named(ui, "through-hole", "Make it a hole right through again").clicked() {
                 self.checkpoint();
                 self.make_hole_again();
                 ui.close();
             }
         });
+    }
+
+    /// Make every corner of the selected shape `radius` mm round (0: sharp).
+    fn round_selected(&mut self, radius: f32) -> bool {
+        let Some((view, l)) = self.outline else {
+            return false;
+        };
+        let size = self.bp.view_size(view);
+        self.checkpoint();
+        match loop_mut(&mut self.bp, view, l) {
+            Some(points) => {
+                *points = gc_blueprint::corners::rounded(points, radius, size);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Pull the selected shape by a handle (see `CORNER`, `ROUND`, `BOX`)
+    /// to `to` mm, as the mouse does.
+    fn pull(&mut self, handle: usize, to: [f32; 2], even: bool, alone: bool, gap: f32) -> bool {
+        let Some((view, l)) = self.outline else {
+            return false;
+        };
+        let size = self.bp.view_size(view);
+        let Some(points) = loop_mut(&mut self.bp, view, l).map(|p| p.clone()) else {
+            return false;
+        };
+        let nodes = gc_blueprint::corners::nodes(&points, size);
+        let Some(shaping) = Shaping::begin(view, l, handle, nodes, &points, size, alone) else {
+            return false;
+        };
+        let new = shaping.pulled(to, even, gap, size);
+        if let Some(points) = loop_mut(&mut self.bp, view, l) {
+            *points = new;
+        }
+        true
+    }
+
+    /// Make the selected bump a frame (or the selected pocket a groove)
+    /// `wall` mm wide: the same shape, that much smaller, is put inside it
+    /// level with the face. False when it is too small for that.
+    fn frame_selected(&mut self, wall: f32) -> bool {
+        let Some((view, mm, Some(detail))) = self.selected_shape() else {
+            return false;
+        };
+        let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+        for p in &mm {
+            for k in 0..2 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+        let (w, h) = (hi[0] - lo[0], hi[1] - lo[1]);
+        if wall <= 0.0 || w <= 2.0 * wall + 0.2 || h <= 2.0 * wall + 0.2 {
+            return false;
+        }
+        let c = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+        let k = [(w - 2.0 * wall) / w, (h - 2.0 * wall) / h];
+        let inner: Vec<[f32; 2]> = mm
+            .iter()
+            .map(|p| [c[0] + (p[0] - c[0]) * k[0], c[1] + (p[1] - c[1]) * k[1]])
+            .collect();
+        self.checkpoint();
+        let level = Detail {
+            raise: 0.0,
+            ..detail
+        };
+        self.add_copy(view, &inner, Some(&level))
     }
 
     /// Which face the selected bump or pocket is on: 0 the one the
@@ -718,7 +959,7 @@ impl Session {
             .iter()
             .map(|p| [(p[0] / size[0]).clamp(0.0, 1.0), (p[1] / size[1]).clamp(0.0, 1.0)])
             .collect();
-        let as_detail = self.bp.build == Build::Views || view == View::Top;
+        let as_detail = true;
         let index = match raise {
             Some(raise) if as_detail => {
                 self.bp.details.push(gc_blueprint::Detail {
@@ -726,6 +967,7 @@ impl Session {
                     raise,
                     both: false,
                     far: false,
+                    pin: false,
                     view: Some(view),
                 });
                 self.bp.shape(view).loops.len() + self.bp.details_in(view).len() - 1
@@ -840,6 +1082,20 @@ impl Session {
             self.open_shapes = true;
             return;
         }
+        if n == 8 {
+            // For the self-test: a box drawn, its corners rounded with the
+            // ring, made wider by a handle, and left selected.
+            let view = self.shown;
+            let size = self.bp.view_size(view);
+            let (w, h) = (size[0], size[1]);
+            self.add_outline(
+                view,
+                gc_blueprint::tidy::basic(gc_blueprint::tidy::Basic::Box, [w * 0.25, h * 0.3], [w * 0.55, h * 0.7], size),
+            );
+            self.pull(ROUND, [w * 0.25 + 6.0, h * 0.3 + 6.0], false, false, 0.0);
+            self.pull(BOX + 3, [w * 0.75, h * 0.5], false, false, 0.0);
+            return;
+        }
         if n == 7 {
             // For the self-test: the first hole extruded.
             self.outline = Some((self.shown, 1));
@@ -868,7 +1124,7 @@ impl Session {
             std::collections::BTreeMap::new();
         let view_index = |v: View| View::ALL.iter().position(|x| *x == v).unwrap_or(0);
         for &(view, l, i) in &self.multi {
-            if i < CENTRE {
+            if i < CORNER {
                 groups.entry((view_index(view), l)).or_default().push(i);
             }
         }
@@ -942,7 +1198,7 @@ impl Session {
     }
 
     fn remove_point(&mut self, (view, outline, index): PointRef) {
-        if index >= CENTRE {
+        if index >= CORNER {
             return; // a circle's handles are not points
         }
         let own = self.bp.shape(view).loops.len();
@@ -1246,6 +1502,7 @@ fn retrace(session: &mut Session, resize: bool) -> Result<(), String> {
             raise: old.get(i).copied().unwrap_or(DETAIL_RAISE),
             both: false,
             far: false,
+            pin: false,
             view: Some(view),
         }));
     }
@@ -1350,7 +1607,8 @@ impl App {
             let [a, b, c] = mesh.corners(t);
             for k in 0..3 {
                 // Only truly flat faces: the facets of a round corner are not.
-                if flat[k].abs() < 0.9995 || n[k].abs() < 0.995 {
+                let _ = flat;
+                if n[k].abs() < 0.999 {
                     continue;
                 }
                 let at = (a[k] + b[k] + c[k]) / 3.0;
@@ -1906,7 +2164,7 @@ impl App {
             // ---- 2. Shape ------------------------------------------------
             1 => {
                 ui.label("The blue line is the outside of the part.")
-                    .on_hover_text("Drag a point to move it. Click the line to add a point. Right-click a point to remove it. Drag a box over empty space to select several points (Shift-click adds one), then drag one to move them all or press Delete. Click a hole, then Ctrl+C and Ctrl+V to copy it (Ctrl+D does both); it can be pasted in another drawing. The arrow keys move the selected hole 1 mm (Shift: 10, Alt: 0.1).");
+                    .on_hover_text("Select a shape and drag the squares around it to resize it (Shift keeps its proportions). Drag the small ring inside a corner to round it (Alt: only that corner; right-click: sharp again). Drag a point to move it. Click the line to add a point. Right-click a point to remove it. Drag a box over empty space to select several points (Shift-click adds one), then drag one to move them all or press Delete. Click a hole, then Ctrl+C and Ctrl+V to copy it (Ctrl+D does both); it can be pasted in another drawing. The arrow keys move the selected hole 1 mm (Shift: 10, Alt: 0.1).");
                 ui.add_space(8.0);
                 let view = session.shown;
                 ui.strong(format!("Tidy the {} drawing", view.label().to_lowercase()));
@@ -2092,6 +2350,7 @@ impl App {
                             raise: DETAIL_RAISE,
                             both: false,
                             far: false,
+                            pin: false,
                             view: Some(dv),
                         });
                         session.outline = Some((dv, own + session.bp.details_in(dv).len() - 1));
@@ -2461,6 +2720,23 @@ impl App {
                     replacement = Some(tidy::resized(&current, w, h, size));
                 }
             });
+            ui.horizontal(|ui| {
+                ui.label("Round corners");
+                let mut r = gc_blueprint::corners::roundest(&current, size);
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut r)
+                            .speed(0.1)
+                            .range(0.0..=w.min(h) / 2.0)
+                            .suffix(" mm")
+                            .max_decimals(1),
+                    )
+                    .on_hover_text("How round its corners are; 0 is sharp. On the drawing you can also drag the small ring inside a corner (Alt: only that corner).")
+                    .changed()
+                {
+                    replacement = Some(gc_blueprint::corners::rounded(&current, r, size));
+                }
+            });
             }
             ui.weak("Make it a plain shape:");
             if let Some(kind) = palette(ui, "Make it a") {
@@ -2559,7 +2835,7 @@ impl App {
                 egui::UiBuilder::new().max_rect(strip.shrink2(egui::vec2(5.0, 6.0))),
                 |ui| {
                     ui.spacing_mut().item_spacing.y = 3.0;
-                    let turned = session.bp.build == Build::Turned;
+                    let _turned = session.bp.build == Build::Turned;
                     // The three windows: photo, shape, size and print.
                     for (i, name) in STEPS.iter().enumerate() {
                         let icon = ["photo", "step-shape", "step-size"][i];
@@ -2749,12 +3025,12 @@ impl App {
                         let now = session.extrusion();
                         let on = now.is_some_and(|h| (h < 0.0) == sunk && h != 0.0);
                         let (icon, tip) = if sunk {
-                            ("pocket", "Hole depth: the selected hole goes only part-way into the part. Type how deep, and choose the face. A shallower one drawn inside a deeper one leaves a pin standing in it.")
+                            ("pocket", "Hole depth: the selected hole goes only part-way into the part. Type how deep, and choose the face. Tick stands to leave a post standing in a deeper pocket instead.")
                         } else {
                             ("extrude", "Extrude: the selected hole sticks out of the part instead. Type how far, and choose one face or both.")
                         };
                         let button = ui
-                            .add_enabled_ui(movable && (!turned || session.shown == View::Top), |ui| {
+                            .add_enabled_ui(movable, |ui| {
                                 icons::selectable_named(ui, on, icon, tip)
                             })
                             .inner;
@@ -2826,10 +3102,8 @@ impl App {
 
         // Which drawing is shown.
         if let Some(session) = &mut self.blueprint {
-            let turned = session.bp.build == Build::Turned;
-            if turned && session.shown == View::Side {
-                session.shown = View::Front;
-            }
+            let _turned = session.bp.build == Build::Turned;
+
             ui.painter()
                 .rect_filled(tabs, 0.0, ui.visuals().extreme_bg_color);
             ui.scope_builder(
@@ -2837,9 +3111,6 @@ impl App {
                 |ui| {
                     ui.horizontal(|ui| {
                         for view in View::ALL {
-                            if turned && view == View::Side {
-                                continue;
-                            }
                             let main = session
                                 .photo
                                 .as_ref()
@@ -2934,7 +3205,16 @@ impl App {
         let visuals = ui.visuals().clone();
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, visuals.extreme_bg_color);
-        let unused = session.bp.build == Build::Turned && view == View::Side;
+        let unused = false;
+        if session.bp.build == Build::Turned && view != View::Front {
+            painter.text(
+                rect.left_top() + egui::vec2(10.0, 26.0),
+                egui::Align2::LEFT_TOP,
+                "A round part: its shape comes from the front drawing. Holes, bumps and pockets drawn here count.",
+                egui::FontId::proportional(12.0),
+                visuals.weak_text_color(),
+            );
+        }
         let title = match view {
             View::Front => "Seen from the front: width × height",
             View::Side => "Seen from the side: depth × height",
@@ -3280,6 +3560,67 @@ impl App {
         // Holes and details show their points only while selected; until
         // then a click inside selects them.
         let active = session.outline.filter(|o| o.0 == view).map(|o| o.1);
+        let shape_now = all_loops(&session.bp, view);
+        // Every outline as corners (not circles: those have their own handles).
+        let corner_lists: Vec<Option<Vec<gc_blueprint::corners::Node>>> = shape_now
+            .loops
+            .iter()
+            .map(|o| {
+                gc_blueprint::tidy::as_circle(o, size)
+                    .is_none()
+                    .then(|| gc_blueprint::corners::nodes(o, size))
+            })
+            .collect();
+        let mm_screen = |m: [f32; 2]| to_screen([m[0] / size[0], m[1] / size[1]]);
+        // The roundness rings of an outline: (corner, where on screen).
+        let rings = |l: usize, nodes: &[gc_blueprint::corners::Node], active: Option<usize>| -> Vec<(usize, egui::Pos2)> {
+            let shown = active == Some(l) || (l == 0 && active.is_none());
+            if !shown || nodes.len() > 40 {
+                return Vec::new();
+            }
+            let n = nodes.len();
+            (0..n)
+                .filter_map(|k| {
+                    let (toward, sin_half) = gc_blueprint::corners::bisector(nodes, k)?;
+                    let room = |j: usize| mm_screen(nodes[j].at).distance(mm_screen(nodes[k].at));
+                    // Not where the line hardly bends, nor where there is no room.
+                    if sin_half > 0.99
+                        || (nodes[k].radius <= 0.0
+                            && (room((k + 1) % n) < 36.0 || room((k + n - 1) % n) < 36.0))
+                    {
+                        return None;
+                    }
+                    let far = RING_GAP / scale + nodes[k].radius / sin_half;
+                    Some((
+                        k,
+                        mm_screen([
+                            nodes[k].at[0] + toward[0] * far,
+                            nodes[k].at[1] + toward[1] * far,
+                        ]),
+                    ))
+                })
+                .collect()
+        };
+        // The eight resize handles around the selected hole or detail.
+        let box_handles = |l: usize, outline: &[[f32; 2]], active: Option<usize>| -> Option<[egui::Pos2; 8]> {
+            if l == 0 || active != Some(l) {
+                return None;
+            }
+            let (lo, hi) = gc_blueprint::tidy::box_mm(outline, size);
+            let xs = [lo[0], (lo[0] + hi[0]) / 2.0, hi[0]];
+            let ys = [lo[1], (lo[1] + hi[1]) / 2.0, hi[1]];
+            const WHERE: [(usize, usize); 8] =
+                [(0, 0), (1, 0), (2, 0), (2, 1), (2, 2), (1, 2), (0, 2), (0, 1)];
+            let middle = mm_screen([xs[1], ys[1]]);
+            Some(WHERE.map(|(i, j)| {
+                let at = mm_screen([xs[i], ys[j]]);
+                let out = egui::vec2(
+                    if i == 1 { 0.0 } else { (at.x - middle.x).signum() },
+                    if j == 1 { 0.0 } else { (at.y - middle.y).signum() },
+                );
+                at + out * BOX_GAP
+            }))
+        };
         let nearest_handle = |shape: &Shape, at: egui::Pos2| -> Option<(usize, usize)> {
             let mut best = (HANDLE_REACH, None);
             for (l, outline) in shape.loops.iter().enumerate() {
@@ -3296,10 +3637,33 @@ impl App {
                     }
                     continue;
                 }
-                for (i, p) in outline.iter().enumerate() {
-                    let d = to_screen(*p).distance(at);
-                    if d < best.0 {
-                        best = (d, Some((l, i)));
+                let Some(nodes) = corner_lists.get(l).and_then(|n| n.as_ref()) else {
+                    continue;
+                };
+                if gc_blueprint::corners::any_round(nodes) {
+                    // Round corners: one handle each, where the sides would meet.
+                    for (k, node) in nodes.iter().enumerate() {
+                        let d = mm_screen(node.at).distance(at);
+                        if d < best.0 {
+                            best = (d, Some((l, CORNER + k)));
+                        }
+                    }
+                } else {
+                    for (i, p) in outline.iter().enumerate() {
+                        let d = to_screen(*p).distance(at);
+                        if d < best.0 {
+                            best = (d, Some((l, i)));
+                        }
+                    }
+                }
+                for (k, p) in rings(l, nodes, active) {
+                    if p.distance(at) < best.0 {
+                        best = (p.distance(at), Some((l, ROUND + k)));
+                    }
+                }
+                for (k, p) in box_handles(l, outline, active).iter().flatten().enumerate() {
+                    if p.distance(at) < best.0 {
+                        best = (p.distance(at), Some((l, BOX + k)));
                     }
                 }
             }
@@ -3308,6 +3672,15 @@ impl App {
         // Nearest place on a line: outline, index to insert at, the point.
         let nearest_edge = |shape: &Shape, at: egui::Pos2| -> Option<(usize, usize, [f32; 2])> {
             let mut best = (EDGE_REACH, None);
+            let onto = |a: egui::Pos2, b: egui::Pos2| {
+                let ab = b - a;
+                let t = if ab.length_sq() > 0.0 {
+                    ((at - a).dot(ab) / ab.length_sq()).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                a + ab * t
+            };
             for (l, outline) in shape.loops.iter().enumerate() {
                 if gc_blueprint::tidy::as_circle(outline, size).is_some() {
                     continue; // no extra points on a circle
@@ -3315,18 +3688,27 @@ impl App {
                 if l > 0 && active != Some(l) {
                     continue;
                 }
+                if let Some(nodes) = corner_lists
+                    .get(l)
+                    .and_then(|n| n.as_ref())
+                    .filter(|n| gc_blueprint::corners::any_round(n))
+                {
+                    // Round corners: only the straight sides take a new corner.
+                    for k in 0..nodes.len() {
+                        let a = mm_screen(gc_blueprint::corners::ends(nodes, k).1);
+                        let b = mm_screen(gc_blueprint::corners::ends(nodes, (k + 1) % nodes.len()).0);
+                        let on = onto(a, b);
+                        if a.distance(b) > 2.0 && on.distance(at) < best.0 {
+                            best = (on.distance(at), Some((l, CORNER + k + 1, from_screen(on))));
+                        }
+                    }
+                    continue;
+                }
                 for i in 0..outline.len() {
-                    let (a, b) = (
+                    let on = onto(
                         to_screen(outline[i]),
                         to_screen(outline[(i + 1) % outline.len()]),
                     );
-                    let ab = b - a;
-                    let t = if ab.length_sq() > 0.0 {
-                        ((at - a).dot(ab) / ab.length_sq()).clamp(0.0, 1.0)
-                    } else {
-                        0.0
-                    };
-                    let on = a + ab * t;
                     if on.distance(at) < best.0 {
                         best = (on.distance(at), Some((l, i + 1, from_screen(on))));
                     }
@@ -3336,7 +3718,6 @@ impl App {
         };
 
         let own_loops = session.bp.shape(view).loops.len();
-        let shape_now = all_loops(&session.bp, view);
         let hover_handle = pointer.and_then(|p| nearest_handle(&shape_now, p));
         let hover_edge = if hover_handle.is_none() {
             pointer.and_then(|p| nearest_edge(&shape_now, p))
@@ -3362,10 +3743,24 @@ impl App {
             });
         let adding = ui.input(|i| i.modifiers.shift || i.modifiers.command);
         if placing.is_none() && !measuring && (response.drag_started() || response.clicked()) {
-            if let Some((l, i)) = hover_handle {
+            if let Some((l, i)) = hover_handle.filter(|h| (CORNER..CENTRE).contains(&h.1)) {
+                // A corner, a roundness ring or a resize handle.
+                session.multi.clear();
+                session.selected = None;
+                session.second = None;
+                session.outline = Some((view, l));
+                if response.drag_started() {
+                    if let Some(nodes) = corner_lists.get(l).cloned().flatten() {
+                        session.checkpoint();
+                        let alone = ui.input(|i| i.modifiers.alt);
+                        session.shaping =
+                            Shaping::begin(view, l, i, nodes, &shape_now.loops[l], size, alone);
+                    }
+                }
+            } else if let Some((l, i)) = hover_handle {
                 let me = (view, l, i);
                 let in_group = session.multi.len() > 1 && session.multi.contains(&me);
-                if response.clicked() && adding && i < CENTRE {
+                if response.clicked() && adding && i < CORNER {
                     // Shift-click adds a point to the selection, or takes it out.
                     if let Some(at) = session.multi.iter().position(|p| *p == me) {
                         session.multi.remove(at);
@@ -3373,7 +3768,7 @@ impl App {
                         if session.multi.is_empty() {
                             session
                                 .multi
-                                .extend(session.selected.filter(|s| s.0 == view && s.2 < CENTRE));
+                                .extend(session.selected.filter(|s| s.0 == view && s.2 < CORNER));
                         }
                         session.multi.push(me);
                     }
@@ -3390,6 +3785,31 @@ impl App {
                 }
                 session.selected = Some(me);
                 session.outline = Some((view, l));
+            } else if let Some((l, i, p)) = hover_edge.filter(|e| e.1 >= CORNER) {
+                // A new corner on a straight side of a shape with round corners.
+                if let Some(mut nodes) = corner_lists.get(l).cloned().flatten() {
+                    session.checkpoint();
+                    let k = (i - CORNER).min(nodes.len());
+                    nodes.insert(
+                        k,
+                        gc_blueprint::corners::Node {
+                            at: [p[0] * size[0], p[1] * size[1]],
+                            radius: 0.0,
+                            segments: 0,
+                        },
+                    );
+                    let new = gc_blueprint::corners::outline(&nodes, size);
+                    if let Some(points) = loop_mut(&mut session.bp, view, l) {
+                        *points = new.clone();
+                    }
+                    session.multi.clear();
+                    session.selected = None;
+                    session.outline = Some((view, l));
+                    if response.drag_started() {
+                        session.shaping =
+                            Shaping::begin(view, l, CORNER + k, nodes, &new, size, false);
+                    }
+                }
             } else if let Some((l, i, p)) = hover_edge {
                 session.checkpoint();
                 if let Some(points) = loop_mut(&mut session.bp, view, l) {
@@ -3512,6 +3932,24 @@ impl App {
                 }
             }
         }
+        if let (Some(shaping), Some(at)) = (session.shaping.clone(), response.interact_pointer_pos()) {
+            if shaping.view == view && response.dragged() {
+                let u = from_screen(at);
+                let even = ui.input(|i| i.modifiers.shift);
+                let new = shaping.pulled(
+                    [u[0] * size[0], u[1] * size[1]],
+                    even,
+                    RING_GAP / scale,
+                    size,
+                );
+                if let Some(points) = loop_mut(&mut session.bp, view, shaping.outline) {
+                    *points = new;
+                }
+            }
+        }
+        if response.drag_stopped() && session.shaping.as_ref().is_some_and(|s| s.view == view) {
+            session.shaping = None;
+        }
         if let (Some((v, l, last)), Some(at)) =
             (session.drag_whole, response.interact_pointer_pos())
         {
@@ -3543,12 +3981,35 @@ impl App {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Move);
         }
         if response.secondary_clicked() {
-            if let Some((l, i)) = hover_handle.filter(|h| h.1 < CENTRE) {
+            if let Some((l, i)) = hover_handle.filter(|h| h.1 < CORNER) {
                 session.checkpoint();
                 session.remove_point((view, l, i));
+            } else if let Some((l, i)) = hover_handle.filter(|h| h.1 < BOX) {
+                // A corner goes; a roundness ring makes its corner sharp again.
+                if let Some(mut nodes) = corner_lists.get(l).cloned().flatten() {
+                    session.checkpoint();
+                    if i >= ROUND {
+                        if let Some(node) = nodes.get_mut(i - ROUND) {
+                            node.radius = 0.0;
+                        }
+                    } else if nodes.len() > 3 && i - CORNER < nodes.len() {
+                        nodes.remove(i - CORNER);
+                    }
+                    if let Some(points) = loop_mut(&mut session.bp, view, l) {
+                        *points = gc_blueprint::corners::outline(&nodes, size);
+                    }
+                    session.selected = None;
+                }
             }
         }
-        if hover_handle.is_some() {
+        if let Some((_, i)) = hover_handle.filter(|h| (BOX..CENTRE).contains(&h.1)) {
+            ui.ctx().set_cursor_icon(match (i - BOX) % 4 {
+                0 => egui::CursorIcon::ResizeNeSw,
+                1 => egui::CursorIcon::ResizeVertical,
+                2 => egui::CursorIcon::ResizeNwSe,
+                _ => egui::CursorIcon::ResizeHorizontal,
+            });
+        } else if hover_handle.is_some() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
         } else if hover_edge.is_some() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
@@ -3717,8 +4178,30 @@ impl App {
                 stroke
             };
             painter.add(egui::Shape::closed_line(points.clone(), stroke));
+            let nodes_here = gc_blueprint::corners::nodes(outline, size);
+            let round_here = gc_blueprint::corners::any_round(&nodes_here);
+            let now_active = session.outline.filter(|o| o.0 == view).map(|o| o.1);
+            if round_here && (l == 0 || chosen) {
+                // One handle for each corner, where its sides would meet.
+                for (k, node) in nodes_here.iter().enumerate() {
+                    let at = mm_screen(node.at);
+                    let hot = hover_handle == Some((l, CORNER + k)) && response.hovered();
+                    if node.radius > 0.0 {
+                        let (a, b) = gc_blueprint::corners::ends(&nodes_here, k);
+                        let faint = egui::Stroke::new(1.0, stroke.color.gamma_multiply(0.45));
+                        painter.line_segment([mm_screen(a), at], faint);
+                        painter.line_segment([at, mm_screen(b)], faint);
+                    }
+                    painter.circle(
+                        at,
+                        if hot { 7.0 } else { 4.5 },
+                        visuals.extreme_bg_color,
+                        egui::Stroke::new(1.5, stroke.color),
+                    );
+                }
+            }
             for (i, at) in points.iter().enumerate() {
-                if l > 0 && !chosen {
+                if (l > 0 && !chosen) || round_here {
                     break;
                 }
                 let selected =
@@ -3745,6 +4228,59 @@ impl App {
                     visuals.extreme_bg_color
                 };
                 painter.circle(*at, radius, fill, egui::Stroke::new(1.5, stroke.color));
+            }
+            // The rings that set how round each corner is.
+            let pulling = session
+                .shaping
+                .as_ref()
+                .filter(|s| s.view == view && s.outline == l)
+                .map(|s| s.handle);
+            for (k, at) in rings(l, &nodes_here, now_active) {
+                let hot = (hover_handle == Some((l, ROUND + k)) && response.hovered())
+                    || pulling == Some(ROUND + k);
+                painter.circle(
+                    at,
+                    if hot { 7.0 } else { 5.0 },
+                    visuals.extreme_bg_color,
+                    egui::Stroke::new(1.5, visuals.strong_text_color()),
+                );
+                painter.circle_filled(at, 2.0, visuals.strong_text_color());
+                if hot {
+                    painter.text(
+                        at + egui::vec2(10.0, -10.0),
+                        egui::Align2::LEFT_BOTTOM,
+                        format!("corner {:.1} mm · drag to round", nodes_here[k].radius),
+                        egui::FontId::proportional(12.0),
+                        visuals.strong_text_color(),
+                    );
+                }
+            }
+            // The box to resize it by.
+            if let Some(handles) = box_handles(l, outline, now_active) {
+                let faint = egui::Stroke::new(1.0, visuals.strong_text_color().gamma_multiply(0.5));
+                painter.add(egui::Shape::closed_line(
+                    vec![handles[0], handles[2], handles[4], handles[6]],
+                    faint,
+                ));
+                for (k, at) in handles.iter().enumerate() {
+                    let hot = (hover_handle == Some((l, BOX + k)) && response.hovered())
+                        || pulling == Some(BOX + k);
+                    painter.rect(
+                        egui::Rect::from_center_size(*at, egui::Vec2::splat(if hot { 11.0 } else { 8.0 })),
+                        1.0,
+                        visuals.extreme_bg_color,
+                        egui::Stroke::new(1.5, visuals.strong_text_color()),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                let (lo, hi) = gc_blueprint::tidy::box_mm(outline, size);
+                painter.text(
+                    handles[5] - egui::vec2(0.0, 8.0),
+                    egui::Align2::CENTER_BOTTOM,
+                    format!("{:.1} × {:.1} mm", hi[0] - lo[0], hi[1] - lo[1]),
+                    egui::FontId::proportional(12.0),
+                    visuals.strong_text_color(),
+                );
             }
             if l >= own_loops {
                 // Number it, to match the list in the panel.
@@ -3965,6 +4501,47 @@ mod tests {
         assert!(s.bp.details.is_empty());
         assert_eq!(s.bp.shape(View::Front).loops.len(), 2);
         assert_eq!(s.outline, Some((View::Front, 1)));
+    }
+
+    #[test]
+    fn a_shape_is_rounded_by_its_ring_and_resized_by_its_box() {
+        use gc_blueprint::corners;
+        let mut session = Session::new(Blueprint::default(), "test".into());
+        let view = View::Front;
+        session.shown = view;
+        let size = session.bp.view_size(view);
+        let l = session.add_outline(view, tidy::basic(tidy::Basic::Box, [10.0, 10.0], [30.0, 20.0], size));
+        session.outline = Some((view, l));
+        // The ring of the corner at (10, 10), pulled 3 mm in along both
+        // sides: all four corners become 3 mm round.
+        assert!(session.pull(ROUND, [13.0, 13.0], false, false, 0.0));
+        let points = session.bp.shape(view).loops[l].clone();
+        let nodes = corners::nodes(&points, size);
+        assert_eq!(nodes.len(), 4, "still four corners");
+        assert!(nodes.iter().all(|n| (n.radius - 3.0).abs() < 0.06), "{nodes:?}");
+        assert!(points.len() > 20, "drawn with short lines");
+        // The handle in the middle of the right side, pulled to 50 mm:
+        // twice as wide, and the corners are as round as they were.
+        assert!(session.pull(BOX + 3, [50.0, 15.0], false, false, 0.0));
+        let points = session.bp.shape(view).loops[l].clone();
+        let (lo, hi) = tidy::box_mm(&points, size);
+        assert!((lo[0] - 10.0).abs() < 0.02 && (hi[0] - 50.0).abs() < 0.02, "{lo:?} {hi:?}");
+        assert!((hi[1] - lo[1] - 10.0).abs() < 0.02);
+        let nodes = corners::nodes(&points, size);
+        assert!(nodes.len() == 4 && nodes.iter().all(|n| (n.radius - 3.0).abs() < 0.06));
+        // A corner handle with Shift keeps the proportions.
+        assert!(session.pull(BOX + 4, [90.0, 16.0], true, false, 0.0));
+        let (lo, hi) = tidy::box_mm(&session.bp.shape(view).loops[l], size);
+        assert!(((hi[0] - lo[0]) / (hi[1] - lo[1]) - 4.0).abs() < 0.02, "{lo:?} {hi:?}");
+        // One corner alone (Alt), then one corner moved: still four corners.
+        assert!(session.pull(ROUND, [lo[0] + 1.0, lo[1] + 1.0], false, true, 0.0));
+        let nodes = corners::nodes(&session.bp.shape(view).loops[l], size);
+        assert_eq!(nodes.iter().filter(|n| (n.radius - 1.0).abs() < 0.06).count(), 1, "{nodes:?}");
+        assert!(session.pull(CORNER + 2, [hi[0] + 5.0, hi[1] + 5.0], false, false, 0.0));
+        assert_eq!(corners::nodes(&session.bp.shape(view).loops[l], size).len(), 4);
+        // And all sharp again with the number.
+        assert!(session.round_selected(0.0));
+        assert_eq!(session.bp.shape(view).loops[l].len(), 4);
     }
 
     #[test]

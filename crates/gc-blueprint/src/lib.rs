@@ -8,6 +8,7 @@
 
 mod embed;
 mod solid;
+pub mod corners;
 pub mod tidy;
 mod trace;
 
@@ -233,6 +234,11 @@ pub struct Detail {
     /// On the opposite face only.
     #[serde(default)]
     pub far: bool,
+    /// A pocket normally only takes material away. With this it instead
+    /// leaves material standing up to its level, inside a deeper pocket
+    /// made before it: a post, a rib or a divider.
+    #[serde(default)]
+    pub pin: bool,
     /// The drawing it is drawn in: its near face is the front (front
     /// drawing), the top (top drawing) or the right side (side drawing).
     /// None in older files: the blueprint's `detail_view`.
@@ -271,10 +277,6 @@ impl Blueprint {
 
     /// Which of `details` are drawn in `view`, in order.
     pub fn details_in(&self, view: View) -> Vec<usize> {
-        // A turned part has them in the top drawing only.
-        if self.build != Build::Views && view != View::Top {
-            return Vec::new();
-        }
         (0..self.details.len())
             .filter(|&i| self.face_of(&self.details[i]) == view)
             .collect()

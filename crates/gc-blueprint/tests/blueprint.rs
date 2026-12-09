@@ -343,6 +343,7 @@ fn details_in_a_photo_are_found_and_change_the_solid() {
                 raise,
                 both: false,
                 far: false,
+                pin: false,
                 view: None,
             })
             .collect();
@@ -369,6 +370,7 @@ fn details_in_a_photo_are_found_and_change_the_solid() {
             raise: 3.0,
             both: false,
             far: false,
+            pin: false,
             view: None,
         }],
         detail_view: View::Front,
@@ -483,6 +485,7 @@ fn a_hole_goes_through_a_bump_on_top_of_it() {
             raise: 5.0,
             both: false,
             far: false,
+            pin: false,
             view: None,
         }],
         detail_view: View::Top,
@@ -516,6 +519,7 @@ fn bumps_and_pockets_on_any_face() {
             raise,
             both,
             far,
+            pin: false,
             view: Some(view),
         });
         let mesh = build(&bp, 0.5);
@@ -557,6 +561,7 @@ fn a_turned_part_takes_holes_and_bumps_from_the_top_drawing() {
         raise: 5.0,
         both: false,
         far: false,
+        pin: false,
         view: Some(View::Top),
     });
     let mesh = build(&bp, 0.5);
@@ -564,6 +569,20 @@ fn a_turned_part_takes_holes_and_bumps_from_the_top_drawing() {
     let expected = plain - 10.0 * 10.0 * 20.0 + 10.0 * 10.0 * 5.0;
     assert!((mesh.volume() - expected).abs() < expected * 0.02, "{} vs {expected}", mesh.volume());
     assert!((mesh.bounds().unwrap().1[2] - 25.0).abs() < 0.3);
+    // A flat on the round side: a pocket 5 deep from the front, full size.
+    let before = mesh.volume();
+    bp.details.push(Detail {
+        outline: vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+        raise: -5.0,
+        both: false,
+        far: false,
+        pin: false,
+        view: Some(View::Front),
+    });
+    let flat = build(&bp, 0.5);
+    assert!(is_closed(&flat));
+    assert!(flat.bounds().unwrap().0[1] > 4.5);
+    assert!(flat.volume() < before - 500.0);
 }
 
 #[test]
@@ -580,12 +599,17 @@ fn a_pin_stands_in_a_pocket_and_a_pocket_sinks_into_a_bump() {
         raise,
         both: false,
         far: false,
+        pin: false,
         view: Some(View::Top),
     };
     let plain = 40.0 * 40.0 * 20.0;
     // A 20 mm pocket 10 deep with a 10 mm pin standing 6 high in it.
     let mut bp = block.clone();
     bp.details = vec![detail(0.25, -10.0), detail(0.125, -4.0)];
+    // Without saying so, the shallower pocket changes nothing.
+    let cut_only = build(&bp, 0.5).volume();
+    assert!((cut_only - (plain - 20.0 * 20.0 * 10.0)).abs() < plain * 0.01, "{cut_only}");
+    bp.details[1].pin = true;
     let mesh = build(&bp, 0.5);
     assert!(is_closed(&mesh));
     let expected = plain - 20.0 * 20.0 * 10.0 + 10.0 * 10.0 * 6.0;
@@ -615,6 +639,7 @@ fn a_bump_on_a_cut_away_face_reaches_down_to_the_part() {
         raise: 2.0,
         both: false,
         far: false,
+        pin: false,
         view: Some(View::Top),
     });
     let mesh = build(&bp, 0.5);

@@ -305,14 +305,15 @@ pub fn resized(outline: &[Point], width: f32, height: f32, size: [f32; 2]) -> Ve
     c[0] = c[0].clamp(w / 2.0, size[0] - w / 2.0);
     c[1] = c[1].clamp(h / 2.0, size[1] - h / 2.0);
     let c0 = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
-    outline
-        .iter()
-        .map(|p| {
-            let x = c[0] + (p[0] * size[0] - c0[0]) * w / w0;
-            let y = c[1] + (p[1] * size[1] - c0[1]) * h / h0;
-            [(x / size[0]).clamp(0.0, 1.0), (y / size[1]).clamp(0.0, 1.0)]
-        })
-        .collect()
+    // The corners move; how round they are stays.
+    let mut nodes = crate::corners::nodes(outline, size);
+    for node in &mut nodes {
+        node.at = [
+            c[0] + (node.at[0] - c0[0]) * w / w0,
+            c[1] + (node.at[1] - c0[1]) * h / h0,
+        ];
+    }
+    crate::corners::outline(&nodes, size)
 }
 
 /// The outline turned a quarter (anticlockwise for +1) around its middle,

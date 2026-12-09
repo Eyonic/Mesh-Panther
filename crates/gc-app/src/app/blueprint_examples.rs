@@ -95,6 +95,24 @@ impl Maker {
         self
     }
 
+    /// The "stands" tick: material is left standing in a deeper pocket.
+    fn pin(&mut self) -> &mut Self {
+        self.0.selected_detail_mut().expect("a pocket is selected").pin = true;
+        self
+    }
+
+    /// The "round corners" number: every corner of the shape `radius` mm round.
+    fn round(&mut self, radius: f32) -> &mut Self {
+        assert!(self.0.round_selected(radius));
+        self
+    }
+
+    /// The frame button: keep only an edge `wall` mm wide.
+    fn frame(&mut self, wall: f32) -> &mut Self {
+        assert!(self.0.frame_selected(wall));
+        self
+    }
+
     fn corners(&mut self) -> &mut Self {
         self.0.mirror_four();
         self
@@ -126,7 +144,7 @@ impl Maker {
 }
 
 /// The names of the examples, easiest first.
-pub const NAMES: [&str; 60] = [
+pub const NAMES: [&str; 80] = [
     "key tag",
     "washer",
     "coaster",
@@ -187,6 +205,26 @@ pub const NAMES: [&str; 60] = [
     "little house",
     "pipe clamp",
     "junction box",
+    "spur gear",
+    "piston",
+    "camera body",
+    "pillow block",
+    "handwheel",
+    "game controller",
+    "bottle crate",
+    "speaker front",
+    "castle keep",
+    "wall clock",
+    "router case",
+    "robot head",
+    "card rack",
+    "v block",
+    "desk tower",
+    "set screw pulley",
+    "lantern",
+    "tool tray",
+    "chess rook",
+    "drone arm",
 ];
 
 /// The example with that name.
@@ -654,6 +692,7 @@ pub fn make(name: &str) -> Option<Session> {
             // Four posts standing in the tray, each with a screw hole.
             .circle([8.0, 8.0], 7.0)
             .depth(-20.5, false)
+            .pin()
             .corners()
             .circle([8.0, 8.0], 2.8)
             .depth(-25.0, false)
@@ -725,6 +764,7 @@ pub fn make(name: &str) -> Option<Session> {
             .draw(Basic::Box, [16.0, 22.0], [24.0, 24.0])
             .depth(0.0, false)
             .face(1)
+            .pin()
             .done(),
         "motor mount" => Maker::new(name, 60.0, 50.0, 56.0)
             // From the side it is an L: a base and an upright plate.
@@ -770,6 +810,7 @@ pub fn make(name: &str) -> Option<Session> {
             // Ribs to keep the soap dry, drain slots between them.
             .draw(Basic::Slot, [28.0, 24.0], [33.0, 56.0])
             .depth(-10.0, false)
+            .pin()
             .grid(6, 1, [12.0, 0.0])
             .draw(Basic::Slot, [35.0, 28.0], [38.0, 52.0])
             .grid(5, 1, [12.0, 0.0])
@@ -789,6 +830,7 @@ pub fn make(name: &str) -> Option<Session> {
             // Screw bosses up to the ledge, with holes.
             .circle([9.0, 9.0], 9.0)
             .depth(-3.0, false)
+            .pin()
             .corners()
             .circle([9.0, 9.0], 3.0)
             .depth(-16.0, false)
@@ -796,6 +838,7 @@ pub fn make(name: &str) -> Option<Session> {
             // A rail on the floor for a circuit board.
             .draw(Basic::Box, [30.0, 12.0], [33.0, 58.0])
             .depth(-26.0, false)
+            .pin()
             .mirror(true)
             .view(View::Front)
             .circle([55.0, 16.0], 12.0)
@@ -876,6 +919,7 @@ pub fn make(name: &str) -> Option<Session> {
             .circle([8.0, 8.0], 6.4)
             .depth(0.0, false)
             .face(1)
+            .pin()
             .grid(3, 1, [8.0, 0.0])
             .circle([8.0, 8.0], 4.8)
             .depth(-8.4, false)
@@ -1047,6 +1091,7 @@ pub fn make(name: &str) -> Option<Session> {
             // Posts in the corners for the lid screws.
             .circle([10.0, 10.0], 11.0)
             .depth(-2.0, false)
+            .pin()
             .corners()
             .circle([10.0, 10.0], 3.4)
             .depth(-20.0, false)
@@ -1054,6 +1099,7 @@ pub fn make(name: &str) -> Option<Session> {
             // A raised ring on the floor to mount a terminal block.
             .circle([50.0, 50.0], 30.0)
             .depth(-43.0, false)
+            .pin()
             .circle([50.0, 50.0], 22.0)
             .depth(-47.0, false)
             // Knock-outs: thin spots in all four walls.
@@ -1067,6 +1113,556 @@ pub fn make(name: &str) -> Option<Session> {
             .view(View::Top)
             .circle([30.0, 50.0], 5.0)
             .mirror(true)
+            .done(),
+        "spur gear" => Maker::new(name, 80.0, 80.0, 10.0)
+            .outside(Basic::Circle)
+            // Teeth: gaps cut into the rim, copied round.
+            .draw(Basic::Triangle, [36.0, 71.0], [44.0, 80.0])
+            .ring(20, [40.0, 40.0])
+            .circle([40.0, 40.0], 26.0)
+            .depth(6.0, true)
+            .circle([40.0, 40.0], 10.0)
+            .draw(Basic::Box, [38.5, 43.0], [41.5, 47.0])
+            .circle([40.0, 60.0], 9.0)
+            .ring(6, [40.0, 40.0])
+            // A groove in the web, on both faces.
+            .circle([40.0, 40.0], 62.0)
+            .depth(-2.0, true)
+            .frame(14.0)
+            .done(),
+        "piston" => Maker::new(name, 60.0, 60.0, 62.0)
+            .view(View::Front)
+            // Ring grooves in the profile.
+            .outline(&[
+                [0.0, 0.0], [60.0, 0.0], [60.0, 44.0], [57.0, 44.0], [57.0, 46.5], [60.0, 46.5],
+                [60.0, 50.0], [57.0, 50.0], [57.0, 52.5], [60.0, 52.5], [60.0, 62.0], [0.0, 62.0],
+                [0.0, 52.5], [3.0, 52.5], [3.0, 50.0], [0.0, 50.0], [0.0, 46.5], [3.0, 46.5],
+                [3.0, 44.0], [0.0, 44.0],
+            ])
+            .turned()
+            // Hollow from underneath, with the two bosses for the pin.
+            .view(View::Top)
+            .circle([30.0, 30.0], 50.0)
+            .depth(-52.0, false)
+            .face(1)
+            .draw(Basic::Box, [5.0, 20.0], [17.0, 40.0])
+            .depth(-8.0, false)
+            .face(1)
+            .mirror(true)
+            // Valve reliefs in the crown.
+            .circle([20.0, 30.0], 14.0)
+            .depth(-1.5, false)
+            .mirror(true)
+            // The pin hole goes across; the skirt is cut away at the sides.
+            .view(View::Side)
+            .circle([30.0, 26.0], 14.0)
+            .view(View::Front)
+            .draw(Basic::Rounded, [14.0, 0.0], [46.0, 14.0])
+            .depth(-6.0, true)
+            .done(),
+        "camera body" => Maker::new(name, 120.0, 40.0, 75.0)
+            .outside(Basic::Rounded)
+            // Shutter button and a dial on top.
+            .circle([98.0, 22.0], 11.0)
+            .depth(3.0, false)
+            .circle([22.0, 20.0], 20.0)
+            .depth(4.0, false)
+            .circle([22.0, 20.0], 12.0)
+            .depth(5.5, false)
+            // The lens: stepped rings on the front, glass sunk into it.
+            .view(View::Front)
+            .circle([54.0, 36.0], 56.0)
+            .depth(8.0, false)
+            .circle([54.0, 36.0], 46.0)
+            .depth(20.0, false)
+            .circle([54.0, 36.0], 36.0)
+            .depth(14.0, false)
+            .draw(Basic::Rounded, [92.0, 4.0], [116.0, 70.0])
+            .depth(9.0, false)
+            .draw(Basic::Rounded, [8.0, 58.0], [26.0, 68.0])
+            .depth(-1.5, false)
+            // The screen is on the back.
+            .draw(Basic::Rounded, [30.0, 12.0], [100.0, 62.0])
+            .depth(-1.5, false)
+            .face(1)
+            // Strap lugs on both sides, tripod thread underneath.
+            .view(View::Side)
+            .draw(Basic::Slot, [14.0, 56.0], [26.0, 62.0])
+            .depth(3.0, true)
+            .view(View::Top)
+            .circle([60.0, 20.0], 6.4)
+            .depth(-8.0, false)
+            .face(1)
+            .done(),
+        "pillow block" => Maker::new(name, 120.0, 40.0, 70.0)
+            .outside(Basic::Rounded)
+            // Slots for the bolts, exactly 90 mm apart.
+            .draw(Basic::Slot, [8.0, 14.0], [22.0, 26.0])
+            .draw(Basic::Slot, [60.0, 14.0], [74.0, 26.0])
+            .apart(1, 90.0)
+            // A grease nipple on top: it stands on the curve below it.
+            .circle([60.0, 20.0], 9.0)
+            .depth(4.0, false)
+            .circle([60.0, 20.0], 3.0)
+            .view(View::Front)
+            .outline(&[
+                [0.0, 0.0], [120.0, 0.0], [120.0, 14.0], [92.0, 14.0], [88.0, 44.0], [78.0, 60.0],
+                [60.0, 66.0], [42.0, 60.0], [32.0, 44.0], [28.0, 14.0], [0.0, 14.0],
+            ])
+            .circle([60.0, 36.0], 34.0)
+            // A seat for the bearing, from both faces.
+            .circle([60.0, 36.0], 42.0)
+            .depth(-8.0, true)
+            .done(),
+        "handwheel" => Maker::new(name, 120.0, 120.0, 24.0)
+            .view(View::Front)
+            .outline(&[
+                [0.0, 6.0], [4.0, 0.0], [14.0, 0.0], [18.0, 6.0], [44.0, 6.0], [46.0, 0.0],
+                [74.0, 0.0], [76.0, 6.0], [102.0, 6.0], [106.0, 0.0], [116.0, 0.0], [120.0, 6.0],
+                [120.0, 16.0], [116.0, 20.0], [104.0, 20.0], [100.0, 14.0], [76.0, 14.0],
+                [72.0, 24.0], [48.0, 24.0], [44.0, 14.0], [20.0, 14.0], [16.0, 20.0], [4.0, 20.0],
+                [0.0, 16.0],
+            ])
+            .turned()
+            .view(View::Top)
+            // A square hole for the spindle, windows between four spokes.
+            .draw(Basic::Box, [53.0, 53.0], [67.0, 67.0])
+            .draw(Basic::Oval, [46.0, 80.0], [74.0, 100.0])
+            .ring(4, [60.0, 60.0])
+            // Finger grips round the rim.
+            .circle([60.0, 115.5], 9.0)
+            .ring(16, [60.0, 60.0])
+            .done(),
+        "game controller" => Maker::new(name, 150.0, 90.0, 22.0)
+            .outside(Basic::Oval)
+            // A cross for the thumb, made of two bars that overlap.
+            .draw(Basic::Rounded, [26.0, 44.0], [56.0, 54.0])
+            .depth(2.0, false)
+            .draw(Basic::Rounded, [36.0, 34.0], [46.0, 64.0])
+            .depth(2.0, false)
+            // Four buttons, a ring round them.
+            .circle([109.0, 49.0], 40.0)
+            .depth(-1.0, false)
+            .frame(1.2)
+            .circle([109.0, 61.0], 9.0)
+            .depth(2.5, false)
+            .ring(4, [109.0, 49.0])
+            // Two sticks in dished sockets.
+            .circle([58.0, 24.0], 20.0)
+            .depth(-4.0, false)
+            .circle([58.0, 24.0], 12.0)
+            .depth(5.0, false)
+            .circle([92.0, 24.0], 20.0)
+            .depth(-4.0, false)
+            .circle([92.0, 24.0], 12.0)
+            .depth(5.0, false)
+            .draw(Basic::Slot, [66.0, 58.0], [84.0, 64.0])
+            .depth(-1.5, false)
+            // Triggers at the back, grips underneath.
+            .view(View::Front)
+            .draw(Basic::Rounded, [22.0, 6.0], [48.0, 18.0])
+            .depth(5.0, false)
+            .face(1)
+            .mirror(true)
+            .view(View::Top)
+            .draw(Basic::Oval, [16.0, 10.0], [50.0, 50.0])
+            .depth(10.0, false)
+            .face(1)
+            .mirror(true)
+            .done(),
+        "bottle crate" => Maker::new(name, 150.0, 104.0, 70.0)
+            .outside(Basic::Rounded)
+            .circle([29.0, 29.0], 44.0)
+            .depth(-66.0, false)
+            .grid(3, 2, [46.0, 46.0])
+            // A rim for stacking, and feet that fit inside it.
+            .draw(Basic::Rounded, [0.0, 0.0], [150.0, 104.0])
+            .depth(3.0, false)
+            .frame(3.0)
+            .draw(Basic::Rounded, [3.6, 3.6], [146.4, 100.4])
+            .depth(2.5, false)
+            .face(1)
+            .frame(4.0)
+            // Hand holes in the two ends, windows in the long sides.
+            .view(View::Side)
+            .draw(Basic::Slot, [32.0, 48.0], [72.0, 60.0])
+            .depth(-4.0, true)
+            .view(View::Front)
+            .draw(Basic::Rounded, [14.0, 14.0], [44.0, 40.0])
+            .depth(-3.0, true)
+            .grid(3, 1, [46.0, 0.0])
+            .done(),
+        "speaker front" => Maker::new(name, 110.0, 180.0, 8.0)
+            .outside(Basic::Rounded)
+            // The woofer: a raised ring with a grille of holes inside it.
+            .circle([55.0, 62.0], 92.0)
+            .depth(3.0, false)
+            .frame(5.0)
+            .circle([31.0, 38.0], 7.0)
+            .grid(5, 5, [12.0, 12.0])
+            // The tweeter: a ring, a dish in it, a dome in the dish.
+            .circle([55.0, 138.0], 56.0)
+            .depth(2.0, false)
+            .frame(5.0)
+            .circle([55.0, 138.0], 46.0)
+            .depth(-5.0, false)
+            .circle([55.0, 138.0], 22.0)
+            .depth(1.0, false)
+            // Screws in the corners with room for their heads.
+            .circle([8.0, 8.0], 4.0)
+            .corners()
+            .circle([8.0, 8.0], 9.0)
+            .depth(-3.0, false)
+            .corners()
+            // A rim on the back that sits in the cabinet.
+            .draw(Basic::Rounded, [4.0, 4.0], [106.0, 176.0])
+            .depth(6.0, false)
+            .face(1)
+            .frame(3.0)
+            .done(),
+        "castle keep" => Maker::new(name, 90.0, 90.0, 70.0)
+            // Hollow inside, with battlements cut into the wall top.
+            .draw(Basic::Box, [12.0, 12.0], [78.0, 78.0])
+            .round(5.0)
+            .depth(-14.0, false)
+            .draw(Basic::Box, [24.0, 0.0], [32.0, 90.0])
+            .depth(-7.0, false)
+            .grid(5, 1, [8.5, 0.0])
+            .draw(Basic::Box, [0.0, 24.0], [90.0, 32.0])
+            .depth(-7.0, false)
+            .grid(1, 5, [0.0, 8.5])
+            // Four round towers, taller than the walls and hollow on top.
+            .circle([10.0, 10.0], 20.0)
+            .depth(16.0, false)
+            .corners()
+            .circle([10.0, 10.0], 13.0)
+            .depth(10.0, false)
+            .corners()
+            // The gate, with the bars of a portcullis standing in it.
+            .view(View::Front)
+            .draw(Basic::Box, [35.0, 0.0], [55.0, 26.0])
+            .depth(-8.0, false)
+            .circle([45.0, 26.0], 20.0)
+            .depth(-8.0, false)
+            .draw(Basic::Box, [37.5, 0.0], [39.5, 34.0])
+            .depth(-4.0, false)
+            .pin()
+            .grid(5, 1, [3.75, 0.0])
+            // Arrow slits all round.
+            .draw(Basic::Slot, [24.0, 40.0], [27.0, 54.0])
+            .depth(-4.0, true)
+            .mirror(true)
+            .view(View::Side)
+            .draw(Basic::Slot, [30.0, 40.0], [33.0, 54.0])
+            .depth(-4.0, true)
+            .grid(3, 1, [13.5, 0.0])
+            .done(),
+        "wall clock" => Maker::new(name, 160.0, 160.0, 14.0)
+            .outside(Basic::Circle)
+            // A raised rim, twelve marks, a boss for the hands.
+            .circle([80.0, 80.0], 160.0)
+            .depth(4.0, false)
+            .frame(8.0)
+            .draw(Basic::Slot, [78.0, 132.0], [82.0, 146.0])
+            .depth(2.0, false)
+            .ring(12, [80.0, 80.0])
+            .circle([80.0, 80.0], 18.0)
+            .depth(3.0, false)
+            .circle([80.0, 80.0], 8.0)
+            // On the back: room for the movement and a battery, and a
+            // keyhole to hang it by (a circle and a slot that overlap).
+            .draw(Basic::Rounded, [52.0, 52.0], [108.0, 108.0])
+            .depth(-11.0, false)
+            .face(1)
+            .draw(Basic::Rounded, [112.0, 54.0], [128.0, 106.0])
+            .depth(-11.0, false)
+            .face(1)
+            .circle([80.0, 132.0], 11.0)
+            .depth(-7.0, false)
+            .face(1)
+            .draw(Basic::Slot, [77.5, 132.0], [82.5, 146.0])
+            .depth(-7.0, false)
+            .face(1)
+            .done(),
+        "router case" => Maker::new(name, 180.0, 120.0, 34.0)
+            .outside(Basic::Rounded)
+            .draw(Basic::Rounded, [2.5, 2.5], [177.5, 117.5])
+            .depth(-31.5, false)
+            .circle([12.0, 12.0], 9.0)
+            .depth(-6.0, false)
+            .pin()
+            .corners()
+            .circle([12.0, 12.0], 3.0)
+            .depth(-18.0, false)
+            .corners()
+            // Board posts, the pair on each side 58 mm apart.
+            .circle([50.0, 30.0], 7.0)
+            .depth(-26.0, false)
+            .pin()
+            .circle([50.0, 60.0], 7.0)
+            .depth(-26.0, false)
+            .pin()
+            .apart(2, 58.0)
+            .circle([130.0, 30.0], 7.0)
+            .depth(-26.0, false)
+            .pin()
+            .circle([130.0, 60.0], 7.0)
+            .depth(-26.0, false)
+            .pin()
+            .apart(2, 58.0)
+            // Feet underneath.
+            .circle([16.0, 16.0], 12.0)
+            .depth(2.0, false)
+            .face(1)
+            .corners()
+            // Sockets in the back wall, an antenna stub sticking out of it.
+            .view(View::Front)
+            .draw(Basic::Box, [30.0, 10.0], [46.0, 24.0])
+            .depth(-3.5, false)
+            .face(1)
+            .grid(5, 1, [20.0, 0.0])
+            .circle([14.0, 17.0], 9.0)
+            .depth(-3.5, false)
+            .face(1)
+            .circle([166.0, 20.0], 12.0)
+            .depth(10.0, false)
+            .face(1)
+            .circle([166.0, 20.0], 6.5)
+            .depth(-4.0, false)
+            .face(1)
+            // Lights in the front, air slots in both sides.
+            .circle([30.0, 22.0], 3.0)
+            .depth(-3.5, false)
+            .grid(6, 1, [8.0, 0.0])
+            .view(View::Side)
+            .draw(Basic::Slot, [20.0, 10.0], [23.0, 26.0])
+            .depth(-3.5, true)
+            .grid(12, 1, [7.0, 0.0])
+            .done(),
+        "robot head" => Maker::new(name, 80.0, 70.0, 70.0)
+            .outside(Basic::Rounded)
+            // An antenna on top, a neck underneath with a hole in it.
+            .circle([40.0, 35.0], 10.0)
+            .depth(6.0, false)
+            .circle([40.0, 35.0], 4.0)
+            .depth(22.0, false)
+            .circle([40.0, 35.0], 36.0)
+            .depth(10.0, false)
+            .face(1)
+            .circle([40.0, 35.0], 22.0)
+            .depth(-6.0, false)
+            .face(1)
+            // The face: framed eyes with pupils, a mouth grille.
+            .view(View::Front)
+            .circle([24.0, 46.0], 22.0)
+            .depth(3.0, false)
+            .frame(3.0)
+            .circle([24.0, 46.0], 8.0)
+            .depth(2.0, false)
+            .circle([56.0, 46.0], 22.0)
+            .depth(3.0, false)
+            .frame(3.0)
+            .circle([56.0, 46.0], 8.0)
+            .depth(2.0, false)
+            .draw(Basic::Rounded, [18.0, 10.0], [62.0, 26.0])
+            .depth(-3.0, false)
+            .draw(Basic::Box, [23.0, 10.0], [25.0, 26.0])
+            .depth(0.0, false)
+            .pin()
+            .grid(7, 1, [5.6, 0.0])
+            // Ears on both sides with a bolt head on each.
+            .view(View::Side)
+            .circle([35.0, 40.0], 24.0)
+            .depth(5.0, true)
+            .draw(Basic::Hexagon, [29.0, 34.0], [41.0, 46.0])
+            .depth(8.0, true)
+            .done(),
+        "card rack" => Maker::new(name, 120.0, 60.0, 40.0)
+            .outside(Basic::Rounded)
+            // Slots, deeper towards the back.
+            .draw(Basic::Box, [8.0, 6.0], [112.0, 9.0])
+            .depth(-36.0, false)
+            .draw(Basic::Box, [8.0, 20.0], [112.0, 23.0])
+            .depth(-30.0, false)
+            .draw(Basic::Box, [8.0, 32.0], [112.0, 35.0])
+            .depth(-24.0, false)
+            .draw(Basic::Box, [8.0, 46.0], [112.0, 49.0])
+            .depth(-20.0, false)
+            // A stepped top, so every row can be seen.
+            .view(View::Side)
+            .outline(&[
+                [0.0, 0.0], [60.0, 0.0], [60.0, 40.0], [40.0, 40.0], [40.0, 32.0], [28.0, 32.0],
+                [28.0, 24.0], [16.0, 24.0], [16.0, 16.0], [0.0, 16.0],
+            ])
+            .view(View::Front)
+            .draw(Basic::Rounded, [30.0, 3.0], [90.0, 13.0])
+            .depth(-1.0, false)
+            .draw(Basic::Slot, [40.0, 12.0], [80.0, 24.0])
+            .depth(-6.0, false)
+            .face(1)
+            .done(),
+        "v block" => Maker::new(name, 80.0, 50.0, 60.0)
+            // Clamp slots open at both ends, a hole in the middle.
+            .draw(Basic::Slot, [0.0, 20.0], [12.0, 30.0])
+            .depth(-10.0, false)
+            .face(1)
+            .mirror(true)
+            .circle([40.0, 25.0], 8.0)
+            .view(View::Front)
+            .outline(&[
+                [0.0, 0.0], [80.0, 0.0], [80.0, 60.0], [64.0, 60.0], [42.0, 38.0], [42.0, 30.0],
+                [38.0, 30.0], [38.0, 38.0], [16.0, 60.0], [0.0, 60.0],
+            ])
+            // Grooves in the sides for a clamp, the same on both.
+            .view(View::Side)
+            .draw(Basic::Box, [0.0, 26.0], [50.0, 36.0])
+            .depth(-7.0, true)
+            .view(View::Front)
+            .draw(Basic::Rounded, [8.0, 6.0], [30.0, 20.0])
+            .depth(-1.0, true)
+            .mirror(true)
+            .done(),
+        "desk tower" => Maker::new(name, 90.0, 90.0, 120.0)
+            .outside(Basic::Rounded)
+            // Pen holes at the back, a tray with a divider at the front.
+            .circle([20.0, 68.0], 22.0)
+            .depth(-60.0, false)
+            .grid(3, 1, [25.0, 0.0])
+            .draw(Basic::Rounded, [8.0, 8.0], [82.0, 46.0])
+            .depth(-30.0, false)
+            .draw(Basic::Box, [43.5, 8.0], [46.5, 46.0])
+            .depth(0.0, false)
+            .pin()
+            // A drawer opening low in the front, with a rail on each side.
+            .view(View::Front)
+            .draw(Basic::Rounded, [8.0, 8.0], [82.0, 44.0])
+            .depth(-50.0, false)
+            .draw(Basic::Box, [8.0, 24.0], [11.0, 27.0])
+            .depth(0.0, false)
+            .pin()
+            .mirror(true)
+            // A cable notch in the back, grips in both sides.
+            .draw(Basic::Slot, [38.0, 60.0], [52.0, 110.0])
+            .depth(-4.0, false)
+            .face(1)
+            .view(View::Side)
+            .draw(Basic::Slot, [52.0, 96.0], [82.0, 108.0])
+            .depth(-4.0, true)
+            .done(),
+        "set screw pulley" => Maker::new(name, 70.0, 70.0, 26.0)
+            .view(View::Front)
+            .outline(&[
+                [0.0, 0.0], [70.0, 0.0], [70.0, 4.0], [62.0, 9.0], [70.0, 14.0], [70.0, 16.0],
+                [48.0, 16.0], [46.0, 26.0], [24.0, 26.0], [22.0, 16.0], [0.0, 16.0], [0.0, 14.0],
+                [8.0, 9.0], [0.0, 4.0],
+            ])
+            .turned()
+            .view(View::Top)
+            .circle([35.0, 35.0], 8.0)
+            .draw(Basic::Oval, [29.0, 46.0], [41.0, 58.0])
+            .ring(5, [35.0, 35.0])
+            // The set screw goes in from one side, onto a flat seat.
+            .view(View::Side)
+            .circle([35.0, 21.0], 8.0)
+            .depth(-25.5, false)
+            .circle([35.0, 21.0], 4.0)
+            .depth(-35.0, false)
+            .done(),
+        "lantern" => Maker::new(name, 90.0, 90.0, 130.0)
+            .view(View::Front)
+            .outline(&[
+                [10.0, 0.0], [80.0, 0.0], [84.0, 8.0], [78.0, 14.0], [78.0, 96.0], [84.0, 102.0],
+                [62.0, 118.0], [56.0, 130.0], [34.0, 130.0], [28.0, 118.0], [6.0, 102.0],
+                [12.0, 96.0], [12.0, 14.0], [6.0, 8.0],
+            ])
+            .turned()
+            // Hollow from below, a vent on top with a ring round it.
+            .view(View::Top)
+            .circle([45.0, 45.0], 58.0)
+            .depth(-104.0, false)
+            .face(1)
+            .circle([45.0, 45.0], 12.0)
+            .circle([45.0, 45.0], 22.0)
+            .depth(6.0, false)
+            .frame(3.0)
+            // Windows all round: the same opening from four sides.
+            .view(View::Front)
+            .draw(Basic::Rounded, [30.0, 22.0], [60.0, 88.0])
+            .depth(-22.0, true)
+            .view(View::Side)
+            .draw(Basic::Rounded, [30.0, 22.0], [60.0, 88.0])
+            .depth(-22.0, true)
+            .done(),
+        "tool tray" => Maker::new(name, 200.0, 110.0, 50.0)
+            .outside(Basic::Rounded)
+            .draw(Basic::Rounded, [4.0, 4.0], [94.0, 106.0])
+            .depth(-44.0, false)
+            .mirror(true)
+            // Small compartments in one half: dividers back up near the rim.
+            .draw(Basic::Box, [106.0, 53.5], [196.0, 56.5])
+            .depth(-8.0, false)
+            .pin()
+            .draw(Basic::Box, [149.5, 4.0], [152.5, 106.0])
+            .depth(-8.0, false)
+            .pin()
+            // A handle across the middle, with a grip hole through it.
+            .draw(Basic::Rounded, [94.0, 10.0], [106.0, 100.0])
+            .depth(36.0, false)
+            .view(View::Side)
+            .draw(Basic::Slot, [30.0, 62.0], [80.0, 78.0])
+            .done(),
+        "chess rook" => Maker::new(name, 44.0, 44.0, 64.0)
+            .view(View::Front)
+            .outline(&[
+                [0.0, 0.0], [44.0, 0.0], [44.0, 5.0], [40.0, 8.0], [38.0, 12.0], [33.0, 18.0],
+                [31.0, 44.0], [34.0, 48.0], [38.0, 50.0], [38.0, 64.0], [6.0, 64.0], [6.0, 50.0],
+                [10.0, 48.0], [13.0, 44.0], [11.0, 18.0], [6.0, 12.0], [4.0, 8.0], [0.0, 5.0],
+            ])
+            .turned()
+            .view(View::Top)
+            .circle([22.0, 22.0], 22.0)
+            .depth(-8.0, false)
+            .draw(Basic::Box, [19.0, 30.0], [25.0, 44.0])
+            .depth(-6.0, false)
+            .ring(6, [22.0, 22.0])
+            // Felt recess underneath, slits in the wall from four sides.
+            .circle([22.0, 22.0], 34.0)
+            .depth(-1.2, false)
+            .face(1)
+            .view(View::Front)
+            .draw(Basic::Slot, [19.5, 24.0], [24.5, 38.0])
+            .depth(-8.0, true)
+            .view(View::Side)
+            .draw(Basic::Slot, [19.5, 24.0], [24.5, 38.0])
+            .depth(-8.0, true)
+            .done(),
+        "drone arm" => Maker::new(name, 180.0, 44.0, 12.0)
+            .outside(Basic::Slot)
+            // The motor seat: a raised ring, four screw holes, a shaft hole.
+            .circle([22.0, 22.0], 40.0)
+            .depth(3.0, false)
+            .frame(4.0)
+            .circle([22.0, 30.0], 3.2)
+            .ring(4, [22.0, 22.0])
+            .circle([22.0, 22.0], 9.0)
+            // Lightening pockets along the arm, on both faces, with a web left.
+            .draw(Basic::Rounded, [50.0, 10.0], [80.0, 34.0])
+            .depth(-4.0, true)
+            .grid(3, 1, [34.0, 0.0])
+            // The mounting end: two holes 20 mm apart, room for nuts underneath.
+            .draw(Basic::Hexagon, [155.5, 7.5], [164.5, 16.5])
+            .depth(-4.0, false)
+            .face(1)
+            .draw(Basic::Hexagon, [155.5, 27.5], [164.5, 36.5])
+            .depth(-4.0, false)
+            .face(1)
+            .circle([160.0, 12.0], 4.3)
+            .circle([160.0, 22.0], 4.3)
+            .apart(2, 20.0)
+            // A wire channel along the underside.
+            .draw(Basic::Slot, [44.0, 19.0], [150.0, 25.0])
+            .depth(-3.0, false)
+            .face(1)
             .done(),
         _ => return None,
     };

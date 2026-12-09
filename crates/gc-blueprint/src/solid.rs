@@ -345,14 +345,7 @@ pub fn auto_cell(bp: &Blueprint) -> f32 {
 pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
     let mut bp = bp.clone();
     bp.sanitize();
-    // A turned part takes holes, bumps and pockets from the top drawing only.
-    let kept: Vec<crate::Detail> = bp
-        .details
-        .iter()
-        .filter(|d| bp.build == Build::Views || bp.face_of(d) == View::Top)
-        .cloned()
-        .collect();
-    let details: &[crate::Detail] = &kept;
+    let details: &[crate::Detail] = &bp.details;
     // Room for what sticks out of each face.
     let mut lo = [0.0f32; 3];
     let mut hi = [bp.width, bp.depth, bp.height];
@@ -453,7 +446,7 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
     let mut field = field;
     {
         // A flat detail (neither raised nor sunk) only matters when it
-        // lies over an earlier pocket or bump: it brings the face back.
+        // lies over an earlier pocket or bump.
         let overlapped = |d: &crate::Detail| {
             details
                 .iter()
@@ -466,7 +459,7 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
             View::Top => ([ox, oy], nx, ny),
             View::Side => ([oy, oz], ny, nz),
         };
-        let detail_fields: Vec<(Field2, View, f32, (bool, bool))> = details
+        let detail_fields: Vec<(Field2, View, f32, (bool, bool), bool)> = details
             .iter()
             .filter(|d| d.raise != 0.0 || overlapped(d))
             .map(|d| {
@@ -474,7 +467,7 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                 let (origin, na, nb) = grid(view);
                 let field =
                     Field2::new(&[d.outline.clone()], bp.view_size(view), cell, origin, na, nb);
-                (field, view, d.raise, d.faces())
+                (field, view, d.raise, d.faces(), d.pin)
             })
             .collect();
         // The holes of a drawing go through the bumps drawn in it too.
@@ -489,11 +482,18 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                 (v, Field2::of(holes, false, bp.view_size(v), cell, origin, na, nb))
             })
             .collect();
-        // In a turned part every hole of the top drawing counts.
-        let drilled: Vec<(View, Field2)> = if bp.build == Build::Turned && bp.top.loops.len() > 1 {
-            let (origin, na, nb) = grid(View::Top);
-            let holes = &bp.top.loops[1..];
-            vec![(View::Top, Field2::of(holes, false, bp.view_size(View::Top), cell, origin, na, nb))]
+        // In a turned part the holes of the top drawing go down through
+        // it and those of the side drawing go across it.
+        let drilled: Vec<(View, Field2)> = if bp.build == Build::Turned {
+            [View::Top, View::Side]
+                .into_iter()
+                .filter(|&v| bp.shape(v).loops.len() > 1)
+                .map(|v| {
+                    let (origin, na, nb) = grid(v);
+                    let holes = &bp.shape(v).loops[1..];
+                    (v, Field2::of(holes, false, bp.view_size(v), cell, origin, na, nb))
+                })
+                .collect()
         } else {
             drilled
         };
@@ -553,13 +553,12 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                             View::Top => field.at(i, j),
                             View::Side => field.at(j, k),
                         };
-                        // Each shape says how high the face is inside its
-                        // outline: above the face (a bump), below it (a
-                        // pocket) or level with it. A later shape wins from
-                        // an earlier one, so a pin can stand in a pocket and
-                        // a pocket can be sunk into a bump.
+                        // Each shape takes away what is above its level
+                        // inside its outline. A bump also adds material up
+                        // to its level; a pocket only does when it is marked
+                        // as a pin standing in a deeper pocket.
                         let mut lowest = [0.0f32; 6];
-                        for (detail, view, raise, (near, far)) in &detail_fields {
+                        for (detail, view, raise, (near, far), pin) in &detail_fields {
                             let s = at(detail, *view);
                             // How far the node is outside each of the two faces.
                             let (out_near, out_far, slot) = match view {
@@ -577,7 +576,7 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                                 // ...and material up to it, from the deepest
                                 // level an earlier shape left there.
                                 let low = lowest[slot];
-                                if *raise > low {
+                                if *raise > low && (*raise > 0.0 || *pin) {
                                     // A bump starts where the part is, when
                                     // that is below the face.
                                     let mut from = low;
