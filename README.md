@@ -156,9 +156,11 @@ file: the front drawing, the view from the right and the view from
 above, laid out the European way (first angle), with the main sizes, a
 numbered table of the round holes and bosses (diameter, place, depth)
 and a title strip with the name and scale. It opens in a browser or
-Inkscape, to print or to hand to someone. The views are the outlines as
-drawn: sloped, tilted and rounded shapes show as their flat outline, and
-hidden edges are not worked out. From the command line: `--stl OUT.svg`.
+Inkscape, to print or to hand to someone. The thick outer line of every view is the
+part's own outline, taken from the solid, so bumps, slopes, tilted
+shapes and threads show as they are; the thin lines inside are the bumps
+and pockets as drawn. Hidden edges and edges inside the outline are not
+worked out. From the command line: `--stl OUT.svg`.
 
 ## Checking the window without a person
 

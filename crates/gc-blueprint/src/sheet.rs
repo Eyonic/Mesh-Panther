@@ -4,7 +4,7 @@
 //! (first angle): the view from above below the front view, the view
 //! from the right to its left.
 
-use crate::{tidy, Blueprint, Build, View};
+use crate::{tidy, trace, Blueprint, Build, Mesh, View};
 
 const PAGE: [f32; 2] = [297.0, 210.0];
 const EDGE: f32 = 10.0;
@@ -53,10 +53,74 @@ struct Round {
     what: String,
 }
 
-/// The sheet as an SVG document.
+/// Which of the part's directions run across and up a view.
+fn axes(view: View) -> (usize, usize) {
+    match view {
+        View::Front => (0, 2),
+        View::Side => (1, 2),
+        View::Top => (0, 1),
+    }
+}
+
+/// The outline of the solid as seen in a view, in mm: its shadow on a
+/// fine grid, walked around.
+fn shadow(mesh: &Mesh, view: View, lo: [f32; 2], hi: [f32; 2]) -> Vec<Vec<[f32; 2]>> {
+    let (a, b) = axes(view);
+    let px = ((hi[0] - lo[0]).max(hi[1] - lo[1]) / 1400.0).max(0.005);
+    let (gw, gh) = (((hi[0] - lo[0]) / px).ceil() as usize + 2, ((hi[1] - lo[1]) / px).ceil() as usize + 2);
+    let mut mask = vec![false; gw * gh];
+    for t in 0..mesh.triangles.len() {
+        let p = mesh.corners(t).map(|c| [(c[a] - lo[0]) / px + 1.0, (c[b] - lo[1]) / px + 1.0]);
+        let area = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[2][0] - p[0][0]) * (p[1][1] - p[0][1]);
+        if area.abs() < 1e-9 {
+            continue;
+        }
+        let low = [0, 1].map(|k| p.iter().map(|q| q[k]).fold(f32::MAX, f32::min).floor().max(0.0) as usize);
+        let high = [0, 1].map(|k| p.iter().map(|q| q[k]).fold(f32::MIN, f32::max).ceil() as usize);
+        for y in low[1]..high[1].min(gh) {
+            for x in low[0]..high[0].min(gw) {
+                let c = [x as f32 + 0.5, y as f32 + 0.5];
+                let side = |i: usize, j: usize| {
+                    ((p[j][0] - p[i][0]) * (c[1] - p[i][1]) - (p[j][1] - p[i][1]) * (c[0] - p[i][0])) * area.signum()
+                };
+                if side(0, 1) >= 0.0 && side(1, 2) >= 0.0 && side(2, 0) >= 0.0 {
+                    mask[y * gw + x] = true;
+                }
+            }
+        }
+    }
+    trace::outlines(&mask, gw, gh)
+        .iter()
+        .map(|outline| {
+            trace::simplify(outline, 0.75)
+                .into_iter()
+                .map(|q| [lo[0] + (q[0] - 1.0) * px, lo[1] + (q[1] - 1.0) * px])
+                .collect()
+        })
+        .collect()
+}
+
+/// The sheet as an SVG document, from the drawings alone.
 pub fn svg(bp: &Blueprint, name: &str) -> String {
+    sheet(bp, name, None)
+}
+
+/// The sheet with the outer shape of every view taken from the solid
+/// itself, so bumps, slopes and tilted shapes show as they are.
+pub fn svg_of(bp: &Blueprint, name: &str, solid: &Mesh) -> String {
+    sheet(bp, name, Some(solid))
+}
+
+fn sheet(bp: &Blueprint, name: &str, solid: Option<&Mesh>) -> String {
     let turned = bp.build == Build::Turned;
-    let [w, d, h] = [bp.width, bp.depth, bp.height];
+    // The room the part takes: the block, and whatever sticks out of it.
+    let (mut low, mut high) = ([0.0f32; 3], [bp.width, bp.depth, bp.height]);
+    if let Some((lo, hi)) = solid.and_then(Mesh::bounds) {
+        for k in 0..3 {
+            (low[k], high[k]) = (low[k].min(lo[k]), high[k].max(hi[k]));
+        }
+    }
+    let [w, d, h] = [high[0] - low[0], high[1] - low[1], high[2] - low[2]];
     // Round holes and bosses, for the table.
     let mut rounds: Vec<Round> = Vec::new();
     let views: &[View] = if turned { &[View::Front] } else { &[View::Front, View::Side, View::Top] };
@@ -177,7 +241,20 @@ pub fn svg(bp: &Blueprint, name: &str) -> String {
     for &view in views {
         let size = bp.view_size(view);
         let c = corner(view);
-        let place = |p: [f32; 2]| [c[0] + p[0] * size[0] * s, c[1] - p[1] * size[1] * s];
+        let (a, b) = axes(view);
+        let (from, to) = ([low[a], low[b]], [high[a], high[b]]);
+        let on_paper = |p: [f32; 2]| [c[0] + (p[0] - from[0]) * s, c[1] - (p[1] - from[1]) * s];
+        let place = |p: [f32; 2]| on_paper([p[0] * size[0], p[1] * size[1]]);
+        // The solid's own outline in place of the drawn outside and holes.
+        let shadows = solid.map(|mesh| shadow(mesh, view, from, to));
+        for outline in shadows.iter().flatten() {
+            let mut path = String::new();
+            for (i, p) in outline.iter().enumerate() {
+                let at = on_paper(*p);
+                path.push_str(&format!("{}{:.2} {:.2}", if i == 0 { "M" } else { "L" }, at[0], at[1]));
+            }
+            out.push_str(&format!("<path d=\"{path}Z\" stroke-width=\"0.5\"/>\n"));
+        }
         let line = |points: &[[f32; 2]], closed: bool| -> String {
             let mut path = String::new();
             for (i, p) in points.iter().enumerate() {
@@ -189,7 +266,7 @@ pub fn svg(bp: &Blueprint, name: &str) -> String {
             }
             path
         };
-        for (i, outline) in bp.shape(view).loops.iter().enumerate() {
+        for (i, outline) in bp.shape(view).loops.iter().enumerate().filter(|_| shadows.is_none()) {
             out.push_str(&format!(
                 "<path d=\"{}\" stroke-width=\"{}\"/>\n",
                 line(outline, true),
@@ -210,7 +287,7 @@ pub fn svg(bp: &Blueprint, name: &str) -> String {
         }
         // The middle of every round thing, and its number in the table.
         for (number, round) in rounds.iter().enumerate().filter(|r| r.1.view == view) {
-            let at = [c[0] + round.at[0] * s, c[1] - round.at[1] * s];
+            let at = on_paper(round.at);
             let reach = round.across / 2.0 * s + 1.5;
             out.push_str(&format!(
                 "<path d=\"M{:.2} {:.2}H{:.2}M{:.2} {:.2}V{:.2}\" stroke-width=\"0.18\" stroke-dasharray=\"3 0.8 0.5 0.8\"/>\n",
@@ -226,14 +303,14 @@ pub fn svg(bp: &Blueprint, name: &str) -> String {
         }
         if turned {
             // The line it is turned around.
-            let x = c[0] + s * w / 2.0;
+            let x = on_paper([bp.width / 2.0, 0.0])[0];
             out.push_str(&format!(
                 "<path d=\"M{x:.2} {:.2}V{:.2}\" stroke-width=\"0.18\" stroke-dasharray=\"6 1 0.6 1\"/>\n",
                 c[1] + 3.0,
                 c[1] - s * h - 3.0
             ));
         }
-        let (right, up) = (c[0] + s * size[0], c[1] - s * size[1]);
+        let (right, up) = (c[0] + s * (to[0] - from[0]), c[1] - s * (to[1] - from[1]));
         match view {
             View::Front => {
                 let wide = if turned { format!("⌀{}", mm(w)) } else { mm(w) };
@@ -290,7 +367,7 @@ pub fn svg(bp: &Blueprint, name: &str) -> String {
             text(&mut out, [x, y], "start", 2.6, false, &format!("… and {} more", rounds.len() - ROWS));
         }
         y += 5.0;
-        text(&mut out, [x, y], "start", 2.0, false, "→ ↑ measured from the lower left corner of the view");
+        text(&mut out, [x, y], "start", 2.0, false, "→ ↑ measured from the lower left corner of the block");
     }
     // The title strip.
     let y = PAGE[1] - EDGE - STRIP;
@@ -316,7 +393,11 @@ pub fn svg(bp: &Blueprint, name: &str) -> String {
         "middle",
         2.4,
         false,
-        "The outlines as drawn; sloped, tilted and rounded shapes show as their flat outline.",
+        if solid.is_some() {
+            "Thick lines: the part's own outline in each view. Thin lines: bumps and pockets as drawn."
+        } else {
+            "The outlines as drawn; sloped, tilted and rounded shapes show as their flat outline."
+        },
     );
     text(&mut out, [PAGE[0] - EDGE - 4.0, y + 6.0], "end", TEXT, false, &format!("Scale {scale}"));
     text(&mut out, [PAGE[0] - EDGE - 4.0, y + 11.0], "end", 2.6, false, "Sizes in mm · first angle · A4");

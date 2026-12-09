@@ -356,7 +356,7 @@ fn fill_holes(mask: &mut [bool], w: usize, h: usize, min_hole: usize) {
 }
 
 /// Closed outlines of the mask along pixel edges, in picture coordinates.
-fn outlines(mask: &[bool], w: usize, h: usize) -> Vec<Vec<[f32; 2]>> {
+pub(crate) fn outlines(mask: &[bool], w: usize, h: usize) -> Vec<Vec<[f32; 2]>> {
     // Directions: 0 right, 1 down, 2 left, 3 up. Each edge runs clockwise
     // (on screen) around the object pixel it belongs to.
     const STEP: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
@@ -431,7 +431,7 @@ fn area(outline: &[[f32; 2]]) -> f32 {
 }
 
 /// Douglas-Peucker on a closed outline.
-fn simplify(outline: &[[f32; 2]], tolerance: f32) -> Vec<[f32; 2]> {
+pub(crate) fn simplify(outline: &[[f32; 2]], tolerance: f32) -> Vec<[f32; 2]> {
     let n = outline.len();
     if n < 4 {
         return outline.to_vec();

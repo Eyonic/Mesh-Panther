@@ -704,6 +704,21 @@ fn a_drawing_sheet_shows_the_sizes_and_the_round_holes() {
     for words in [">80<", ">50<", ">4<", ">5<", ">20<", ">12.5<", ">through<", "Scale 1:1"] {
         assert!(sheet.contains(words), "{words}");
     }
+    // With the solid, a bump shows in the side views: 4 + 10 mm high.
+    let mut bumped = bp.clone();
+    bumped.details.push(Detail {
+        outline: vec![[0.5, 0.2], [0.7, 0.2], [0.7, 0.6], [0.5, 0.6]],
+        raise: 10.0,
+        both: false,
+        far: false,
+        pin: false,
+        start: 0.0,
+        slant: 0.0,
+        more: Default::default(),
+        view: Some(View::Top),
+    });
+    let sheet = gc_blueprint::sheet::svg_of(&bumped, "bumped", &build(&bumped, 0.5));
+    assert!(sheet.contains(">14<") && sheet.contains("80 × 50 × 14 mm"), "{}", &sheet[sheet.len() - 900..]);
     // A turned part has one view, and its width is a diameter.
     let turned = Blueprint { build: gc_blueprint::Build::Turned, ..bp };
     let sheet = gc_blueprint::sheet::svg(&turned, "knob");

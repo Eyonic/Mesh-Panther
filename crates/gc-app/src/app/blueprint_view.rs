@@ -2627,7 +2627,8 @@ impl App {
         };
         // A drawing sheet instead, when asked for one by its name.
         let bytes = if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg")) {
-            gc_blueprint::sheet::svg(&session.bp, &session.name).into_bytes()
+            let solid = gc_blueprint::build(&session.bp, 0.0);
+            gc_blueprint::sheet::svg_of(&session.bp, &session.name, &solid).into_bytes()
         } else {
             // Always at full detail, even if the screen shows a rough one.
             gc_blueprint::build(&session.bp, 0.0).to_stl([0.0; 3])
