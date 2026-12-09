@@ -136,6 +136,25 @@ impl Maker {
         self
     }
 
+    /// "By way of, halfway" under More: that shape, this many % as wide.
+    fn by(&mut self, kind: Basic, share: f32) -> &mut Self {
+        let view = self.0.shown;
+        let size = self.0.bp.view_size(view);
+        let d = self.0.selected_detail_mut().expect("a bump or pocket is selected");
+        let (lo, hi) = gc_blueprint::tidy::box_mm(&d.outline, size);
+        let c = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+        let half = [(hi[0] - lo[0]) * share / 200.0, (hi[1] - lo[1]) * share / 200.0];
+        let mid = gc_blueprint::tidy::basic(kind, [c[0] - half[0], c[1] - half[1]], [c[0] + half[0], c[1] + half[1]], size);
+        d.more.mid = gc_blueprint::tidy::within(&mid, &d.outline, size);
+        self
+    }
+
+    /// The "square bar" tick under More.
+    fn square(&mut self) -> &mut Self {
+        self.0.selected_detail_mut().expect("a bar is selected").more.sweep_square = true;
+        self
+    }
+
     /// "A bar along the line" under More.
     fn bar(&mut self, thick: f32) -> &mut Self {
         self.0.selected_detail_mut().expect("a bump or pocket is selected").more.sweep = thick;
@@ -234,7 +253,7 @@ impl Maker {
 }
 
 /// The names of the examples, easiest first.
-pub const NAMES: [&str; 111] = [
+pub const NAMES: [&str; 112] = [
     "key tag",
     "washer",
     "coaster",
@@ -346,6 +365,7 @@ pub const NAMES: [&str; 111] = [
     "drawer front",
     "pi case base",
     "pi case top",
+    "vase",
 ];
 
 /// The example with that name.
@@ -2413,6 +2433,23 @@ pub fn make(name: &str) -> Option<Session> {
             .draw(Basic::Box, [5.0, 3.0], [20.0, 14.0])
             .depth(-4.0, false)
             .view(View::Top)
+            .done(),
+        // A vase: round at the foot, a wide belly halfway, a narrow
+        // neck, with a square band around the foot and the inside cut
+        // from the top.
+        "vase" => Maker::new(name, 80.0, 80.0, 4.0)
+            .outside(Basic::Circle)
+            .circle([40.0, 40.0], 40.0)
+            .depth(90.0, false)
+            .into(Basic::Circle, 70.0)
+            .by(Basic::Circle, 190.0)
+            .circle([40.0, 40.0], 44.0)
+            .depth(2.0, false)
+            .bar(4.0)
+            .square()
+            .circle([40.0, 40.0], 22.0)
+            .depth(-86.0, false)
+            .above(90.0)
             .done(),
         _ => return None,
     };

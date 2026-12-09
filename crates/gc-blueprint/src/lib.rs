@@ -271,6 +271,13 @@ pub struct More {
     /// angle, a leaning post.
     #[serde(default)]
     pub lean: [f32; 2],
+    /// The bar of a sweep is square instead of round.
+    #[serde(default)]
+    pub sweep_square: bool,
+    /// A third outline for a loft, passed halfway up (or down): given
+    /// like `top`, in the box around the outline.
+    #[serde(default)]
+    pub mid: Vec<Point>,
     /// A shape in the front or side drawing placed this many mm higher
     /// than it is drawn: above the block, on the side of a tall bump.
     #[serde(default)]

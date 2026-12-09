@@ -270,9 +270,10 @@ shapes overlap the later one wins), and a "More" section:
   own way; mirrored copies lean the other way.
 - **A bar along the line**: instead of a filled shape, a round bar that
   follows the outline (a rim, a ring around a tower). In a pocket it is a
-  groove.
+  groove. The bar can be square instead of round.
 - **Changes into**: a second shape it changes into along its height or
-  depth: square to round, wide to narrow, or narrow to wide.
+  depth: square to round, wide to narrow, or narrow to wide. A third
+  shape can be passed halfway (a belly, a waist).
 - **Starts above the face**: a pocket cut into the top of a bump, such as
   the inside of a cup.
 - **Turn it**: turn the shape in its drawing by any angle.
@@ -303,6 +304,11 @@ it becomes the body of a new part: draw holes, bumps and pockets on it,
 round or hollow it, and slice it like any other part. Its outline is shown
 in the three drawings to draw on. The saved part remembers where the file
 is; it does not copy it. STEP sizes are read as millimetres.
+
+STEP is limited: plain shapes (flat faces, straight cylinders) open, but
+of three STEP files from FreeCAD and OpenCascade tried, none could be read
+correctly. Such a file is refused with a message rather than shown wrong;
+save it as STL in the program it comes from and open that instead.
 
 ![An STL file opened as a part](docs/img/stl-import.png)
 

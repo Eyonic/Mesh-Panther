@@ -37,8 +37,14 @@ impl Body {
     pub fn open(path: &std::path::Path) -> Result<Body, String> {
         let bytes = std::fs::read(path).map_err(|e| format!("Could not read the file: {e}"))?;
         let mesh = if is_step(path) {
-            read_step(&String::from_utf8_lossy(&bytes))
-                .ok_or("No shape could be read from this STEP file")?
+            let mesh = read_step(&String::from_utf8_lossy(&bytes))
+                .ok_or("No shape could be read reliably from this STEP file. Save it as STL in the program it comes from and open that.")?;
+            // A surface with gaps cannot be told inside from outside,
+            // and would give a wrong part: better none.
+            if gaps(&mesh) > 0.01 {
+                return Err("This STEP file is read with gaps in its surface, so it cannot be made into a solid part. Save it as STL in the program it comes from and open that.".into());
+            }
+            mesh
         } else {
             read_stl(&bytes).ok_or("This is not an STL file that can be read")?
         };
@@ -153,6 +159,32 @@ pub fn silhouette(body: &Body, view: crate::View) -> Vec<[crate::Point; 2]> {
     lines
 }
 
+/// The share of the triangle edges that have no neighbour: 0 for a
+/// closed surface. Corners closer than a 20 000th of the size count as one.
+pub fn gaps(mesh: &Mesh) -> f32 {
+    let Some((lo, hi)) = mesh.bounds() else {
+        return 1.0;
+    };
+    let size = (0..3).map(|a| hi[a] - lo[a]).fold(0.0f32, f32::max).max(1e-6);
+    let step = size / 20_000.0;
+    let key = |v: [f32; 3]| [0, 1, 2].map(|a| ((v[a] - lo[a]) / step).round() as i64);
+    let mut edges: std::collections::HashMap<([i64; 3], [i64; 3]), i32> = std::collections::HashMap::new();
+    let mut all = 0;
+    for t in &mesh.triangles {
+        let k = t.map(|i| key(mesh.vertices[i as usize]));
+        for e in 0..3 {
+            let (a, b) = (k[e], k[(e + 1) % 3]);
+            if a == b {
+                continue;
+            }
+            *edges.entry(if a < b { (a, b) } else { (b, a) }).or_insert(0) += 1;
+            all += 1;
+        }
+    }
+    let open: i32 = edges.values().filter(|n| **n % 2 == 1).count() as i32;
+    open as f32 / all.max(1) as f32
+}
+
 /// Whether the file is a body that can be brought in.
 pub fn is_body(path: &std::path::Path) -> bool {
     is_step(path) || path.extension().is_some_and(|e| e.eq_ignore_ascii_case("stl"))
@@ -166,34 +198,93 @@ fn is_step(path: &std::path::Path) -> bool {
 /// Read the shapes of a STEP file as triangles. Sizes are taken as mm.
 pub fn read_step(text: &str) -> Option<Mesh> {
     use truck_meshalgo::prelude::*;
-    let text = text.to_owned();
-    // The reader gives up loudly on files it does not understand.
-    let read = std::panic::catch_unwind(move || {
-        let exchange = ruststep::parser::parse(&text).ok()?;
-        let mut mesh = Mesh::default();
-        for data in &exchange.data {
-            let table = truck_stepio::r#in::Table::from_data_section(data);
-            for shell in table.shell.values() {
-                let Ok(shell) = table.to_compressed_shell(shell) else {
-                    continue;
-                };
-                let rough = shell.robust_triangulation(0.05).to_polygon();
-                let fine = (rough.bounding_box().diameter() * 0.0015).clamp(0.005, 0.5);
-                let poly = shell.robust_triangulation(fine).to_polygon();
-                let points = poly.positions();
-                for t in poly.faces().triangle_iter() {
-                    let from = mesh.vertices.len() as u32;
-                    for v in t {
-                        let p = points[v.pos];
-                        mesh.vertices.push([p.x as f32, p.y as f32, p.z as f32]);
-                    }
-                    mesh.triangles.push([from, from + 1, from + 2]);
+    // Some programs write comments, also before the header; the reader
+    // does not take those.
+    let mut clean = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find("/*") {
+        clean.push_str(&rest[..open]);
+        rest = rest[open..].find("*/").map_or("", |close| &rest[open + close + 2..]);
+    }
+    clean.push_str(rest);
+    let start = clean.find("ISO-10303-21")?;
+    let text = clean[start..].to_owned();
+    let exchange = std::panic::catch_unwind(move || ruststep::parser::parse(&text).ok()).ok().flatten()?;
+    let mut mesh = Mesh::default();
+    for data in &exchange.data {
+        // The reader gives up loudly on what it does not understand:
+        // every shell is tried on its own, so one bad shell does not
+        // lose the others.
+        let Ok(table) = std::panic::catch_unwind(|| truck_stepio::r#in::Table::from_data_section(data)) else {
+            continue;
+        };
+        for shell in table.shell.values() {
+            let Ok(Ok(shell)) =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| table.to_compressed_shell(shell)))
+            else {
+                continue;
+            };
+            // As fine as a thousandth of its size; coarser when the
+            // reader cannot do that.
+            let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+            for v in &shell.vertices {
+                for (a, c) in [v.x, v.y, v.z].into_iter().enumerate() {
+                    lo[a] = lo[a].min(c);
+                    hi[a] = hi[a].max(c);
                 }
             }
+            // (Its edges too: a round part has few corners.)
+            for edge in &shell.edges {
+                let (from, to) = edge.curve.range_tuple();
+                if !(from.is_finite() && to.is_finite()) {
+                    continue;
+                }
+                for step in 0..=24 {
+                    let p = edge.curve.subs(from + (to - from) * step as f64 / 24.0);
+                    for (a, c) in [p.x, p.y, p.z].into_iter().enumerate() {
+                        if c.is_finite() {
+                            lo[a] = lo[a].min(c);
+                            hi[a] = hi[a].max(c);
+                        }
+                    }
+                }
+            }
+            let across = (0..3).map(|a| (hi[a] - lo[a]).max(0.0).powi(2)).sum::<f64>().sqrt();
+            let fine = (across * 0.0015).clamp(0.005, 0.5);
+            let poly = [1.0, 4.0, 20.0, 100.0].into_iter().find_map(|coarser| {
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    shell.robust_triangulation(fine * coarser).to_polygon()
+                }))
+                .ok()
+                .filter(|p| p.faces().triangle_iter().next().is_some())
+            });
+            let Some(poly) = poly else {
+                continue;
+            };
+            let points = poly.positions();
+            // Its corners and edges are known exactly. Triangles that reach
+            // well past them mean a curved face was not cut to its edges: the
+            // shape would come out wrong, so it is left out.
+            let slack = across * 0.1 + 1e-6;
+            let wild = points.iter().any(|p| {
+                [p.x, p.y, p.z]
+                    .into_iter()
+                    .enumerate()
+                    .any(|(a, c)| c < lo[a] - slack || c > hi[a] + slack)
+            });
+            if wild {
+                continue;
+            }
+            for t in poly.faces().triangle_iter() {
+                let from = mesh.vertices.len() as u32;
+                for v in t {
+                    let p = points[v.pos];
+                    mesh.vertices.push([p.x as f32, p.y as f32, p.z as f32]);
+                }
+                mesh.triangles.push([from, from + 1, from + 2]);
+            }
         }
-        Some(mesh)
-    });
-    let mesh = read.ok().flatten()?;
+    }
     (mesh.triangles.len() >= 4 && mesh.vertices.iter().flatten().all(|c| c.is_finite())).then_some(mesh)
 }
 

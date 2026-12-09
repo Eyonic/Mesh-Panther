@@ -620,6 +620,12 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                     round: d.more.round.clamp(0.0, d.raise.abs()),
                     top,
                     sweep: d.more.sweep.max(0.0),
+                    square: d.more.sweep_square,
+                    mid: (d.more.mid.len() >= 3 && d.more.top.len() >= 3).then(|| {
+                        let size = bp.view_size(view);
+                        let mid = crate::tidy::placed(&d.more.mid, &d.outline, size);
+                        Field2::new(&[mid], size, cell, origin, na, nb)
+                    }),
                     lift: if d.raise < 0.0 { d.more.lift.max(0.0) } else { 0.0 },
                     up: if view == View::Top { 0.0 } else { d.more.up.max(0.0) / cell },
                     lean: d.more.lean.map(|a| a.clamp(-75.0, 75.0).to_radians().tan() / cell),
@@ -767,13 +773,31 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                                     } else {
                                         at(top, *view)
                                     };
-                                    straight = straight * (1.0 - t) + other * t;
+                                    straight = match &extra.mid {
+                                        // By way of the shape halfway.
+                                        Some(mid) => {
+                                            let half = if leaning || moved {
+                                                mid.sample(shifted.0, shifted.1)
+                                            } else {
+                                                at(mid, *view)
+                                            };
+                                            if t < 0.5 {
+                                                straight * (1.0 - 2.0 * t) + half * 2.0 * t
+                                            } else {
+                                                half * (2.0 - 2.0 * t) + other * (2.0 * t - 1.0)
+                                            }
+                                        }
+                                        None => straight * (1.0 - t) + other * t,
+                                    };
                                 }
                                 // A sweep: a round bar along the outline, or
                                 // a groove when it lies in the face.
                                 if extra.sweep > 0.0 {
-                                    let bar = (straight * straight + (beyond - raise) * (beyond - raise)).sqrt()
-                                        - extra.sweep / 2.0;
+                                    let bar = if extra.square {
+                                        straight.abs().max((beyond - raise).abs())
+                                    } else {
+                                        (straight * straight + (beyond - raise) * (beyond - raise)).sqrt()
+                                    } - extra.sweep / 2.0;
                                     f = if *raise > 0.0 { f.min(bar) } else { f.max(-bar) };
                                     continue;
                                 }
@@ -874,6 +898,10 @@ struct Extra {
     round: f32,
     top: Option<Field2>,
     sweep: f32,
+    /// The swept bar is square.
+    square: bool,
+    /// A loft passes this outline halfway.
+    mid: Option<Field2>,
     /// A pocket begins this far above the face.
     lift: f32,
     /// Grid steps it is placed higher than drawn (front and side).

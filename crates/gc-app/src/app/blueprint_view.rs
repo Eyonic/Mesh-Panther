@@ -1406,6 +1406,54 @@ fn all_loops(bp: &Blueprint, view: View) -> Shape {
 }
 
 /// A row of the plain shapes as icons; the one that was clicked.
+/// Choose the shape a bump or pocket (`w` by `h` mm) changes into, and
+/// how wide that is. `target` is kept in the box around the outline.
+fn loft_shape(ui: &mut egui::Ui, what: &str, target: &mut Vec<[f32; 2]>, w: f32, h: f32) {
+    use gc_blueprint::tidy;
+    let across = |top: &[[f32; 2]]| {
+        let lo = top.iter().map(|p| p[0]).fold(f32::MAX, f32::min);
+        let hi = top.iter().map(|p| p[0]).fold(f32::MIN, f32::max);
+        ((hi - lo) * 100.0).round().max(1.0)
+    };
+    let mut share = if target.is_empty() { 50.0 } else { across(target) };
+    let was = share;
+    let picked = palette(ui, what);
+    ui.horizontal(|ui| {
+        let sized = !target.is_empty()
+            && ui
+                .add(egui::DragValue::new(&mut share).speed(1.0).range(5.0..=300.0).suffix(" % as wide"))
+                .changed();
+        if sized {
+            for p in target.iter_mut() {
+                *p = [0, 1].map(|a| 0.5 + (p[a] - 0.5) * share / was);
+            }
+        }
+        if !target.is_empty() && ui.button("nothing").clicked() {
+            target.clear();
+        }
+    });
+    if let Some(kind) = picked {
+        let half = [w * share / 200.0, h * share / 200.0];
+        // (Drawn in a roomy drawing, so one wider than the shape is not
+        // cut off.)
+        let room = [w.max(h) * 8.0; 2];
+        let mid = [room[0] / 2.0, room[1] / 2.0];
+        let frame = tidy::basic(
+            tidy::Basic::Box,
+            [mid[0] - w / 2.0, mid[1] - h / 2.0],
+            [mid[0] + w / 2.0, mid[1] + h / 2.0],
+            room,
+        );
+        let shape = tidy::basic(
+            kind,
+            [mid[0] - half[0], mid[1] - half[1]],
+            [mid[0] + half[0], mid[1] + half[1]],
+            room,
+        );
+        *target = tidy::within(&shape, &frame, room);
+    }
+}
+
 fn palette(ui: &mut egui::Ui, what: &str) -> Option<gc_blueprint::tidy::Basic> {
     let mut picked = None;
     ui.horizontal_wrapped(|ui| {
@@ -2615,7 +2663,7 @@ impl App {
                                         ui.add(
                                             egui::DragValue::new(&mut detail.raise)
                                                 .speed(0.1)
-                                                .range(0.1..=50.0)
+                                                .range(0.1..=500.0)
                                                 .suffix(" mm high"),
                                         );
                                     }
@@ -2624,7 +2672,7 @@ impl App {
                                         ui.add(
                                             egui::DragValue::new(&mut deep)
                                                 .speed(0.1)
-                                                .range(0.1..=50.0)
+                                                .range(0.1..=500.0)
                                                 .suffix(" mm deep"),
                                         );
                                         detail.raise = -deep;
@@ -2691,6 +2739,12 @@ impl App {
                                                 .max_decimals(1),
                                         );
                                         ui.end_row();
+                                        if more.sweep > 0.0 {
+                                            ui.label("");
+                                            ui.checkbox(&mut more.sweep_square, "square bar")
+                                                .on_hover_text("The bar (or groove) is square instead of round");
+                                            ui.end_row();
+                                        }
                                         if dv != View::Top {
                                             ui.label("Placed higher")
                                                 .on_hover_text("The shape is put this many mm higher than it is drawn: above the block, for a window or a knob on the side of a tall bump.");
@@ -2738,59 +2792,19 @@ impl App {
                                         }
                                         ui.end_row();
                                     });
-                                    // A loft: what it changes into.
-                                    ui.label("Changes into, at its top or floor:")
-                                        .on_hover_text("Pick a shape: the bump or pocket changes smoothly from its outline into that shape (square to round, wide to narrow)");
+                                    // A loft: what it changes into, and
+                                    // (once that is chosen) by way of what.
                                     let (lo, hi) = tidy::box_mm(&detail.outline, size);
                                     let (w, h) = (hi[0] - lo[0], hi[1] - lo[1]);
-                                    let across = |top: &[[f32; 2]]| {
-                                        let lo = top.iter().map(|p| p[0]).fold(f32::MAX, f32::min);
-                                        let hi = top.iter().map(|p| p[0]).fold(f32::MIN, f32::max);
-                                        ((hi - lo) * 100.0).round().max(1.0)
-                                    };
-                                    let mut share = if more.top.is_empty() { 50.0 } else { across(&more.top) };
-                                    let was = share;
-                                    let picked = palette(ui, "Changes into a");
-                                    ui.horizontal(|ui| {
-                                        let sized = !more.top.is_empty()
-                                            && ui
-                                                .add(
-                                                    egui::DragValue::new(&mut share)
-                                                        .speed(1.0)
-                                                        .range(5.0..=300.0)
-                                                        .suffix(" % as wide"),
-                                                )
-                                                .changed();
-                                        if sized {
-                                            for p in &mut more.top {
-                                                *p = [0, 1].map(|a| 0.5 + (p[a] - 0.5) * share / was);
-                                            }
-                                        }
-                                        if !more.top.is_empty() && ui.button("nothing").clicked() {
-                                            more.top.clear();
-                                        }
-                                    });
-                                    if let Some(kind) = picked {
-                                        let c = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
-                                        let half = [w * share / 200.0, h * share / 200.0];
-                                        // (Drawn in a roomy drawing, so a top wider
-                                        // than the shape is not cut off.)
-                                        let room = [w.max(h) * 8.0; 2];
-                                        let mid = [room[0] / 2.0, room[1] / 2.0];
-                                        let frame = tidy::basic(
-                                            tidy::Basic::Box,
-                                            [mid[0] - w / 2.0, mid[1] - h / 2.0],
-                                            [mid[0] + w / 2.0, mid[1] + h / 2.0],
-                                            room,
-                                        );
-                                        let top = tidy::basic(
-                                            kind,
-                                            [mid[0] - half[0], mid[1] - half[1]],
-                                            [mid[0] + half[0], mid[1] + half[1]],
-                                            room,
-                                        );
-                                        let _ = c;
-                                        more.top = tidy::within(&top, &frame, room);
+                                    ui.label("Changes into, at its top or floor:")
+                                        .on_hover_text("Pick a shape: the bump or pocket changes smoothly from its outline into that shape (square to round, wide to narrow)");
+                                    ui.push_id("into", |ui| loft_shape(ui, "Changes into a", &mut more.top, w, h));
+                                    if more.top.is_empty() {
+                                        more.mid.clear();
+                                    } else {
+                                        ui.label("By way of, halfway:")
+                                            .on_hover_text("A third shape it passes halfway: a waist, a belly, a neck");
+                                        ui.push_id("mid", |ui| loft_shape(ui, "Halfway it is a", &mut more.mid, w, h));
                                     }
                                 });
                             });

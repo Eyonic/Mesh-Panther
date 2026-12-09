@@ -739,6 +739,16 @@ fn the_less_common_options_of_a_detail() {
     let loft = with(8.0, More { top, ..Default::default() }).volume() - plain;
     let frustum = std::f64::consts::PI * 8.0 / 3.0 * (64.0 + 32.0 + 16.0);
     assert!((loft - frustum).abs() < frustum * 0.06, "{loft} {frustum}");
+    // By way of a 24 mm circle halfway: two frustums, 16-24 and 24-8.
+    let wide = tidy::circle_at([20.0, 20.0], 8.0, size);
+    let mid = tidy::within(&tidy::circle_at([20.0, 20.0], 12.0, size), &wide, size);
+    let top = tidy::within(&tidy::circle_at([20.0, 20.0], 4.0, size), &wide, size);
+    let belly = with(8.0, More { top, mid, ..Default::default() }).volume() - plain;
+    let two = std::f64::consts::PI * 4.0 / 3.0 * ((64.0 + 96.0 + 144.0) + (144.0 + 48.0 + 16.0));
+    assert!((belly - two).abs() < two * 0.06, "{belly} {two}");
+    // A square groove of 4 mm, 2 mm deep, along the circle: 2 x 4 x 2 pi 8.
+    let square = plain - with(0.0, More { sweep: 4.0, sweep_square: true, ..Default::default() }).volume();
+    assert!((square - 402.0).abs() < 40.0, "{square}");
     // A sweep: a 4 mm bar along the circle, half sunk in the face: half a ring.
     let bar = with(0.5, More { sweep: 4.0, ..Default::default() }).volume() - plain;
     assert!(bar > 0.4 * 632.0 && bar < 0.75 * 632.0, "{bar}");
@@ -849,6 +859,25 @@ fn a_step_file_is_brought_in() {
     let expect = std::f64::consts::PI * 100.0 * 20.0;
     assert!((mesh.volume() - expect).abs() < expect * 0.03, "{} {expect}", mesh.volume());
     assert!(read_step("not a step file").is_none());
+    // Its surface is closed; with a triangle taken out it is not.
+    let mut holed = read_step(text).unwrap();
+    assert!(gc_blueprint::import::gaps(&holed) < 0.001, "{}", gc_blueprint::import::gaps(&holed));
+    holed.triangles.truncate(holed.triangles.len() * 9 / 10);
+    assert!(gc_blueprint::import::gaps(&holed) > 0.01);
+    // An L-shaped bracket: 40 x 30 with a 25 x 15 corner out, 12 high.
+    let body = Body::of(read_step(include_str!("bracket.step")).expect("a shape"), "bracket.step".into()).unwrap();
+    assert!((body.size[0] - 40.0).abs() < 0.1 && (body.size[1] - 30.0).abs() < 0.1 && (body.size[2] - 12.0).abs() < 0.1);
+    let bp = Blueprint {
+        width: 40.0,
+        depth: 30.0,
+        height: 12.0,
+        body: Some(body),
+        ..Default::default()
+    };
+    let mesh = build(&bp, 0.3);
+    assert!(is_closed(&mesh));
+    let expect = (40.0 * 30.0 - 25.0 * 15.0) * 12.0;
+    assert!((mesh.volume() - expect).abs() < expect * 0.03, "{} {expect}", mesh.volume());
 }
 
 #[test]
