@@ -713,7 +713,7 @@ impl Session {
             d.raise = height;
             return Ok(());
         }
-        let outline = self.bp.shape_mut(view).loops.remove(l);
+        let outline = self.bp.remove_hole(view, l);
         self.bp.details.push(Detail {
             outline,
             raise: height,
@@ -1383,6 +1383,7 @@ impl Session {
                 Some(mut twin) => {
                     twin.outline = points;
                     twin.view = Some(view);
+                    twin.more.group = 0;
                     self.bp.details.push(twin);
                     details += 1;
                 }
@@ -1398,6 +1399,32 @@ impl Session {
         (self.outline, self.second, self.selected) = (None, None, None);
         self.multi.clear();
         true
+    }
+
+    /// Keep the selected shapes together from now on (`keep`), or let
+    /// them go: each on its own again.
+    fn keep_together(&mut self, keep: bool) {
+        let (view, group) = self.group.clone();
+        if group.len() < 2 {
+            return;
+        }
+        self.checkpoint();
+        let number = if keep {
+            let used = self.bp.hole_groups.iter().map(|g| g.2).chain(self.bp.details.iter().map(|d| d.more.group));
+            used.max().unwrap_or(0) + 1
+        } else {
+            0
+        };
+        for l in group {
+            set_group(&mut self.bp, view, l, number);
+        }
+    }
+
+    /// Whether the selected shapes are all of one kept-together group.
+    fn is_kept(&self) -> bool {
+        let (view, group) = &self.group;
+        let number = group.first().map_or(0, |&l| group_number(&self.bp, *view, l));
+        number != 0 && group.iter().all(|&l| group_number(&self.bp, *view, l) == number)
     }
 
     /// A copy of every shape of the group, a little aside; the copies
@@ -1429,6 +1456,7 @@ impl Session {
                     let mut twin = self.bp.details[d].clone();
                     twin.outline = moved;
                     twin.view = Some(view);
+                    twin.more.group = 0;
                     self.bp.details.push(twin);
                     details += 1;
                 }
@@ -1572,7 +1600,7 @@ impl Session {
         if l >= own {
             remove_detail(&mut self.bp, view, l);
         } else if l > 0 {
-            self.bp.shape_mut(view).loops.remove(l);
+            self.bp.remove_hole(view, l);
         } else {
             return;
         }
@@ -1841,7 +1869,7 @@ impl Session {
             } else if l >= own {
                 remove_detail(&mut self.bp, view, l);
             } else if l > 0 {
-                self.bp.shape_mut(view).loops.remove(l);
+                self.bp.remove_hole(view, l);
             } else {
                 for i in indices.into_iter().rev() {
                     if points.len() > 3 && i < points.len() {
@@ -1906,7 +1934,7 @@ impl Session {
             remove_detail(&mut self.bp, view, outline);
         } else if outline > 0 {
             // A hole with fewer than three points is no hole.
-            self.bp.shape_mut(view).loops.remove(outline);
+            self.bp.remove_hole(view, outline);
         }
         self.selected = None;
     }
@@ -2317,6 +2345,39 @@ fn hit_of((hit, normal): (glam::Vec3, glam::Vec3)) -> Option<(glam::Vec3, View, 
         (View::Side, normal.x > 0.0)
     };
     Some((hit, view, near, in_view(view, hit)))
+}
+
+/// The number of the group outline `l` of a drawing is kept in (0: none).
+fn group_number(bp: &Blueprint, view: View, l: usize) -> u32 {
+    match detail_at(bp, view, l) {
+        Some(d) => bp.details[d].more.group,
+        None => bp.hole_groups.iter().find(|g| g.0 == view && g.1 == l).map_or(0, |g| g.2),
+    }
+}
+
+/// The outlines of a drawing that are kept together with outline `l`,
+/// itself included; empty when it is on its own.
+fn kept_together(bp: &Blueprint, view: View, l: usize) -> Vec<usize> {
+    let number = group_number(bp, view, l);
+    if number == 0 {
+        return Vec::new();
+    }
+    let all = all_loops(bp, view).loops.len();
+    let members: Vec<usize> = (1..all).filter(|&m| group_number(bp, view, m) == number).collect();
+    if members.len() > 1 { members } else { Vec::new() }
+}
+
+/// Put outline `l` of a drawing in a group (0: on its own again).
+fn set_group(bp: &mut Blueprint, view: View, l: usize, number: u32) {
+    match detail_at(bp, view, l) {
+        Some(d) => bp.details[d].more.group = number,
+        None => {
+            bp.hole_groups.retain(|g| !(g.0 == view && g.1 == l));
+            if number != 0 {
+                bp.hole_groups.push((view, l, number));
+            }
+        }
+    }
 }
 
 /// The hole or detail of a drawing that a place (in mm) is in, or within
@@ -4117,6 +4178,16 @@ impl App {
                 }
             }
         }
+        // Ctrl+G keeps the selected shapes together; Ctrl+Shift+G lets go.
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::G)) {
+            if let Some(session) = self.blueprint.as_mut() {
+                session.keep_together(false);
+            }
+        } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::G)) {
+            if let Some(session) = self.blueprint.as_mut() {
+                session.keep_together(true);
+            }
+        }
         if ctx.input(|i| i.key_pressed(egui::Key::F1)) {
             if let Some(session) = self.blueprint.as_mut() {
                 session.keys_open = !session.keys_open;
@@ -4418,6 +4489,7 @@ impl App {
                         ("Alt while drawing", "Draw from the middle"),
                         ("Ctrl while drawing or moving", "Exactly under the mouse, not on half millimetres"),
                         ("Alt while moving", "No guides to other shapes"),
+                        ("Ctrl+G, Ctrl+Shift+G", "Keep the selected shapes together; let them go"),
                         ("F1", "This list"),
                     ] {
                         ui.strong(keys);
@@ -5469,6 +5541,16 @@ impl App {
                     }
                 });
             }
+            let kept = session.is_kept();
+            ui.horizontal(|ui| {
+                if ui
+                    .selectable_label(kept, "Keep them together")
+                    .on_hover_text("From now on a click on one of them selects them all, and they move as one (Ctrl+G). Click again to let them go (Ctrl+Shift+G). Alt-click picks just one of them.")
+                    .clicked()
+                {
+                    session.keep_together(!kept);
+                }
+            });
             ui.label("Turn them, or make them bigger");
             let mut done = None;
             ui.horizontal(|ui| {
@@ -5816,7 +5898,7 @@ impl App {
                 if l >= own {
                     remove_detail(&mut session.bp, view, l);
                 } else {
-                    session.bp.shape_mut(view).loops.remove(l);
+                    session.bp.remove_hole(view, l);
                 }
                 session.selected = None;
                 session.outline = None;
@@ -7334,6 +7416,23 @@ impl App {
                         .map(|points| followers(points, i))
                         .unwrap_or_default();
                 }
+            } else if let (Some(l), Some(members)) = (
+                hover_inside,
+                hover_inside
+                    .map(|l| kept_together(&session.bp, view, l))
+                    .filter(|m| !m.is_empty() && !adding && !ui.input(|i| i.modifiers.alt)),
+            ) {
+                // One of shapes that are kept together: all of them (Alt:
+                // just this one).
+                let _ = l;
+                session.multi.clear();
+                (session.outline, session.second, session.selected) = (None, None, None);
+                session.group = (view, members);
+                if response.drag_started() {
+                    session.checkpoint();
+                    let start = ui.input(|i| i.pointer.press_origin()).or(pointer);
+                    session.drag_group = start.map(from_screen);
+                }
             } else if let (Some(l), Some(at)) = (hover_inside, pointer) {
                 // Inside a hole or detail: select it, and move it when dragged.
                 session.multi.clear();
@@ -8259,6 +8358,45 @@ mod tests {
         // On the wall of the big hole (its line), just outside it.
         assert_eq!(shape_under(&bp, View::Top, [19.6, 50.0]), Some(first));
         assert_eq!(shape_under(&bp, View::Top, [10.0, 10.0]), None);
+    }
+
+    #[test]
+    fn shapes_kept_together_stay_so_when_another_goes() {
+        let bp = Blueprint { width: 100.0, depth: 100.0, height: 5.0, ..Blueprint::default() };
+        let mut session = Session::new(bp, "plate".to_string());
+        let square = |x: f32| vec![[x, 0.4], [x + 0.1, 0.4], [x + 0.1, 0.5], [x, 0.5]];
+        session.bp.shape_mut(View::Top).loops.extend([square(0.1), square(0.3), square(0.5)]);
+        let first = session.bp.shape(View::Top).loops.len() - 3;
+        // A bump as well, kept together with the last two holes.
+        session.bp.details.push(Detail {
+            outline: square(0.7),
+            raise: 2.0,
+            both: false,
+            far: false,
+            pin: false,
+            start: 0.0,
+            slant: 0.0,
+            more: Default::default(),
+            view: Some(View::Top),
+        });
+        let bump = session.bp.shape(View::Top).loops.len();
+        session.group = (View::Top, vec![first + 1, first + 2, bump]);
+        session.keep_together(true);
+        assert!(session.is_kept());
+        assert_eq!(kept_together(&session.bp, View::Top, first + 2), vec![first + 1, first + 2, bump]);
+        assert!(kept_together(&session.bp, View::Top, first).is_empty());
+        // The first hole goes: the others are one earlier, still together.
+        session.outline = Some((View::Top, first));
+        session.delete_outline();
+        assert_eq!(kept_together(&session.bp, View::Top, first), vec![first, first + 1, bump - 1]);
+        // It is saved with the part and comes back.
+        let again = gc_blueprint::extract(gc_blueprint::embed(&session.bp).as_bytes()).unwrap();
+        assert_eq!(kept_together(&again, View::Top, first), vec![first, first + 1, bump - 1]);
+        // Let go: each on its own.
+        session.group = (View::Top, vec![first, first + 1, bump - 1]);
+        session.keep_together(false);
+        assert!(kept_together(&session.bp, View::Top, first).is_empty());
+        assert!(session.bp.hole_groups.is_empty());
     }
 
     #[test]

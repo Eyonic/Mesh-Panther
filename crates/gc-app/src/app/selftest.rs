@@ -101,9 +101,10 @@ fn script(actions: &[String]) -> Result<Vec<Vec<egui::Event>>, String> {
             frames.push(vec![event]);
         } else if let Some(name) = action.strip_prefix('^') {
             // A key by its name: ^Enter, ^Backspace, ^Escape; ^Ctrl+Num0.
-            let (modifiers, name) = match name.strip_prefix("Ctrl+") {
-                Some(rest) => (egui::Modifiers::COMMAND, rest),
-                None => (egui::Modifiers::NONE, name),
+            let (modifiers, name) = match (name.strip_prefix("Ctrl+Shift+"), name.strip_prefix("Ctrl+")) {
+                (Some(rest), _) => (egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, rest),
+                (_, Some(rest)) => (egui::Modifiers::COMMAND, rest),
+                _ => (egui::Modifiers::NONE, name),
             };
             let key = egui::Key::from_name(name).ok_or(format!("--mouse: no key called {name}"))?;
             // (Ctrl is held down around the key, as on a keyboard.)

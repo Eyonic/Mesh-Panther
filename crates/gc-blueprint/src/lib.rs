@@ -252,6 +252,11 @@ pub struct Blueprint {
     /// They are not part of it: not saved as STL, not printed.
     #[serde(default)]
     pub with: Vec<Other>,
+    /// Holes that are kept together (selected and moved as one): the
+    /// drawing, which of its outlines, and the number of the group. Bumps
+    /// and pockets carry theirs in `More::group`.
+    #[serde(default)]
+    pub hole_groups: Vec<(View, usize, u32)>,
 }
 
 /// Another part shown with this one.
@@ -395,6 +400,10 @@ pub struct More {
     /// Lettering: the font file it was made with (empty: the usual one).
     #[serde(default)]
     pub font: String,
+    /// Kept together with the other shapes that have this number (0: on
+    /// its own).
+    #[serde(default)]
+    pub group: u32,
     /// Drawn with the pen: its corners with their curve handles, as
     /// (across, up, handle across, handle up) in 0..1 of the drawing. The
     /// outline is made from these, so the handles can be pulled again.
@@ -477,6 +486,18 @@ pub struct Detail {
     pub view: Option<View>,
 }
 
+impl Blueprint {
+    /// Hole `l` of a drawing is taken out: the holes after it are one
+    /// earlier from now on, and the groups follow.
+    pub fn remove_hole(&mut self, view: View, l: usize) -> Vec<Point> {
+        self.hole_groups.retain(|g| !(g.0 == view && g.1 == l));
+        for g in self.hole_groups.iter_mut().filter(|g| g.0 == view && g.1 > l) {
+            g.1 -= 1;
+        }
+        self.shape_mut(view).loops.remove(l)
+    }
+}
+
 impl Detail {
     /// On the face the drawing looks at, and on the one opposite it.
     pub fn faces(&self) -> (bool, bool) {
@@ -504,6 +525,7 @@ impl Default for Blueprint {
             shell_open: false,
             curves: Vec::new(),
             with: Vec::new(),
+            hole_groups: Vec::new(),
         }
     }
 }

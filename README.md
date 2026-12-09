@@ -224,6 +224,13 @@ the millimetres you type (less than 0: narrower) and rounds its outer
 corners by as much: for a lid that fits around something, or a hole with
 some play. A circle stays a true circle.
 
+### Keeping shapes together
+
+Select several shapes and press Ctrl+G (or "Keep them together" in the
+panel). From then on a click on one of them selects them all and they
+move, turn and line up as one. Ctrl+Shift+G lets them go; Alt-click picks
+just one of them. It is saved with the part. Copies are on their own.
+
 ### The right-click menu and the list of keys
 
 Right-click a shape in the drawing: it is selected and a small menu offers
