@@ -173,7 +173,9 @@ the right, back and up: a drawer, a sliding lid) or a hinge (which way
 its pin lies, a place on the pin, and how far it opens: a lid, a door).
 The "Move it" slider shows it anywhere along its way, and **try the
 whole way** moves it from home to the end in steps and says where it
-first runs into your part, or that it goes clear. The other parts are only shown: they are not saved as STL and
+first runs into your part, or that it goes clear. When it is stopped
+on the way, **let it stop just before** shortens its travel to the last
+clear place, so the other part sets its limit. The other parts are only shown: they are not saved as STL and
 not printed with it. Where they sit is kept in the file.
 
 ### A drawing sheet

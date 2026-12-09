@@ -2519,6 +2519,21 @@ impl App {
                             });
                             if let Some((_, note)) = session.travel.as_ref().filter(|t| t.0 == i) {
                                 ui.label(note);
+                                // Stopped on the way: its travel can end there.
+                                if other.pose > 0.0 && note.starts_with("Runs into this part after") {
+                                    if ui
+                                        .small_button("let it stop just before")
+                                        .on_hover_text("Shortens its slide and swing to the last place where it is still clear of this part")
+                                        .clicked()
+                                    {
+                                        let keep = (other.pose - 1.0 / 16.0).max(0.0);
+                                        for v in &mut other.slide {
+                                            *v *= keep;
+                                        }
+                                        other.swing *= keep;
+                                        other.pose = 1.0;
+                                    }
+                                }
                             }
                         } else {
                             other.pose = 0.0;
