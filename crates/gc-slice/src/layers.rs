@@ -257,6 +257,14 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         .zip(&heights)
         .map(|(o, (_, h))| grown(o, -(w / 2.0 + (s.walls as f64 - 0.25) * room_of(*h))))
         .collect();
+    // What of a layer counts as lying over or under another: all but its
+    // outermost lines. On a slope those step aside layer by layer, and the
+    // skin of the part would be thin there without a closed ring inside.
+    let covers: Vec<Shapes> = outlines
+        .iter()
+        .zip(&heights)
+        .map(|(o, (_, h))| grown(o, -(w / 2.0 + (s.walls as f64 - 0.55) * room_of(*h))))
+        .collect();
     let n = outlines.len();
     // Supports, from the top down: under what hangs out further than the
     // layer below can carry, all the way to the bed or to the part, with a
@@ -279,7 +287,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
     for i in 0..n {
         let mut paths = Vec::new();
         let sp = room_of(heights[i].1);
-        if i == 0 && s.skirt {
+        if i < s.skirt_layers.max(1) && s.skirt {
             for shape in grown(&either(&outlines[0], &supports[0]), s.skirt_distance + s.width / 2.0 + s.brim) {
                 if let Some(outside) = shape.first() {
                     paths.push(Path { kind: Kind::Skirt, points: outside.clone(), closed: true, slow: Vec::new(), width: 0.0 });
@@ -372,19 +380,23 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         for j in 0..n {
             let near = if j < i { z - heights[j].0 <= floor + slack } else { heights[j].0 - z <= roof + slack };
             if j != i && near {
-                open = both(&open, &outlines[j]);
+                open = both(&open, &covers[j]);
             }
         }
         if z - heights[0].0 < floor - slack || heights[n - 1].0 - z < roof - slack {
             open.clear();
         }
-        let mut solid = without(&inner[i], &open);
+        // (A hair of a ring on a wall that barely leans is left out.)
+        let mut solid = opened(&without(&inner[i], &open), 0.12);
         // (A sliver of closed layer is not worth its lines; a closed patch
         // reaches a little under the open part beside it, to rest on.)
         if area(&solid) < w * w * 2.0 {
             solid.clear();
         } else if !open.is_empty() {
-            solid = both(&grown(&solid, w * 1.5), &inner[i]);
+            // (A ring on a slope stays the ring it is.)
+            let broad = opened(&solid, w);
+            let rings = opened(&without(&solid, &grown(&broad, 0.05)), 0.1);
+            solid = both(&either(&grown(&broad, w * 1.5), &grown(&rings, 0.1)), &inner[i]);
             open = without(&inner[i], &solid);
         }
         // A closed patch with nothing under it is a bridge: lines the
@@ -432,15 +444,42 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         }
         open_below = open.clone();
         let angle = if i % 2 == 0 { 45.0f64 } else { 135.0 }.to_radians();
-        for points in fill::lines(&solid, sp, angle) {
+        // Narrow strips and small patches are closed with lines that run
+        // along them, not with a zigzag of stubs.
+        let (narrow, broad): (Shapes, Shapes) = solid.iter().cloned().partition(|patch| {
+            let patch = vec![patch.clone()];
+            area(&grown(&patch, -sp * 1.6)) < area(&patch) * 0.25
+        });
+        for patch in &narrow {
+            // (Out to where the wall beside it ends.) Rings from the
+            // outside in where two fit side by side, and one line as wide
+            // as what is left where they do not.
+            let mut left = grown(&vec![patch.clone()], sp * 0.25);
+            for _ in 0..40 {
+                if left.is_empty() {
+                    break;
+                }
+                let wide = opened(&left, sp);
+                for (points, closed, width) in middles(&opened(&without(&left, &wide), 0.08)) {
+                    if width >= 0.15 {
+                        fills.push(Path { kind: Kind::Thin, points, closed, slow: Vec::new(), width: width.clamp(0.2, w * 1.7) });
+                    }
+                }
+                for contour in grown(&wide, -sp / 2.0).into_iter().flatten().filter(|c| c.len() > 2) {
+                    fills.push(Path { kind: Kind::Solid, points: contour, closed: true, slow: Vec::new(), width: 0.0 });
+                }
+                left = grown(&wide, -sp);
+            }
+        }
+        for points in fill::lines(&broad, sp, angle) {
             fills.push(Path { kind: Kind::Solid, points, closed: false, slow: Vec::new(), width: 0.0 });
         }
         if s.infill > 0.5 {
             let room = sp / (s.infill / 100.0).min(1.0);
             let runs: Vec<Vec<P>> = match s.pattern {
                 Pattern::Lines => fill::lines(&open, room, angle),
-                Pattern::Grid => [45.0f64, 135.0].iter().flat_map(|a| fill::lines(&open, room * 2.0, a.to_radians())).collect(),
-                Pattern::Triangles => [0.0f64, 60.0, 120.0].iter().flat_map(|a| fill::lines(&open, room * 3.0, a.to_radians())).collect(),
+                Pattern::Grid => crossed(&open, room * 2.0, &[45.0, 135.0]),
+                Pattern::Triangles => crossed(&open, room * 3.0, &[0.0, 60.0, 120.0]),
                 Pattern::Gyroid => fill::gyroid(&open, room, heights[i].0),
             };
             for points in runs {
@@ -579,4 +618,11 @@ fn fewer_open(points: &[P], slack: f64) -> Vec<P> {
         }
     }
     out
+}
+
+/// Lines that cross each other at these angles, joined along the walls
+/// from one to the next (of whichever angle).
+fn crossed(shapes: &Shapes, room: f64, angles: &[f64]) -> Vec<Vec<P>> {
+    let pieces = angles.iter().flat_map(|a| fill::apart(shapes, room, a.to_radians())).collect();
+    fill::chained(shapes, pieces, room * 1.5)
 }

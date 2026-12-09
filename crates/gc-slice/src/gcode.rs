@@ -83,9 +83,26 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                     .iter()
                     .enumerate()
                     .map(|(i, p)| {
-                        let seam = (0..p.points.len())
-                            .max_by(|&a, &b| (p.points[a][1], p.points[a][0]).partial_cmp(&(p.points[b][1], p.points[b][0])).unwrap())
-                            .unwrap_or(0);
+                        let seam = if s.seam_nearest {
+                            // The nearest corner; a place on a straight or
+                            // gently curved stretch only when there is none.
+                            let count = p.points.len();
+                            let corner = |a: usize| {
+                                let (before, at, after) = (p.points[(a + count - 1) % count], p.points[a], p.points[(a + 1) % count]);
+                                let (u, v) = ([at[0] - before[0], at[1] - before[1]], [after[0] - at[0], after[1] - at[1]]);
+                                (u[0] * v[1] - u[1] * v[0]).atan2(u[0] * v[0] + u[1] * v[1]).abs() > 0.5
+                            };
+                            (0..count)
+                                .min_by(|&a, &b| {
+                                    let cost = |n: usize| away(here, p.points[n]) + if corner(n) { 0.0 } else { 15.0 };
+                                    cost(a).total_cmp(&cost(b))
+                                })
+                                .unwrap_or(0)
+                        } else {
+                            (0..p.points.len())
+                                .max_by(|&a, &b| (p.points[a][1], p.points[a][0]).partial_cmp(&(p.points[b][1], p.points[b][0])).unwrap())
+                                .unwrap_or(0)
+                        };
                         (i, seam, away(here, p.points[seam]))
                     })
                     .min_by(|a, b| a.2.total_cmp(&b.2))

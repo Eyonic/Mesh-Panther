@@ -5,6 +5,16 @@ use crate::{Shapes, P};
 /// Lines `room` mm apart at an angle, cut off at the edge of the shape,
 /// joined end to end where the next one begins right beside the last.
 pub fn lines(shapes: &Shapes, room: f64, angle: f64) -> Vec<Vec<P>> {
+    laid(shapes, room, angle, room * 2.0)
+}
+
+/// The same lines, each on its own: for lines far apart that cross
+/// others, where the joins along the wall would be plastic for nothing.
+pub fn apart(shapes: &Shapes, room: f64, angle: f64) -> Vec<Vec<P>> {
+    laid(shapes, room, angle, 0.0)
+}
+
+fn laid(shapes: &Shapes, room: f64, angle: f64, reach: f64) -> Vec<Vec<P>> {
     if shapes.is_empty() || room <= 0.0 {
         return Vec::new();
     }
@@ -81,7 +91,7 @@ pub fn lines(shapes: &Shapes, room: f64, angle: f64) -> Vec<Vec<P>> {
                     .filter(|(_, p)| !p.2)
                     .map(|(n, p)| (n, (p.0 - x).abs().min((p.1 - x).abs())))
                     .min_by(|a, b| a.1.total_cmp(&b.1));
-                let Some((n, _)) = near.filter(|n| n.1 <= room * 2.0) else {
+                let Some((n, _)) = near.filter(|n| n.1 <= reach) else {
                     break;
                 };
                 let p = &mut rows[row + 1][n];
@@ -98,6 +108,85 @@ pub fn lines(shapes: &Shapes, room: f64, angle: f64) -> Vec<Vec<P>> {
             }
             out.push(run.into_iter().map(back).collect());
         }
+    }
+    out
+}
+
+/// Lines of their own made into runs: from the end of one on to the
+/// nearest end of another, when that is within `reach` and the way there
+/// lies in the shape (along its wall). Every end is joined once at most,
+/// so lines that cross share the joins between them.
+pub fn chained(shapes: &Shapes, pieces: Vec<Vec<P>>, reach: f64) -> Vec<Vec<P>> {
+    use std::collections::HashMap;
+    if reach <= 0.0 {
+        return pieces;
+    }
+    let edges: Vec<(P, P)> = shapes.iter().flatten().flat_map(|c| (0..c.len()).map(move |i| (c[i], c[(i + 1) % c.len()]))).collect();
+    let held = |p: P| {
+        let (mut inside, mut near) = (false, f64::MAX);
+        for (a, b) in &edges {
+            if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) {
+                inside = !inside;
+            }
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let t = (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy).max(1e-12)).clamp(0.0, 1.0);
+            near = near.min((p[0] - a[0] - t * dx).hypot(p[1] - a[1] - t * dy));
+        }
+        inside || near < 0.3
+    };
+    let cell = |p: P| ((p[0] / reach).floor() as i64, (p[1] / reach).floor() as i64);
+    let mut ends: HashMap<(i64, i64), Vec<(usize, bool)>> = HashMap::new();
+    for (i, piece) in pieces.iter().enumerate() {
+        if piece.len() >= 2 {
+            ends.entry(cell(piece[0])).or_default().push((i, false));
+            ends.entry(cell(piece[piece.len() - 1])).or_default().push((i, true));
+        }
+    }
+    let mut used = vec![false; pieces.len()];
+    let mut out = Vec::new();
+    for first in 0..pieces.len() {
+        if used[first] || pieces[first].len() < 2 {
+            continue;
+        }
+        used[first] = true;
+        let mut run = pieces[first].clone();
+        // On from its end, then (turned round) on from its beginning.
+        for _ in 0..2 {
+            loop {
+                let at = run[run.len() - 1];
+                let c = cell(at);
+                let mut best: Option<(usize, bool, f64)> = None;
+                for dx in -1..=1 {
+                    for dy in -1..=1 {
+                        for &(i, last) in ends.get(&(c.0 + dx, c.1 + dy)).map_or(&[][..], |v| v) {
+                            if used[i] {
+                                continue;
+                            }
+                            let to = if last { pieces[i][pieces[i].len() - 1] } else { pieces[i][0] };
+                            let away = (to[0] - at[0]).hypot(to[1] - at[1]);
+                            if away <= reach && best.is_none_or(|b| away < b.2) {
+                                best = Some((i, last, away));
+                            }
+                        }
+                    }
+                }
+                let Some((i, last, _)) = best else {
+                    break;
+                };
+                let to = if last { pieces[i][pieces[i].len() - 1] } else { pieces[i][0] };
+                if ![0.25, 0.5, 0.75].iter().all(|t| held([at[0] + (to[0] - at[0]) * t, at[1] + (to[1] - at[1]) * t])) {
+                    break;
+                }
+                used[i] = true;
+                if last {
+                    run.extend(pieces[i].iter().rev());
+                } else {
+                    run.extend(pieces[i].iter());
+                }
+            }
+            run.reverse();
+        }
+        out.push(run);
     }
     out
 }

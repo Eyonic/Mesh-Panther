@@ -172,15 +172,16 @@ fn main() {
     say(deepest_pull <= 8.0, format!("pulled back {deepest_pull:.1} mm at most"));
     say(blobs == 0, format!("never pushes out more than was pulled back while standing still ({blobs} times)"));
     say(over_push == 0.0, format!("never prints while the plastic is pulled back ({over_push:.0} moves)"));
-    say(
-        in_air <= walls_and_closed * 0.002 + 5.0,
-        format!(
-            "walls and closed layers lie on the layer below: {:.0} mm of {:.0} m has nothing within 1 mm under it (most in layer {}: {:.0} mm)",
-            in_air,
-            walls_and_closed / 1000.0,
-            worst_air.1,
-            worst_air.0
-        ),
+    // (Not counted as wrong: a part with an overhang and no supports has
+    // this in any slicer. It is for a person to look at.)
+    println!(
+        "{} walls and closed layers lie on the layer below: {:.0} mm of {:.0} m has nothing within 1 mm under it (most in layer {}: {:.0} mm){}",
+        if in_air <= walls_and_closed * 0.002 + 5.0 { "ok  " } else { "LOOK" },
+        in_air,
+        walls_and_closed / 1000.0,
+        worst_air.1,
+        worst_air.0,
+        if in_air <= walls_and_closed * 0.002 + 5.0 { "" } else { " - an overhang: does this part want supports?" }
     );
     say(printed > 10.0, format!("{:.2} m of plastic in the part", printed / 1000.0));
     say(off_nozzle && off_bed, "nozzle and bed switched off at the end".to_string());

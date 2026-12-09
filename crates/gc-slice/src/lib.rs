@@ -48,6 +48,12 @@ pub struct Settings {
     pub skirt: bool,
     /// How far the skirt lies from the part, in mm.
     pub skirt_distance: f64,
+    /// On how many layers the skirt is drawn.
+    pub skirt_layers: usize,
+    /// Where the wall that shows begins: at the back (one neat line up
+    /// the part), or at the corner nearest to where the nozzle is (less
+    /// moving about).
+    pub seam_nearest: bool,
     /// A brim this many mm wide around the first layer (0: none).
     pub brim: f64,
     /// Supports under what hangs in the air.
@@ -101,6 +107,8 @@ impl Default for Settings {
             pattern: Pattern::Lines,
             skirt: true,
             skirt_distance: 6.0,
+            skirt_layers: 1,
+            seam_nearest: false,
             brim: 0.0,
             supports: false,
             nozzle_hole: 0.4,

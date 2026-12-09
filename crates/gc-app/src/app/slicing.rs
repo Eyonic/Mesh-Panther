@@ -174,7 +174,12 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         bed: number("bed_temperature", d.bed),
         supports: profile_value(ini, "support_material") == Some("1"),
         own: false,
-        pattern: 0,
+        pattern: match profile_value(ini, "fill_pattern") {
+            Some("grid") => 1,
+            Some("triangles") | Some("stars") | Some("cubic") => 2,
+            Some("gyroid") => 3,
+            _ => 0,
+        },
         iron: false,
         fine: false,
     }
@@ -298,6 +303,8 @@ pub fn slice_own(stl: &[u8], out: &Path, s: SliceSettings, bed: Bed, tail: &str)
         top: number("top_solid_layers", 5.0).clamp(0.0, 30.0) as usize,
         bottom: number("bottom_solid_layers", 4.0).clamp(0.0, 30.0) as usize,
         skirt_distance: number("skirt_distance", base.skirt_distance).clamp(0.0, 50.0),
+        skirt_layers: number("skirt_height", 1.0).clamp(1.0, 20.0) as usize,
+        seam_nearest: profile_value(&ini, "seam_position") == Some("nearest"),
         skirt: number("skirts", 1.0) >= 1.0,
         wall_speed: number("perimeter_speed", base.wall_speed).clamp(5.0, 500.0),
         outer_wall_speed: number("external_perimeter_speed", base.outer_wall_speed).clamp(5.0, 500.0),
