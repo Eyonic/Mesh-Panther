@@ -321,6 +321,14 @@ pub struct Session {
     selected: Option<PointRef>,
     /// Several points selected together (with a box or Shift-click).
     multi: Vec<PointRef>,
+    /// Asked for from the right-click menu: 1 copy, 2 cut, 3 paste,
+    /// 4 a copy beside it, 5 delete.
+    menu_do: Option<u8>,
+    /// The last right-click was not on a point (which it removes), so
+    /// the menu may show.
+    menu_ok: bool,
+    /// The list of keys is open.
+    keys_open: bool,
     /// Several shapes copied together: each outline in mm, and what it
     /// was when it was a bump or pocket.
     clip_group: Vec<(Vec<[f32; 2]>, Option<gc_blueprint::Detail>)>,
@@ -501,6 +509,9 @@ impl Session {
             drag_whole: None,
             multi: Vec::new(),
             second: None,
+            menu_do: None,
+            menu_ok: false,
+            keys_open: false,
             clip_group: Vec::new(),
             group: (View::Top, Vec::new()),
             group_turn: 0.0,
@@ -4034,6 +4045,23 @@ impl App {
                 i.modifiers.command && i.key_pressed(egui::Key::D),
             )
         });
+        let wish = self.blueprint.as_mut().and_then(|s| s.menu_do.take());
+        let (copy, cut, paste, twice) = (copy || wish == Some(1), cut || wish == Some(2), paste || wish == Some(3), twice || wish == Some(4));
+        if wish == Some(5) {
+            if let Some(session) = self.blueprint.as_mut() {
+                if session.group.1.len() > 1 {
+                    session.delete_group();
+                } else {
+                    session.checkpoint();
+                    session.delete_outline();
+                }
+            }
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::F1)) {
+            if let Some(session) = self.blueprint.as_mut() {
+                session.keys_open = !session.keys_open;
+            }
+        }
         if copy || cut || paste || twice {
             let session = self.blueprint.as_mut().unwrap();
             let message = if session.group.1.len() > 1 && !paste {
@@ -4262,6 +4290,9 @@ impl App {
                 wanted = Some("sheet");
             }
             if let Some(session) = &mut self.blueprint {
+                if ui.selectable_label(session.keys_open, " ? ").on_hover_text("The keys and mouse moves, in one list (F1)").clicked() {
+                    session.keys_open = !session.keys_open;
+                }
                 let mut inside = session.cut.is_some();
                 if icons::selectable_named(ui, inside, "look-inside", "Look inside")
                     .on_hover_text("Cut the front of the part away on screen, to see pockets, walls and holes from the inside; the part itself is not changed")
@@ -4300,6 +4331,41 @@ impl App {
         }
         self.fit_window(&ctx);
         self.text_window(&ctx);
+        if let Some(session) = &mut self.blueprint {
+            let mut open = session.keys_open;
+            egui::Window::new("Keys and mouse").open(&mut open).resizable(false).default_pos([420.0, 110.0]).show(&ctx, |ui| {
+                egui::Grid::new("bp-keys").num_columns(2).spacing([18.0, 5.0]).striped(true).show(ui, |ui| {
+                    for (keys, what) in [
+                        ("V or Esc", "The pointer: select, move, reshape"),
+                        ("M", "Measure: in the drawing, or two clicks on the 3D part"),
+                        ("T", "Lettering"),
+                        ("Click a shape", "Select it; drag to move it"),
+                        ("Shift-click", "A second shape (distance, join, cut, line up); a third makes a group"),
+                        ("Drag over empty paper", "Select the shapes (or points) inside the box"),
+                        ("Right-click a shape", "Copy, cut, paste, delete"),
+                        ("Right-click a point", "Remove it; on a round corner: sharp again"),
+                        ("Arrow keys", "Move the selection 1 mm (Shift 10, Alt 0.1)"),
+                        ("Ctrl+C, X, V, D", "Copy, cut, paste, a copy beside it"),
+                        ("Ctrl+Z, Ctrl+Y", "Undo, redo"),
+                        ("Ctrl+A", "Every point of the drawing"),
+                        ("Delete", "Remove what is selected"),
+                        ("Mouse wheel", "Zoom the drawing in on the mouse"),
+                        ("Middle button, or Space + drag", "Move the paper"),
+                        ("Ctrl+0", "Fit the drawing again"),
+                        ("Shift while drawing", "Keep the shape even (a square, a circle)"),
+                        ("Alt while drawing", "Draw from the middle"),
+                        ("Ctrl while drawing or moving", "Exactly under the mouse, not on half millimetres"),
+                        ("Alt while moving", "No guides to other shapes"),
+                        ("F1", "This list"),
+                    ] {
+                        ui.strong(keys);
+                        ui.label(what);
+                        ui.end_row();
+                    }
+                });
+            });
+            session.keys_open = open;
+        }
         let name = self
             .blueprint
             .as_ref()
@@ -7500,6 +7566,50 @@ impl App {
         }
         if hover_inside.is_some() && response.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Move);
+        }
+        // A right-click on a shape selects it and opens a small menu.
+        if response.secondary_clicked() {
+            session.menu_ok = hover_handle.is_none();
+            if let (true, Some(l)) = (session.menu_ok, hover_inside) {
+                if !(session.group.1.len() > 1 && session.group.1.contains(&l)) {
+                    session.group.1.clear();
+                    session.multi.clear();
+                    (session.outline, session.second, session.selected) = (Some((view, l)), None, None);
+                }
+            }
+        }
+        let several = session.group.1.len() > 1;
+        let one = session.outline.is_some_and(|o| o.0 == view && o.1 > 0);
+        let copied = session.clip.is_some() || !session.clip_group.is_empty();
+        if session.menu_ok && (several || one || copied) {
+            response.context_menu(|ui| {
+                let what = if several { "these shapes" } else { "this shape" };
+                let mut wish = None;
+                if several || one {
+                    if ui.button(format!("Copy {what}   Ctrl+C")).clicked() {
+                        wish = Some(1);
+                    }
+                    if ui.button(format!("Cut {what}   Ctrl+X")).clicked() {
+                        wish = Some(2);
+                    }
+                    if ui.button("A copy beside it   Ctrl+D").clicked() {
+                        wish = Some(4);
+                    }
+                }
+                if ui.add_enabled(copied, egui::Button::new("Paste   Ctrl+V")).clicked() {
+                    wish = Some(3);
+                }
+                if several || one {
+                    ui.separator();
+                    if ui.button(format!("Delete {what}   Del")).clicked() {
+                        wish = Some(5);
+                    }
+                }
+                if wish.is_some() {
+                    session.menu_do = wish;
+                    ui.close();
+                }
+            });
         }
         if response.secondary_clicked() {
             if let Some((l, i)) = hover_handle.filter(|h| h.1 < CORNER) {

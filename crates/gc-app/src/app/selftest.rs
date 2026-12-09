@@ -139,9 +139,11 @@ fn script(actions: &[String]) -> Result<Vec<Vec<egui::Event>>, String> {
                 None => (action.as_str(), false),
             };
             // (Beginning with "%": with the middle button.)
-            let (action, which) = match action.strip_prefix('%') {
-                Some(rest) => (rest, egui::PointerButton::Middle),
-                None => (action, egui::PointerButton::Primary),
+            // (With "$": with the right button.)
+            let (action, which) = match (action.strip_prefix('%'), action.strip_prefix('$')) {
+                (Some(rest), _) => (rest, egui::PointerButton::Middle),
+                (_, Some(rest)) => (rest, egui::PointerButton::Secondary),
+                _ => (action, egui::PointerButton::Primary),
             };
             // (Beginning with "_": with the space bar held.)
             let (action, space) = match action.strip_prefix('_') {

@@ -217,6 +217,15 @@ the millimetres you type (less than 0: narrower) and rounds its outer
 corners by as much: for a lid that fits around something, or a hole with
 some play. A circle stays a true circle.
 
+### The right-click menu and the list of keys
+
+Right-click a shape in the drawing: it is selected and a small menu offers
+copy, cut, a copy beside it, paste and delete (for several selected
+shapes, all of them). Right-clicking a point still removes it.
+
+F1, or the "?" in the top bar, opens a list of every key and mouse move
+of the drawing.
+
 ### Round numbers
 
 A shape you draw, a shape (or several) you move, a corner you drag and
