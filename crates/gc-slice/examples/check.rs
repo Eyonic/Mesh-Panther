@@ -18,9 +18,25 @@ fn main() {
     let (mut lowest_print, mut z_drops, mut last_layer_z) = (f64::MAX, 0usize, 0.0f64);
     let (mut off_nozzle, mut off_bed, mut fan_on, mut motors_off) = (false, false, false, false);
     let mut blobs = 0usize;
+    // Where plastic lies in this layer and the one below, in squares of
+    // half a mm, to see that every line has something to lie on.
+    let cell = |p: [f64; 2]| ((p[0] * 2.0).floor() as i32, (p[1] * 2.0).floor() as i32);
+    let (mut here, mut below) = (std::collections::HashSet::new(), std::collections::HashSet::new());
+    let (mut kind, mut layer_no) = (String::new(), 0usize);
+    let (mut in_air, mut walls_and_closed, mut worst_air) = (0.0f64, 0.0f64, (0.0f64, 0usize));
+    let mut air_here = 0.0f64;
     for line in text.lines() {
         if line.starts_with(";LAYER_CHANGE") {
             started = true;
+            if air_here > worst_air.0 {
+                worst_air = (air_here, layer_no);
+            }
+            air_here = 0.0;
+            layer_no += 1;
+            below = std::mem::take(&mut here);
+        }
+        if let Some(k) = line.strip_prefix(";TYPE:") {
+            kind = k.to_lowercase();
         }
         let code = line.split(';').next().unwrap_or("").trim();
         let mut words = code.split_whitespace();
@@ -94,6 +110,24 @@ fn main() {
                             z_drops += 1;
                         }
                         last_layer_z = last_layer_z.max(to[2]);
+                        // Walls and closed layers lie on the layer below;
+                        // bridges, overhangs, supports and the thin infill
+                        // (which spans its own lines) are let off.
+                        let spans = ["bridge", "overhang", "support", "skirt", "internal infill", "custom"].iter().any(|k| kind.contains(k));
+                        let steps = (long / 0.25).ceil().max(1.0) as usize;
+                        for n in 0..=steps {
+                            let t = n as f64 / steps as f64;
+                            let c = cell([at[0] + (to[0] - at[0]) * t, at[1] + (to[1] - at[1]) * t]);
+                            here.insert(c);
+                            if layer_no > 1 && !spans {
+                                let held = (-2..=2).any(|dx| (-2..=2).any(|dy| below.contains(&(c.0 + dx, c.1 + dy))));
+                                walls_and_closed += long / (steps + 1) as f64;
+                                if !held {
+                                    in_air += long / (steps + 1) as f64;
+                                    air_here += long / (steps + 1) as f64;
+                                }
+                            }
+                        }
                     }
                     if pulled > 1e-6 {
                         over_push += 1.0;
@@ -138,6 +172,16 @@ fn main() {
     say(deepest_pull <= 8.0, format!("pulled back {deepest_pull:.1} mm at most"));
     say(blobs == 0, format!("never pushes out more than was pulled back while standing still ({blobs} times)"));
     say(over_push == 0.0, format!("never prints while the plastic is pulled back ({over_push:.0} moves)"));
+    say(
+        in_air <= walls_and_closed * 0.002 + 5.0,
+        format!(
+            "walls and closed layers lie on the layer below: {:.0} mm of {:.0} m has nothing within 1 mm under it (most in layer {}: {:.0} mm)",
+            in_air,
+            walls_and_closed / 1000.0,
+            worst_air.1,
+            worst_air.0
+        ),
+    );
     say(printed > 10.0, format!("{:.2} m of plastic in the part", printed / 1000.0));
     say(off_nozzle && off_bed, "nozzle and bed switched off at the end".to_string());
     say(!fan_on, "fan off at the end".to_string());
