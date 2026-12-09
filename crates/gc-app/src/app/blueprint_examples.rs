@@ -2231,7 +2231,6 @@ pub fn make(name: &str) -> Option<Session> {
             .circle([45.0, 5.0], 7.0)
             .depth(-31.0, false)
             .up(50.0)
-            .view(View::Top)
             .done(),
         // A dome with twenty-three holes that fan outwards.
         "watering rose" => Maker::new(name, 80.0, 80.0, 8.0)

@@ -4793,6 +4793,20 @@ impl App {
         for [a, b] in &session.body_lines[seen] {
             painter.line_segment([to_screen(*a), to_screen(*b)], ghost);
         }
+        // A shape that is placed higher than it is drawn: shown faintly
+        // where it really ends up, above the drawing.
+        if view != View::Top {
+            let size = session.bp.view_size(view);
+            let faint = egui::Stroke::new(1.0, egui::Color32::from_rgb(90, 200, 120).gamma_multiply(0.55));
+            for d in session.bp.details.iter().filter(|d| {
+                d.more.up > 0.0 && d.view.unwrap_or(session.bp.detail_view) == view
+            }) {
+                let lift = d.more.up / size[1];
+                let points: Vec<egui::Pos2> =
+                    d.outline.iter().map(|p| to_screen([p[0], p[1] + lift])).collect();
+                painter.add(egui::Shape::closed_line(points, faint));
+            }
+        }
         // The drawing itself.
         let line = egui::Stroke::new(2.0, visuals.selection.bg_fill);
         let hole_line = egui::Stroke::new(2.0, visuals.warn_fg_color);
