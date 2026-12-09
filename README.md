@@ -146,8 +146,17 @@ Fewer steps
 
 Not built yet: its own slicer (G-code from a design or blueprint needs
 PrusaSlicer installed, and there is no STL import), the AI assistant,
-clicking faces and edges of the solid, measuring in 3D,
+clicking faces and edges of the solid,
 the webcam and the files stored on the printer.
+
+### A ruler on the part
+
+With the Measure tool (M), click two places on the part in the 3D view:
+a line is drawn between them with the distance in mm, and how much of it
+is across, back and up. A click in a round hole of the top (or on its
+rim) means the middle of the hole, so hole-to-hole distances are exact.
+A third click starts a new measurement. With "Look inside" on, the inside
+can be measured as well.
 
 ### Looking inside
 

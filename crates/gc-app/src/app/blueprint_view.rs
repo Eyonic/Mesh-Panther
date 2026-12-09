@@ -394,6 +394,9 @@ pub struct Session {
     /// What that leaves out of the part: the axis, at so many mm, and
     /// whether it is what lies above that.
     cut_away: Option<(usize, f32, bool)>,
+    /// The ruler on the part: the one or two places clicked, in mm from
+    /// the part's corner.
+    ruler: Vec<glam::Vec3>,
     /// The part as it is shown then, with its cut closed.
     opened: Option<gc_blueprint::Mesh>,
     built_cut: Option<(f32, usize)>,
@@ -506,6 +509,7 @@ impl Session {
             cut: None,
             cut_from: 1,
             cut_away: None,
+            ruler: Vec::new(),
             opened: None,
             built_cut: None,
             draw_on_part: None,
@@ -3361,6 +3365,67 @@ impl App {
             }
             return false;
         }
+        if session.tool == Tool::Measure {
+            // The ruler on the part: click two places on it, and the
+            // distance between them is shown. A third click starts anew.
+            if response.clicked() {
+                if let Some(at) = response.interact_pointer_pos() {
+                    let (eye, toward) = rays(at);
+                    // A click in or on the rim of a round hole (or on a
+                    // round boss) of the top means its middle.
+                    let top = session.bp.height;
+                    let from = eye - part_offset(session, &bed);
+                    let round = (toward.z.abs() > 1e-4)
+                        .then(|| from + toward * ((top - from.z) / toward.z))
+                        .and_then(|on_top| {
+                            top_rounds(&session.bp)
+                                .into_iter()
+                                .filter(|(c, r)| ((on_top.x - c[0]).powi(2) + (on_top.y - c[1]).powi(2)).sqrt() <= r * 1.15 + 0.5)
+                                .min_by(|a, b| a.1.total_cmp(&b.1))
+                                .map(|(c, _)| glam::Vec3::new(c[0], c[1], top))
+                        });
+                    if let Some(hit) = round.or_else(|| ray_hit(session, &bed, eye, toward).map(|h| h.0)) {
+                        if session.ruler.len() >= 2 {
+                            session.ruler.clear();
+                        }
+                        session.ruler.push(hit);
+                    }
+                }
+            }
+            let offset = part_offset(session, &bed);
+            let painter = ui
+                .ctx()
+                .layer_painter(egui::LayerId::new(egui::Order::Foreground, ui.scope_id().with("ruler on part")))
+                .with_clip_rect(response.rect);
+            let colour = egui::Color32::from_rgb(255, 210, 60);
+            let places: Vec<Option<egui::Pos2>> = session.ruler.iter().map(|p| on_screen(*p + offset)).collect();
+            for at in places.iter().flatten() {
+                painter.circle_filled(*at, 4.0, colour);
+                painter.circle_stroke(*at, 4.0, egui::Stroke::new(1.0, egui::Color32::BLACK));
+            }
+            if let ([a, b], [Some(from), Some(to)]) = (&session.ruler[..], &places[..]) {
+                painter.line_segment([*from, *to], egui::Stroke::new(2.0, colour));
+                let d = *b - *a;
+                let text = format!(
+                    "{:.2} mm\nacross {:.2} · back {:.2} · up {:.2}",
+                    d.length(),
+                    d.x.abs(),
+                    d.y.abs(),
+                    d.z.abs()
+                );
+                let middle = from.lerp(*to, 0.5) + egui::vec2(0.0, -26.0);
+                let galley = painter.layout_no_wrap(text, egui::FontId::proportional(13.0), egui::Color32::WHITE);
+                let frame = egui::Rect::from_center_size(middle, galley.size() + egui::vec2(12.0, 8.0));
+                painter.rect_filled(frame, 4.0, egui::Color32::from_black_alpha(210));
+                painter.galley(frame.min + egui::vec2(6.0, 4.0), galley, egui::Color32::WHITE);
+            } else if session.ruler.len() == 1 {
+                if let (Some(from), Some(now)) = (places[0], ui.input(|i| i.pointer.hover_pos()).filter(|_| response.hovered())) {
+                    painter.line_segment([from, now], egui::Stroke::new(1.0, colour));
+                }
+            }
+            return false;
+        }
+        session.ruler.clear();
         if session.tool == Tool::Pointer {
             // The pointer on the part: a drag that begins on the selected
             // bump or pocket moves it over its face.
