@@ -279,6 +279,8 @@ pub struct Session {
     /// it and the next handle on each side, so a traced line bends
     /// smoothly.
     soft: Vec<(usize, f32)>,
+    /// How far the shape being moved was pulled onto a guide line.
+    snapped: [f32; 2],
     shaping: Option<Shaping>,
     selected: Option<PointRef>,
     /// Several points selected together (with a box or Shift-click).
@@ -354,6 +356,7 @@ impl Session {
             redo: Vec::new(),
             drag: None,
             soft: Vec::new(),
+            snapped: [0.0; 2],
             shaping: None,
             selected: None,
             outline: None,
@@ -1624,6 +1627,21 @@ impl App {
             .is_some_and(|(bp, c)| *bp == session.bp && *c == coarse)
         {
             return;
+        }
+        // A size that was typed (nothing else changed): the part gets
+        // bigger or smaller, but what is drawn in it is not stretched.
+        // Not for a traced photo or a round part, which scale as a whole.
+        if let Some((old, _)) = &session.built {
+            let mut same = old.clone();
+            (same.width, same.depth, same.height) =
+                (session.bp.width, session.bp.depth, session.bp.height);
+            let sized = (old.width, old.depth, old.height) != (same.width, same.depth, same.height);
+            if sized && same == session.bp && session.photo.is_none() && old.build == Build::Views {
+                let mut new = old.clone();
+                new.resize_view(View::Front, [same.width, same.height], [false; 2]);
+                new.resize_view(View::Top, [same.width, same.depth], [false; 2]);
+                session.bp = new;
+            }
         }
         let cell = gc_blueprint::auto_cell(&session.bp) * if coarse { 3.0 } else { 1.0 };
         session.mesh = gc_blueprint::build(&session.bp, cell);
@@ -3940,6 +3958,7 @@ impl App {
                 if response.drag_started() {
                     session.checkpoint();
                     session.drag_whole = Some((view, l, from_screen(at)));
+                    session.snapped = [0.0; 2];
                 }
             } else if response.drag_started() && pointer.is_some() {
                 // Empty paper: pull a box around the points to select.
@@ -4097,6 +4116,55 @@ impl App {
                 if let Some(points) = loop_mut(&mut session.bp, view, l) {
                     // Stop at the edge of the paper instead of squashing the shape.
                     let (mut dx, mut dy) = (now[0] - last[0], now[1] - last[1]);
+                    // Guides: its edges and middle catch on the middle and
+                    // edges of the drawing and of the other shapes (Alt: not).
+                    dx -= session.snapped[0];
+                    dy -= session.snapped[1];
+                    session.snapped = [0.0; 2];
+                    if !ui.input(|i| i.modifiers.alt) {
+                        let span = |o: &[[f32; 2]], a: usize| {
+                            let (lo, hi) = o.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| {
+                                (lo.min(p[a]), hi.max(p[a]))
+                            });
+                            [lo, (lo + hi) / 2.0, hi]
+                        };
+                        for a in 0..2 {
+                            let moved = if a == 0 { dx } else { dy };
+                            let mine = span(points, a).map(|c| c + moved);
+                            let mut lines = vec![0.0, 0.5, 1.0];
+                            for (other, outline) in shape_now.loops.iter().enumerate().skip(1) {
+                                if other != l {
+                                    lines.extend(span(outline, a));
+                                }
+                            }
+                            let reach = 6.0 / (scale * size[a]);
+                            let mut best: Option<(f32, f32)> = None;
+                            for &line in &lines {
+                                for &c in &mine {
+                                    if (line - c).abs() < best.map_or(reach, |b| b.0.abs()) {
+                                        best = Some((line - c, line));
+                                    }
+                                }
+                            }
+                            if let Some((pull, line)) = best {
+                                session.snapped[a] = pull;
+                                if a == 0 {
+                                    dx += pull;
+                                } else {
+                                    dy += pull;
+                                }
+                                let (from, to) = if a == 0 {
+                                    (to_screen([line, 0.0]), to_screen([line, 1.0]))
+                                } else {
+                                    (to_screen([0.0, line]), to_screen([1.0, line]))
+                                };
+                                painter.line_segment(
+                                    [from, to],
+                                    egui::Stroke::new(1.0, egui::Color32::from_rgb(255, 80, 200)),
+                                );
+                            }
+                        }
+                    }
                     for q in points.iter() {
                         dx = dx.clamp(-q[0], 1.0 - q[0]);
                         dy = dy.clamp(-q[1], 1.0 - q[1]);
