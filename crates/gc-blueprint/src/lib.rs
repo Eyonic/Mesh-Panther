@@ -257,6 +257,10 @@ pub struct Blueprint {
     /// and pockets carry theirs in `More::group`.
     #[serde(default)]
     pub hole_groups: Vec<(View, usize, u32)>,
+    /// Holes that are locked: seen, but the mouse goes past them. Bumps
+    /// and pockets carry theirs in `More::locked`.
+    #[serde(default)]
+    pub hole_locks: Vec<(View, usize)>,
 }
 
 /// Another part shown with this one.
@@ -404,6 +408,9 @@ pub struct More {
     /// its own).
     #[serde(default)]
     pub group: u32,
+    /// Locked: seen, but the mouse goes past it.
+    #[serde(default)]
+    pub locked: bool,
     /// Drawn with the pen: its corners with their curve handles, as
     /// (across, up, handle across, handle up) in 0..1 of the drawing. The
     /// outline is made from these, so the handles can be pulled again.
@@ -494,6 +501,10 @@ impl Blueprint {
         for g in self.hole_groups.iter_mut().filter(|g| g.0 == view && g.1 > l) {
             g.1 -= 1;
         }
+        self.hole_locks.retain(|g| !(g.0 == view && g.1 == l));
+        for g in self.hole_locks.iter_mut().filter(|g| g.0 == view && g.1 > l) {
+            g.1 -= 1;
+        }
         self.shape_mut(view).loops.remove(l)
     }
 }
@@ -526,6 +537,7 @@ impl Default for Blueprint {
             curves: Vec::new(),
             with: Vec::new(),
             hole_groups: Vec::new(),
+            hole_locks: Vec::new(),
         }
     }
 }

@@ -322,7 +322,8 @@ pub struct Session {
     /// Several points selected together (with a box or Shift-click).
     multi: Vec<PointRef>,
     /// Asked for from the right-click menu: 1 copy, 2 cut, 3 paste,
-    /// 4 a copy beside it, 5 delete.
+    /// 4 a copy beside it, 5 delete, 6 lock, 7 unlock everything, 8 keep
+    /// together, 9 let go.
     menu_do: Option<u8>,
     /// The last right-click was not on a point (which it removes), so
     /// the menu may show.
@@ -1384,6 +1385,7 @@ impl Session {
                     twin.outline = points;
                     twin.view = Some(view);
                     twin.more.group = 0;
+                    twin.more.locked = false;
                     self.bp.details.push(twin);
                     details += 1;
                 }
@@ -1418,6 +1420,49 @@ impl Session {
         for l in group {
             set_group(&mut self.bp, view, l, number);
         }
+    }
+
+    /// Lock what is selected: it stays where it is and the mouse goes
+    /// past it. False when nothing is selected.
+    fn lock_selected(&mut self) -> bool {
+        let (view, mut which) = self.group.clone();
+        let view = match self.outline.filter(|o| which.len() < 2 && o.1 > 0) {
+            Some((v, l)) => {
+                which = vec![l];
+                v
+            }
+            None => view,
+        };
+        if which.is_empty() || which.contains(&0) {
+            return false;
+        }
+        self.checkpoint();
+        for l in which {
+            match detail_at(&self.bp, view, l) {
+                Some(d) => self.bp.details[d].more.locked = true,
+                None => self.bp.hole_locks.push((view, l)),
+            }
+        }
+        self.group.1.clear();
+        self.multi.clear();
+        (self.outline, self.second, self.selected) = (None, None, None);
+        true
+    }
+
+    /// Nothing is locked any more.
+    fn unlock_all(&mut self) {
+        if !self.any_locked() {
+            return;
+        }
+        self.checkpoint();
+        self.bp.hole_locks.clear();
+        for d in &mut self.bp.details {
+            d.more.locked = false;
+        }
+    }
+
+    fn any_locked(&self) -> bool {
+        !self.bp.hole_locks.is_empty() || self.bp.details.iter().any(|d| d.more.locked)
     }
 
     /// Whether the selected shapes are all of one kept-together group.
@@ -1457,6 +1502,7 @@ impl Session {
                     twin.outline = moved;
                     twin.view = Some(view);
                     twin.more.group = 0;
+                    twin.more.locked = false;
                     self.bp.details.push(twin);
                     details += 1;
                 }
@@ -2345,6 +2391,14 @@ fn hit_of((hit, normal): (glam::Vec3, glam::Vec3)) -> Option<(glam::Vec3, View, 
         (View::Side, normal.x > 0.0)
     };
     Some((hit, view, near, in_view(view, hit)))
+}
+
+/// Whether outline `l` of a drawing is locked.
+fn is_locked(bp: &Blueprint, view: View, l: usize) -> bool {
+    match detail_at(bp, view, l) {
+        Some(d) => bp.details[d].more.locked,
+        None => bp.hole_locks.contains(&(view, l)),
+    }
 }
 
 /// The number of the group outline `l` of a drawing is kept in (0: none).
@@ -4168,6 +4222,24 @@ impl App {
         });
         let wish = self.blueprint.as_mut().and_then(|s| s.menu_do.take());
         let (copy, cut, paste, twice) = (copy || wish == Some(1), cut || wish == Some(2), paste || wish == Some(3), twice || wish == Some(4));
+        if let (Some(w @ 6..=9), Some(session)) = (wish, self.blueprint.as_mut()) {
+            match w {
+                6 => drop(session.lock_selected()),
+                7 => session.unlock_all(),
+                8 => session.keep_together(true),
+                _ => session.keep_together(false),
+            }
+        }
+        // Ctrl+2 locks what is selected; Ctrl+Alt+2 unlocks everything.
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::ALT, egui::Key::Num2)) {
+            if let Some(session) = self.blueprint.as_mut() {
+                session.unlock_all();
+            }
+        } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Num2)) {
+            if let Some(session) = self.blueprint.as_mut() {
+                session.lock_selected();
+            }
+        }
         if wish == Some(5) {
             if let Some(session) = self.blueprint.as_mut() {
                 if session.group.1.len() > 1 {
@@ -4490,6 +4562,7 @@ impl App {
                         ("Ctrl while drawing or moving", "Exactly under the mouse, not on half millimetres"),
                         ("Alt while moving", "No guides to other shapes"),
                         ("Ctrl+G, Ctrl+Shift+G", "Keep the selected shapes together; let them go"),
+                        ("Ctrl+2, Ctrl+Alt+2", "Lock what is selected (the mouse goes past it); unlock everything"),
                         ("F1", "This list"),
                     ] {
                         ui.strong(keys);
@@ -7242,9 +7315,13 @@ impl App {
         let lettered: Vec<bool> = (0..shape_now.loops.len())
             .map(|l| detail_at(&session.bp, view, l).is_some_and(|d| !session.bp.details[d].more.words.is_empty()))
             .collect();
-        let hover_handle = pointer.and_then(|p| nearest_handle(&shape_now, p)).filter(|h| !lettered[h.0] || h.1 >= BOX);
+        // A locked shape is seen, but the mouse goes past it.
+        let locked: Vec<bool> = (0..shape_now.loops.len()).map(|l| is_locked(&session.bp, view, l)).collect();
+        let hover_handle = pointer
+            .and_then(|p| nearest_handle(&shape_now, p))
+            .filter(|h| (!lettered[h.0] || h.1 >= BOX) && !locked[h.0]);
         let hover_edge = if hover_handle.is_none() {
-            pointer.and_then(|p| nearest_edge(&shape_now, p)).filter(|e| !lettered[e.0])
+            pointer.and_then(|p| nearest_edge(&shape_now, p)).filter(|e| !lettered[e.0] && !locked[e.0])
         } else {
             None
         };
@@ -7255,6 +7332,7 @@ impl App {
             .and_then(|at| {
                 let u = from_screen(at);
                 (1..shape_now.loops.len())
+                    .filter(|&l| !locked[l])
                     .filter(|&l| {
                         // An open line has no inside: near it counts.
                         let open = detail_at(&session.bp, view, l)
@@ -7498,7 +7576,7 @@ impl App {
                         .iter()
                         .enumerate()
                         .skip(1)
-                        .filter(|(_, outline)| outline.iter().all(|p| band.contains(to_screen(*p))))
+                        .filter(|(l, outline)| !locked[*l] && outline.iter().all(|p| band.contains(to_screen(*p))))
                         .map(|(l, _)| l)
                         .collect();
                     if whole.len() > 1 {
@@ -7744,7 +7822,9 @@ impl App {
         let several = session.menu_on_shape && session.group.1.len() > 1;
         let one = session.menu_on_shape && session.outline.is_some_and(|o| o.0 == view && o.1 > 0);
         let copied = session.clip.is_some() || !session.clip_group.is_empty();
-        if session.menu_ok && (several || one || copied) {
+        let any_locked = session.any_locked();
+        let kept = several && session.is_kept();
+        if session.menu_ok && (several || one || copied || any_locked) {
             response.context_menu(|ui| {
                 let what = if several { "these shapes" } else { "this shape" };
                 let mut wish = None;
@@ -7761,6 +7841,18 @@ impl App {
                 }
                 if ui.add_enabled(copied, egui::Button::new("Paste   Ctrl+V")).clicked() {
                     wish = Some(3);
+                }
+                if several || one {
+                    ui.separator();
+                    if several && ui.button(if kept { "Let them go   Ctrl+Shift+G" } else { "Keep them together   Ctrl+G" }).clicked() {
+                        wish = Some(if kept { 9 } else { 8 });
+                    }
+                    if ui.button(format!("Lock {what}   Ctrl+2")).clicked() {
+                        wish = Some(6);
+                    }
+                }
+                if any_locked && ui.button("Unlock everything   Ctrl+Alt+2").clicked() {
+                    wish = Some(7);
                 }
                 if several || one {
                     ui.separator();
@@ -8149,6 +8241,14 @@ impl App {
                 );
                 }
             }
+            if locked[l] {
+                // A small padlock on a locked shape.
+                let n = points.len().max(1) as f32;
+                let c = (points.iter().fold(egui::Vec2::ZERO, |sum, p| sum + p.to_vec2()) / n).to_pos2() + egui::vec2(0.0, 14.0);
+                let grey = egui::Color32::from_gray(190);
+                painter.circle_stroke(c + egui::vec2(0.0, -3.0), 3.5, egui::Stroke::new(1.5, grey));
+                painter.rect_filled(egui::Rect::from_center_size(c + egui::vec2(0.0, 2.0), egui::vec2(11.0, 8.0)), 1.5, grey);
+            }
             if l >= own_loops {
                 // Number it, to match the list in the panel.
                 let n = points.len() as f32;
@@ -8397,6 +8497,26 @@ mod tests {
         session.keep_together(false);
         assert!(kept_together(&session.bp, View::Top, first).is_empty());
         assert!(session.bp.hole_groups.is_empty());
+    }
+
+    #[test]
+    fn a_locked_shape_stays_locked_when_another_goes() {
+        let bp = Blueprint { width: 100.0, depth: 100.0, height: 5.0, ..Blueprint::default() };
+        let mut session = Session::new(bp, "plate".to_string());
+        let square = |x: f32| vec![[x, 0.4], [x + 0.1, 0.4], [x + 0.1, 0.5], [x, 0.5]];
+        session.bp.shape_mut(View::Top).loops.extend([square(0.1), square(0.3)]);
+        let first = session.bp.shape(View::Top).loops.len() - 2;
+        assert!(!session.lock_selected());
+        session.outline = Some((View::Top, first + 1));
+        assert!(session.lock_selected());
+        assert!(session.outline.is_none() && is_locked(&session.bp, View::Top, first + 1));
+        session.outline = Some((View::Top, first));
+        session.delete_outline();
+        assert!(is_locked(&session.bp, View::Top, first));
+        let again = gc_blueprint::extract(gc_blueprint::embed(&session.bp).as_bytes()).unwrap();
+        assert!(is_locked(&again, View::Top, first));
+        session.unlock_all();
+        assert!(!session.any_locked() && !is_locked(&session.bp, View::Top, first));
     }
 
     #[test]

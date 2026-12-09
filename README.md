@@ -231,6 +231,13 @@ panel). From then on a click on one of them selects them all and they
 move, turn and line up as one. Ctrl+Shift+G lets them go; Alt-click picks
 just one of them. It is saved with the part. Copies are on their own.
 
+### Locking a shape
+
+Ctrl+2 (or "Lock" in the right-click menu) locks what is selected: it
+shows a small padlock, stays where it is, and the mouse goes past it to
+whatever lies under or around it. Ctrl+Alt+2, or "Unlock everything" in
+the right-click menu, unlocks all of them. It is saved with the part.
+
 ### The right-click menu and the list of keys
 
 Right-click a shape in the drawing: it is selected and a small menu offers
