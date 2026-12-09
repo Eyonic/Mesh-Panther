@@ -3146,6 +3146,22 @@ impl App {
         let hole_line = egui::Stroke::new(2.0, visuals.warn_fg_color);
         let detail_line = egui::Stroke::new(2.0, egui::Color32::from_rgb(90, 200, 120));
         let shape = all_loops(&session.bp, view);
+        // A hole is empty: nothing of the paper or the photo shows in it.
+        let empty = visuals.extreme_bg_color;
+        // (Not while fixing the photo with the brush: then all of it is needed.)
+        for outline in shape.loops.iter().take(if brushing { 0 } else { own_loops }).skip(1) {
+            if let Some((c, r)) = gc_blueprint::tidy::as_circle(outline, size) {
+                painter.circle_filled(to_screen([c[0] / size[0], c[1] / size[1]]), r * scale, empty);
+            } else {
+                for triangle in gc_kernel::sketch::triangulate(outline) {
+                    painter.add(egui::Shape::convex_polygon(
+                        triangle.iter().map(|p| to_screen(*p)).collect(),
+                        empty,
+                        egui::Stroke::new(1.0, empty),
+                    ));
+                }
+            }
+        }
         for (l, outline) in shape.loops.iter().enumerate() {
             let stroke = if l == 0 {
                 line

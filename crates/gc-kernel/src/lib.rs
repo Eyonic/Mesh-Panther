@@ -4,7 +4,7 @@
 //! function is then meshed with sharp edges kept (fidget's manifold dual
 //! contouring) for the screen, STL and slicing.
 
-mod sketch;
+pub mod sketch;
 
 use std::f32::consts::FRAC_1_SQRT_2;
 
