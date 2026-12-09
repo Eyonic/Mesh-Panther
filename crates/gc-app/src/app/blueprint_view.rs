@@ -3189,6 +3189,10 @@ impl App {
                                             }
                                         });
                                         ui.end_row();
+                                        ui.label("");
+                                        ui.checkbox(&mut more.drape, "follows the surface")
+                                            .on_hover_text("Measured from the surface of the part under it instead of from the flat face: a raised shape of even height on a dome, an engraving of even depth in a curved top, a bar that runs over a hill");
+                                        ui.end_row();
                                         ui.label("A bar along the line")
                                             .on_hover_text("Not filled in: a round bar this thick that follows the outline (a rim, a handle ring). In a pocket or flat shape it is a groove instead. The height is where the middle of the bar lies.");
                                         ui.add(

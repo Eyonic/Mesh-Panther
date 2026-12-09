@@ -327,6 +327,10 @@ shapes overlap the later one wins), and a "More" section:
 - **open** (for a bar along the line): the bar does not go back to where
   the line began. With **Climbs**, an open bar rises that much from its
   start to its end: a ramp or a rail going up through space.
+- **follows the surface**: the shape is measured from the surface of the
+  part under it instead of from the flat face. A raised shape is evenly
+  high on a dome, an engraving evenly deep in a curved top, and a bar
+  along a line runs over the hills of the part.
 - **Changes into**: a second shape it changes into along its height or
   depth: square to round, wide to narrow, or narrow to wide. A third
   shape can be passed halfway (a belly, a waist). The three are joined

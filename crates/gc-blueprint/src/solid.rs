@@ -635,6 +635,7 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                     top,
                     sweep: d.more.sweep.max(0.0),
                     square: d.more.sweep_square,
+                    drape: d.more.drape,
                     open: (d.more.open && d.more.sweep > 0.0 && d.outline.len() >= 2).then(|| {
                         let size = bp.view_size(view);
                         let points: Vec<[f32; 2]> =
@@ -764,7 +765,7 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
         // bump on a face that the other drawings cut away (a chimney on a
         // sloping roof) reaches down to the part instead of floating.
         // Slots: front, back, top, underside, right, left.
-        let bumps = detail_fields.iter().any(|d| d.2 > 0.0);
+        let bumps = detail_fields.iter().any(|d| d.2 > 0.0 || d.7.drape);
         let mut below: [Vec<f32>; 6] = Default::default();
         if bumps {
             let node = |i: usize, j: usize, k: usize| field[(k * ny + j) * nx + i];
@@ -777,6 +778,7 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                 let mut map = vec![none; na * nb];
                 for b in 0..nb {
                     for a in 0..na {
+                        let mut before: Option<f32> = None;
                         for step in 0..nc {
                             // Walk from the face into the part.
                             let c = if slot % 2 == 0 && slot != 0 || slot == 1 { nc - 1 - step } else { step };
@@ -793,10 +795,18 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                                 4 => bp.width - (ox + i as f32 * cell),
                                 _ => ox + i as f32 * cell,
                             };
-                            if inside >= 0.0 && node(i, j, k) < 0.0 {
-                                map[b * na + a] = inside;
+                            let here = node(i, j, k);
+                            if inside >= 0.0 && here < 0.0 {
+                                // (Where between this node and the one
+                                // before the surface lies, not just which.)
+                                let back = match before {
+                                    Some(out) if out > 0.0 => cell * (1.0 - out / (out - here)),
+                                    _ => 0.0,
+                                };
+                                map[b * na + a] = (inside - back).max(0.0);
                                 break;
                             }
+                            before = Some(here);
                         }
                     }
                 }
@@ -854,6 +864,18 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                                 // from up there.)
                                 // Tilted: the node is looked at from the
                                 // shape's own slanted plane.
+                                // Following the surface: how far out of
+                                // the part itself, in this column.
+                                let beyond = if extra.drape {
+                                    let part = below[slot][match slot / 2 {
+                                        0 => k * nx + i,
+                                        1 => j * nx + i,
+                                        _ => k * ny + j,
+                                    }];
+                                    if part < f32::MAX { beyond + part } else { beyond }
+                                } else {
+                                    beyond
+                                };
                                 let beyond = beyond + extra.sink;
                                 let (place, beyond) = match &extra.tilt {
                                     Some((pivot, [sa, ca, sb, cb], _)) => {
@@ -1163,6 +1185,8 @@ struct Extra {
     coil: Option<(Vec<f32>, f32, usize)>,
     /// An open line: how far each node of the drawing's grid is from it.
     open: Option<Vec<f32>>,
+    /// Measured from the part's own surface, not from the flat face.
+    drape: bool,
     /// How high the swept bar is (`sweep` is its width).
     tall: f32,
     /// The swept bar is square.

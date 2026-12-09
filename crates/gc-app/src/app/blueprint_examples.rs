@@ -161,6 +161,12 @@ impl Maker {
         self
     }
 
+    /// "follows the surface" under More.
+    fn drape(&mut self) -> &mut Self {
+        self.0.selected_detail_mut().expect("a bump or pocket is selected").more.drape = true;
+        self
+    }
+
     /// A bar that climbs `rise` mm a turn, for `turns` turns.
     fn climb(&mut self, rise: f32, turns: f32) -> &mut Self {
         let more = &mut self.0.selected_detail_mut().expect("a bar is selected").more;
@@ -288,7 +294,7 @@ impl Maker {
 }
 
 /// The names of the examples, easiest first.
-pub const NAMES: [&str; 118] = [
+pub const NAMES: [&str; 119] = [
     "key tag",
     "washer",
     "coaster",
@@ -407,6 +413,7 @@ pub const NAMES: [&str; 118] = [
     "bolt",
     "spring",
     "marble run",
+    "domed badge",
 ];
 
 /// The example with that name.
@@ -2577,6 +2584,26 @@ pub fn make(name: &str) -> Option<Session> {
                 rail.more.climb = 30.0;
             }
             m.circle([105.0, 40.0], 10.0).depth(30.0, false);
+            m.done()
+        }
+        // A round dome with a star raised evenly on its curve, a bead
+        // around it that runs over the dome, and a ring engraved evenly
+        // deep between the two.
+        "domed badge" => {
+            let mut m = Maker::new(name, 80.0, 80.0, 18.0);
+            m.outside(Basic::Circle);
+            let arc: Vec<[f32; 2]> = std::iter::once([0.0, 0.0])
+                .chain((0..=32).map(|i| {
+                    let a = std::f32::consts::PI * (1.0 - i as f32 / 32.0);
+                    [0.5 + 0.5 * a.cos(), 0.25 + 0.75 * a.sin()]
+                }))
+                .chain(std::iter::once([1.0, 0.0]))
+                .collect();
+            m.0.bp.front.loops[0] = arc;
+            m.0.bp.build = gc_blueprint::Build::Turned;
+            m.draw(Basic::Star, [22.0, 22.0], [58.0, 58.0]).depth(1.6, false).drape();
+            m.circle([40.0, 40.0], 46.0).depth(0.0, false).bar(1.6).drape();
+            m.circle([40.0, 40.0], 62.0).depth(0.6, false).bar(3.0).drape();
             m.done()
         }
         _ => return None,

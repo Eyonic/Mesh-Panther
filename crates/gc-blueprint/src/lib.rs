@@ -304,6 +304,11 @@ pub struct More {
     /// last point to the first (a hook, a handle, a stroke of writing).
     #[serde(default)]
     pub open: bool,
+    /// It follows the surface of the part under it instead of the flat
+    /// face: a bump of even height on a dome, an engraving of even depth
+    /// in a curved top, a bar that runs over a hill.
+    #[serde(default)]
+    pub drape: bool,
     /// The bar of a sweep is square instead of round.
     #[serde(default)]
     pub sweep_square: bool,

@@ -857,6 +857,31 @@ fn the_less_common_options_of_a_detail() {
     let bored = stood.volume() - build(&wedge, 0.4).volume();
     let expect = std::f64::consts::PI * 9.0 * 6.0;
     assert!((bored - expect).abs() < expect * 0.12, "{bored} {expect}");
+    // Following the surface: on the wedge (10 mm high at the left, 2 mm at
+    // the right) a 2 mm bump is 2 mm high all over: it adds its area
+    // times 2, and its top slopes with the wedge instead of lying flat.
+    let mut draped = Blueprint { details: Vec::new(), ..wedge.clone() };
+    draped.details.push(Detail {
+        outline: tidy::circle_at([20.0, 20.0], 8.0, size),
+        raise: 2.0,
+        both: false,
+        far: false,
+        pin: false,
+        start: 0.0,
+        slant: 0.0,
+        more: More { drape: true, ..Default::default() },
+        view: Some(View::Top),
+    });
+    let on = build(&draped, 0.4);
+    let added = on.volume() - bare;
+    let expect = std::f64::consts::PI * 64.0 * 2.0;
+    assert!((added - expect).abs() < expect * 0.12, "{added} {expect}");
+    let top = on.bounds().unwrap().1[2];
+    assert!(top < 10.5, "{top}");
+    // ...and a 2 mm pocket takes as much out.
+    draped.details[0].raise = -2.0;
+    let taken = bare - build(&draped, 0.4).volume();
+    assert!((taken - expect).abs() < expect * 0.12, "{taken} {expect}");
     // Leaning 30 degrees: the same post, its top shifted 8 tan 30 = 4.6 mm.
     let lean = with(8.0, More { lean: [30.0, 0.0], ..Default::default() });
     assert!((lean.volume() - plain - post).abs() < post * 0.05);
