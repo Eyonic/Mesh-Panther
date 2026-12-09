@@ -1215,14 +1215,20 @@ impl Session {
             return false;
         };
         let mm = |l: &[[f32; 2]]| -> Vec<[f32; 2]> { l.iter().map(|p| [p[0] * size[0], p[1] * size[1]]).collect() };
-        let Some(piece) = gc_blueprint::combine::combined(&mm(first), &mm(second), how).into_iter().next() else {
+        let way = signed_area(first) > 0.0;
+        let mut pieces = gc_blueprint::combine::combined(&mm(first), &mm(second), how).into_iter().map(|piece| {
+            let mut new: Vec<[f32; 2]> =
+                piece.iter().map(|p| [(p[0] / size[0]).clamp(0.0, 1.0), (p[1] / size[1]).clamp(0.0, 1.0)]).collect();
+            if (signed_area(&new) > 0.0) != way {
+                new.reverse();
+            }
+            new
+        });
+        let Some(new) = pieces.next() else {
             return false;
         };
-        let mut new: Vec<[f32; 2]> =
-            piece.iter().map(|p| [(p[0] / size[0]).clamp(0.0, 1.0), (p[1] / size[1]).clamp(0.0, 1.0)]).collect();
-        if (signed_area(&new) > 0.0) != (signed_area(first) > 0.0) {
-            new.reverse();
-        }
+        // (Cut in two or more: every further piece is a shape of its own.)
+        let rest: Vec<Vec<[f32; 2]>> = pieces.collect();
         self.checkpoint();
         if let Some(points) = loop_mut(&mut self.bp, view, a) {
             *points = new;
@@ -1235,7 +1241,18 @@ impl Session {
         }
         self.outline = Some((view, b));
         self.delete_outline();
-        self.outline = Some((view, if b < a { a - 1 } else { a }));
+        let a = if b < a { a - 1 } else { a };
+        match detail_at(&self.bp, view, a) {
+            Some(d) => {
+                for piece in rest {
+                    let mut twin = self.bp.details[d].clone();
+                    twin.outline = piece;
+                    self.bp.details.push(twin);
+                }
+            }
+            None => self.bp.shape_mut(view).loops.extend(rest),
+        }
+        self.outline = Some((view, a));
         self.second = None;
         self.selected = None;
         true
@@ -5765,6 +5782,10 @@ impl App {
             let (even, from_middle) = ui.input(|i| (i.modifiers.shift, i.modifiers.alt));
             if response.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+            }
+            // (Drawing begins: the list of shapes gets out of the way.)
+            if response.drag_started() || response.clicked() {
+                egui::Popup::close_all(ui.ctx());
             }
             if response.drag_started() {
                 let start = ui.input(|i| i.pointer.press_origin()).or(pointer);

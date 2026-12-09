@@ -159,7 +159,8 @@ panel shows "Make one shape of the two":
 - **Keep the overlap**: only what is inside both.
 
 The corners of the new shape sit exactly on the old corners and on the
-places where the sides crossed. (The outside outline of the part itself
+places where the sides crossed. A cut that splits a shape in two leaves both
+pieces, each a shape of its own. (The outside outline of the part itself
 cannot be combined this way.)
 
 **Grow it** in the panel of a selected shape makes it wider all round by
