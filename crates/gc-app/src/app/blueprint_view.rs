@@ -1237,6 +1237,50 @@ impl Session {
         }
     }
 
+    /// A copy of every shape of the group, a little aside; the copies
+    /// are the group from then on. False when there is no group.
+    fn duplicate_group(&mut self) -> bool {
+        let (view, group) = self.group.clone();
+        if group.len() < 2 {
+            return false;
+        }
+        let size = self.bp.view_size(view);
+        let loops = all_loops(&self.bp, view).loops;
+        // A few millimetres aside, the other way when that leaves the paper.
+        let step = (size[0].min(size[1]) * 0.08).clamp(0.5, 4.0);
+        let mut by = [step / size[0], -step / size[1]];
+        for k in 0..2 {
+            let leaves = group.iter().filter_map(|&l| loops.get(l)).flatten().any(|q| q[k] + by[k] > 1.0 || q[k] + by[k] < 0.0);
+            if leaves {
+                by[k] = -by[k];
+            }
+        }
+        self.checkpoint();
+        let (mut holes, mut details) = (0, 0);
+        for &l in &group {
+            let Some(points) = loops.get(l) else { continue };
+            let moved: Vec<[f32; 2]> =
+                points.iter().map(|p| [(p[0] + by[0]).clamp(0.0, 1.0), (p[1] + by[1]).clamp(0.0, 1.0)]).collect();
+            match detail_at(&self.bp, view, l) {
+                Some(d) => {
+                    let mut twin = self.bp.details[d].clone();
+                    twin.outline = moved;
+                    twin.view = Some(view);
+                    self.bp.details.push(twin);
+                    details += 1;
+                }
+                None => {
+                    self.bp.shape_mut(view).loops.push(moved);
+                    holes += 1;
+                }
+            }
+        }
+        let own = self.bp.shape(view).loops.len();
+        let all = own + self.bp.details_in(view).len();
+        self.group.1 = (own - holes..own).chain(all - details..all).collect();
+        true
+    }
+
     /// Delete every shape of the group.
     fn delete_group(&mut self) {
         let view = self.group.0;
@@ -3564,7 +3608,14 @@ impl App {
         });
         if copy || cut || paste || twice {
             let session = self.blueprint.as_mut().unwrap();
-            let message = if paste {
+            let message = if session.group.1.len() > 1 && !paste {
+                if twice {
+                    session.duplicate_group();
+                    "Copied. Drag the copies into place."
+                } else {
+                    "For several shapes at once, press Ctrl+D: it makes a copy of each."
+                }
+            } else if paste {
                 if session.paste_outline() {
                     "Pasted. Drag it into place."
                 } else {
@@ -6506,10 +6557,34 @@ impl App {
         let in_group = session.group.1.len() > 1 && hover_inside.is_some_and(|l| session.group.1.contains(&l));
         if placing.is_none() && !measuring && !penning && !curving && !texting && !panning && (response.drag_started() || response.clicked()) {
             let moving = in_group && response.drag_started();
-            if !moving {
+            // Shift-click a shape: into the group, or out of it. With two
+            // shapes picked already, a third makes them a group.
+            let joining = hover_inside.filter(|&l| {
+                    session.group.1.len() > 1
+                        || (session.outline.is_some_and(|o| o.0 == view && o.1 > 0 && o.1 != l)
+                            && session.second.is_some_and(|o| o.0 == view && o.1 != l))
+                });
+            let joining = joining.filter(|_| response.clicked() && adding);
+            if !moving && joining.is_none() {
                 session.group.1.clear();
             }
-            if moving {
+            if let Some(l) = joining {
+                if session.group.1.is_empty() {
+                    session.group.1 = session.outline.iter().chain(session.second.iter()).map(|o| o.1).collect();
+                }
+                match session.group.1.iter().position(|&g| g == l) {
+                    Some(at) => {
+                        session.group.1.remove(at);
+                    }
+                    None => session.group.1.push(l),
+                }
+                (session.outline, session.second, session.selected) = (None, None, None);
+                session.multi.clear();
+                if let [only] = session.group.1[..] {
+                    session.outline = Some((view, only));
+                    session.group.1.clear();
+                }
+            } else if moving {
                 // One of several selected shapes: they all move.
                 session.checkpoint();
                 let start = ui.input(|i| i.pointer.press_origin()).or(pointer);

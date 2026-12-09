@@ -172,7 +172,9 @@ more whole shapes: they are selected together (thick lines). Drag one to
 move them all, or use the arrow keys; Delete removes them. The panel
 lines them up (left, middle, right, bottom, level, top) and, for three or
 more, gives them the same room between them across or up and down (the
-outermost two stay). Esc lets go of them.
+outermost two stay). Shift-click a shape to add it to the selection or
+take it out (with two shapes picked, Shift-clicking a third selects all
+three). Ctrl+D makes a copy of each. Esc lets go of them.
 
 **Grow it** in the panel of a selected shape makes it wider all round by
 the millimetres you type (less than 0: narrower) and rounds its outer
