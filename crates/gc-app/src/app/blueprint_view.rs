@@ -2440,7 +2440,7 @@ impl App {
             pin: false,
             start: 0.0,
             slant: 0.0,
-            more: Default::default(),
+            more: gc_blueprint::More { words: words.trim().to_string(), ..Default::default() },
             view: Some(view),
         });
         session.outline = loop_of_detail(&session.bp, session.bp.details.len() - 1);
@@ -3898,6 +3898,7 @@ impl App {
                     let mut shift: Option<(usize, bool)> = None;
                     let mut stand: Option<usize> = None;
                     let mut section_like: Option<(usize, usize)> = None;
+                    let mut retype: Option<(usize, String)> = None;
                     let mut rise_like: Option<(usize, usize)> = None;
                     let in_front = session.bp.details_in(View::Front);
                     for (i, detail) in session.bp.details.iter_mut().enumerate() {
@@ -4198,6 +4199,15 @@ impl App {
                                             );
                                             ui.end_row();
                                         }
+                                        if !more.words.is_empty() {
+                                            ui.label("Its text")
+                                                .on_hover_text("Type other text; it keeps its place and the height of its letters. Turning it or pulling its points before this is undone by it.");
+                                            let mut words = more.words.clone();
+                                            if ui.add(egui::TextEdit::singleline(&mut words).desired_width(150.0)).changed() && !words.trim().is_empty() {
+                                                retype = Some((i, words));
+                                            }
+                                            ui.end_row();
+                                        }
                                         ui.label("Turn it");
                                         let mut turn = 0.0f32;
                                         if ui
@@ -4232,6 +4242,30 @@ impl App {
                     if let Some(i) = choose {
                         session.outline = loop_of_detail(&session.bp, i);
                         session.selected = None;
+                    }
+                    if let Some((i, words)) = retype {
+                        // The new text where the old was, its letters as high.
+                        let old = gc_blueprint::text::outline(session.bp.details[i].more.words.trim(), &lettering_font());
+                        let new = gc_blueprint::text::outline(words.trim(), &lettering_font());
+                        if let (Some((_, was)), Some((letters, room))) = (old, new) {
+                            let size = session.bp.view_size(session.bp.face_of(&session.bp.details[i]));
+                            let (lo, hi) = gc_blueprint::tidy::box_mm(&session.bp.details[i].outline, size);
+                            let scale = ((hi[1] - lo[1]) / was[1].max(1e-6))
+                                .min(size[0] * 0.98 / room[0].max(1e-6));
+                            let from = [0, 1].map(|k| lo[k].min(size[k] - room[k] * scale).max(0.0));
+                            let mut points: Vec<[f32; 2]> = letters
+                                .iter()
+                                .map(|p| [(from[0] + p[0] * scale) / size[0], (from[1] + p[1] * scale) / size[1]])
+                                .collect();
+                            let area = |p: &[[f32; 2]]| -> f32 {
+                                (0..p.len()).map(|i| p[i][0] * p[(i + 1) % p.len()][1] - p[(i + 1) % p.len()][0] * p[i][1]).sum()
+                            };
+                            if (area(&points) > 0.0) != (area(&session.bp.details[i].outline) > 0.0) {
+                                points.reverse();
+                            }
+                            session.bp.details[i].outline = points;
+                        }
+                        session.bp.details[i].more.words = words;
                     }
                     if let Some((i, other)) = rise_like {
                         session.bp.details[i].more.rise = rise_from(&session.bp, other);
@@ -5995,9 +6029,14 @@ impl App {
         };
 
         let own_loops = session.bp.shape(view).loops.len();
-        let hover_handle = pointer.and_then(|p| nearest_handle(&shape_now, p));
+        // Lettering is handled as a whole: its many points are not shown
+        // or pulled, and anywhere in its box takes hold of it.
+        let lettered: Vec<bool> = (0..shape_now.loops.len())
+            .map(|l| detail_at(&session.bp, view, l).is_some_and(|d| !session.bp.details[d].more.words.is_empty()))
+            .collect();
+        let hover_handle = pointer.and_then(|p| nearest_handle(&shape_now, p)).filter(|h| !lettered[h.0]);
         let hover_edge = if hover_handle.is_none() {
-            pointer.and_then(|p| nearest_edge(&shape_now, p))
+            pointer.and_then(|p| nearest_edge(&shape_now, p)).filter(|e| !lettered[e.0])
         } else {
             None
         };
@@ -6017,6 +6056,14 @@ impl App {
                                 let (a, b) = (to_screen(pair[0]), to_screen(pair[1]));
                                 let along = ((at - a).dot(b - a) / (b - a).length_sq().max(1e-6)).clamp(0.0, 1.0);
                                 (a + (b - a) * along).distance(at) < 7.0
+                            });
+                        }
+                        if lettered[l] {
+                            let points = &shape_now.loops[l];
+                            return (0..2).all(|k| {
+                                let lo = points.iter().map(|p| p[k]).fold(f32::MAX, f32::min);
+                                let hi = points.iter().map(|p| p[k]).fold(f32::MIN, f32::max);
+                                u[k] >= lo && u[k] <= hi
                             });
                         }
                         Shape {
@@ -6656,6 +6703,9 @@ impl App {
                     shown_handles = handle_flags(outline);
                 }
                 if !selected && !shown_handles.get(i).copied().unwrap_or(true) {
+                    continue;
+                }
+                if lettered.get(l).copied().unwrap_or(false) {
                     continue;
                 }
                 let radius = if hot {

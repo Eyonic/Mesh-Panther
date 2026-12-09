@@ -156,7 +156,9 @@ should begin, type it, set how high the capitals are, and choose raised
 or sunk in. The whole line becomes one shape (the letters and the holes
 inside them are joined by cuts of no width), so it moves, turns and
 resizes like any other bump or pocket, and its height or depth is set
-the same way. It uses a bold font of the computer when there is one.
+the same way. It stays text: under More, "Its text" lets you type it
+again, keeping its place and letter height. In the drawing it is taken
+hold of anywhere in its box; its many points are not shown. It uses a bold font of the computer when there is one.
 Letters under about 5 mm high print poorly.
 
 ### Parts that go together

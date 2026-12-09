@@ -383,6 +383,10 @@ pub struct More {
     /// through space is then given by two drawings. Empty: level.
     #[serde(default)]
     pub rise: Vec<Point>,
+    /// Lettering: the text this outline was made from, so it can be
+    /// typed again. Empty for any other shape.
+    #[serde(default)]
+    pub words: String,
     /// Drawn with the pen: its corners with their curve handles, as
     /// (across, up, handle across, handle up) in 0..1 of the drawing. The
     /// outline is made from these, so the handles can be pulled again.
