@@ -7238,8 +7238,9 @@ impl App {
                 bp.resize_view(view, new, [side[0] == -1, side[1] == -1]);
                 session.bp = bp;
             } else if shaping.view == view && response.dragged() {
-                // (Corners and sides land on round numbers too.)
-                let u = rounded(from_screen(at));
+                // (Corners and sides land on round numbers too; the ring
+                // that sets a corner's roundness follows the mouse.)
+                let u = if (ROUND..BOX).contains(&shaping.handle) { from_screen(at) } else { rounded(from_screen(at)) };
                 let new = shaping.pulled(
                     [u[0] * size[0], u[1] * size[1]],
                     even,
