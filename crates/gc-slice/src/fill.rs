@@ -274,6 +274,17 @@ pub fn gyroid(shapes: &Shapes, room: f64, z: f64) -> Vec<Vec<P>> {
     joined(cut).into_iter().filter(|run| run.len() >= 2).collect()
 }
 
+/// What of these lines lies inside a shape, in whole runs.
+pub fn clipped(lines: Vec<Vec<P>>, shapes: &Shapes) -> Vec<Vec<P>> {
+    use i_overlay::core::fill_rule::FillRule;
+    use i_overlay::float::clip::FloatClip;
+    use i_overlay::string::clip::ClipRule;
+    if lines.is_empty() || shapes.is_empty() {
+        return Vec::new();
+    }
+    joined(lines.clip_by(shapes, FillRule::EvenOdd, ClipRule { invert: false, boundary_included: false })).into_iter().filter(|run| run.len() >= 2).collect()
+}
+
 /// Pieces of line that end where another begins, made into one.
 fn joined(pieces: Vec<Vec<P>>) -> Vec<Vec<P>> {
     use std::collections::HashMap;
@@ -323,5 +334,17 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn crossing_lines_are_joined_along_the_wall_each_end_once() {
+        let shapes: Shapes = vec![vec![vec![[0.0, 0.0], [30.0, 0.0], [30.0, 30.0], [0.0, 30.0]]]];
+        let pieces: Vec<Vec<P>> = [45.0f64, 135.0].iter().flat_map(|a| apart(&shapes, 6.0, a.to_radians())).collect();
+        let (count, long) = (pieces.len(), |runs: &Vec<Vec<P>>| runs.iter().flat_map(|r| r.windows(2)).map(|w| (w[0][0] - w[1][0]).hypot(w[0][1] - w[1][1])).sum::<f64>());
+        let before = long(&pieces);
+        let runs = chained(&shapes, pieces, 9.0);
+        // Far fewer runs, and the joins are no more than the walls are long.
+        assert!(runs.len() * 3 < count, "{} runs of {count} lines", runs.len());
+        assert!(long(&runs) - before < 120.0, "{} mm of joins", long(&runs) - before);
     }
 }

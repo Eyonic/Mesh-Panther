@@ -448,9 +448,40 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         // along them, not with a zigzag of stubs.
         let (narrow, broad): (Shapes, Shapes) = solid.iter().cloned().partition(|patch| {
             let patch = vec![patch.clone()];
-            area(&grown(&patch, -sp * 1.6)) < area(&patch) * 0.25
+            area(&patch) < 20.0 || area(&grown(&patch, -sp * 1.6)) < area(&patch) * 0.25
         });
         for patch in &narrow {
+            // A strip along the walls (the ring on a slope) is so many
+            // lines beside the innermost wall, as few as cover nearly all
+            // of it: neat rings, however lumpy the strip is.
+            let strip = vec![patch.clone()];
+            let all = area(&strip);
+            // (As wide as it is on average: its area over half the way
+            // round it.)
+            let round: f64 = strip.iter().flatten().map(|c| (0..c.len()).map(|a| dist(c[a], c[(a + 1) % c.len()])).sum::<f64>()).sum();
+            let lines = ((all / (round / 2.0).max(1e-6) / sp - 0.2).round() as usize).clamp(1, 6);
+            let beside = area(&both(&strip, &without(&inner[i], &grown(&inner[i], -(lines as f64 + 1.0) * sp)))) >= all * 0.85;
+            if let Some(k) = beside.then_some(lines) {
+                let near = grown(&strip, sp * 1.5);
+                for j in 0..k {
+                    let rings: Vec<Vec<P>> = grown(&inner[i], -(0.25 + j as f64) * sp)
+                        .into_iter()
+                        .flatten()
+                        .filter(|c| c.len() > 2)
+                        .map(|mut c| {
+                            c.push(c[0]);
+                            c
+                        })
+                        .collect();
+                    for points in fill::clipped(rings, &near) {
+                        let long: f64 = points.windows(2).map(|p| dist(p[0], p[1])).sum();
+                        if long > sp * 2.0 {
+                            fills.push(Path { kind: Kind::Solid, points, closed: false, slow: Vec::new(), width: 0.0 });
+                        }
+                    }
+                }
+                continue;
+            }
             // (Out to where the wall beside it ends.) Rings from the
             // outside in where two fit side by side, and one line as wide
             // as what is left where they do not.
@@ -460,7 +491,14 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                     break;
                 }
                 let wide = opened(&left, sp);
-                for (points, closed, width) in middles(&opened(&without(&left, &wide), 0.08)) {
+                // (A last blob too small for two lines side by side, yet
+                // no strip: one small ring in it.)
+                let blob = if wide.is_empty() && area(&left) < sp * sp * 9.0 { grown(&left, -sp * 0.45) } else { Shapes::new() };
+                for contour in blob.iter().flatten().filter(|c| c.len() > 2) {
+                    fills.push(Path { kind: Kind::Solid, points: contour.clone(), closed: true, slow: Vec::new(), width: 0.0 });
+                }
+                let strips = if blob.is_empty() { opened(&without(&left, &wide), 0.08) } else { Shapes::new() };
+                for (points, closed, width) in middles(&strips) {
                     if width >= 0.15 {
                         fills.push(Path { kind: Kind::Thin, points, closed, slow: Vec::new(), width: width.clamp(0.2, w * 1.7) });
                     }
