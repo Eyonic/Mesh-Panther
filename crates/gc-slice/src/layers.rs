@@ -372,6 +372,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         }
         // What has part above and below for enough layers stays open
         // inside; the rest is closed.
+        let angle = if i % 2 == 0 { 45.0f64 } else { 135.0 }.to_radians();
         let mut open = inner[i].clone();
         // (Counted in mm, as so many layers of the usual height: thin
         // layers need more of them for a roof as thick.)
@@ -407,6 +408,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             let in_air = opened(&without(&solid, &outlines[i - 1]), w * 0.5);
             // (Only where it is a real stretch of it, not a rim.)
             let over_infill = if s.infill < 50.0 && heights[i].1 >= 0.15 { opened(&both(&solid, &open_below), w * 2.0) } else { Shapes::new() };
+            let real_air = in_air.clone();
             let in_air = either(&in_air, &over_infill);
             if area(&in_air) > 3.0 {
                 let bridge = both(&grown(&in_air, w * 3.0), &inner[i]);
@@ -428,7 +430,13 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                     }
                     if all > 0.0 { held / all } else { 0.0 }
                 };
-                let across = (0..12).map(|k| (k as f64 * 15.0).to_radians()).max_by(|a, b| resting(*a).total_cmp(&resting(*b))).unwrap_or(0.0);
+                // (Over infill there is something under it everywhere: the
+                // usual way of this layer, across the infill.)
+                let across = if area(&real_air) < 3.0 {
+                    angle
+                } else {
+                    (0..12).map(|k| (k as f64 * 15.0).to_radians()).max_by(|a, b| resting(*a).total_cmp(&resting(*b))).unwrap_or(0.0)
+                };
                 for points in fill::lines(&bridge, s.nozzle_hole + 0.05, across) {
                     fills.push(Path { kind: Kind::Bridge, points, closed: false, slow: Vec::new(), width: 0.0 });
                 }
@@ -443,7 +451,6 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             }
         }
         open_below = open.clone();
-        let angle = if i % 2 == 0 { 45.0f64 } else { 135.0 }.to_radians();
         // Narrow strips and small patches are closed with lines that run
         // along them, not with a zigzag of stubs.
         let (narrow, broad): (Shapes, Shapes) = solid.iter().cloned().partition(|patch| {

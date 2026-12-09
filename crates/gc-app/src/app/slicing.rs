@@ -277,6 +277,25 @@ pub fn slice(
 /// PrusaSlicer's own language).
 pub fn slice_own(stl: &[u8], out: &Path, s: SliceSettings, bed: Bed, tail: &str) -> Result<PathBuf, String> {
     let triangles = gc_slice::read_stl(stl)?;
+    // A part bigger than the bed is not sliced: it would be printed off
+    // the edge.
+    let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+    for p in triangles.iter().flatten() {
+        for a in 0..3 {
+            lo[a] = lo[a].min(p[a]);
+            hi[a] = hi[a].max(p[a]);
+        }
+    }
+    let (wide, deep, tall) = (hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+    let (room_x, room_y) = (bed.max[0] - bed.min[0], bed.max[1] - bed.min[1]);
+    if bed.height > 0.0 && tall > bed.height {
+        return Err(format!("The part is {tall:.0} mm tall and the printer goes {:.0} mm high: it does not fit. Lay it down or cut it in pieces.", bed.height));
+    }
+    if !triangles.is_empty() && (wide > room_x || deep > room_y) {
+        return Err(format!(
+            "The part is {wide:.0} x {deep:.0} mm and the bed is {room_x:.0} x {room_y:.0} mm: it does not fit. Make it smaller, turn it, or cut it in pieces."
+        ));
+    }
     let ini = profile().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
     let number = |key: &str, or: f64| profile_value(&ini, key).and_then(first_number).map_or(or, |v| v as f64);
     let base = gc_slice::Settings::default();

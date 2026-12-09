@@ -72,7 +72,14 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
         // that begins nearest.
         while !left.is_empty() {
             let kind = left[0].kind;
-            let same = left.iter().take_while(|p| p.kind == kind).count();
+            // (All that fills the inside counts as one kind here: closed
+            // patches, thin lines, infill and bridges lie mixed, and each
+            // is begun where the nozzle is nearest.)
+            let class = |k: Kind| match k {
+                Kind::Solid | Kind::Infill | Kind::Bridge | Kind::Thin => Kind::Solid,
+                other => other,
+            };
+            let same = left.iter().take_while(|p| class(p.kind) == class(kind)).count();
             // (Only the wall that shows has a seam to keep in line; the ones
             // inside begin wherever is nearest.)
             let walls = kind == Kind::OuterWall;
@@ -120,6 +127,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                 None => (0, 0),
             };
             let path = left.remove(pick);
+            let kind = path.kind;
             let mut points: Vec<P> = path.points.clone();
             let mut slow = path.slow.clone();
             if path.closed {
