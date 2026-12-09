@@ -37,6 +37,41 @@ pub fn find_slicer() -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// A STEP file made into an STL by PrusaSlicer, which reads the curved
+/// faces of real CAD files well. The STL is kept with the program's own
+/// files, so the part can be opened again later. None without PrusaSlicer
+/// or when it cannot read the file.
+pub fn step_as_stl(step: &std::path::Path) -> Option<PathBuf> {
+    let slicer = find_slicer()?;
+    let about = std::fs::metadata(step).ok()?;
+    let changed = about
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs());
+    let folder = eframe::storage_dir("gcode-cad").unwrap_or_else(std::env::temp_dir).join("imported");
+    std::fs::create_dir_all(&folder).ok()?;
+    let name = step.file_stem()?.to_string_lossy().into_owned();
+    let stl = folder.join(format!("{name}-{}-{changed}.stl", about.len()));
+    if !stl.is_file() {
+        let done = std::process::Command::new(slicer)
+            .arg("--export-stl")
+            .arg("--dont-arrange")
+            .arg("--output")
+            .arg(&stl)
+            .arg(step)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .ok()?;
+        if !done.success() || !stl.is_file() {
+            let _ = std::fs::remove_file(&stl);
+            return None;
+        }
+    }
+    Some(stl)
+}
+
 /// Where the printer profile is kept: the full PrusaSlicer settings taken
 /// from a G-code file that printed well, so new parts are sliced the same
 /// way (start and end G-code, speeds, retraction, bed).

@@ -345,10 +345,13 @@ round or hollow it, and slice it like any other part. Its outline is shown
 in the three drawings to draw on. The saved part remembers where the file
 is; it does not copy it. STEP sizes are read as millimetres.
 
-STEP is limited: plain shapes (flat faces, straight cylinders) open, but
-of three STEP files from FreeCAD and OpenCascade tried, none could be read
-correctly. Such a file is refused with a message rather than shown wrong;
-save it as STL in the program it comes from and open that instead.
+STEP files are read by way of PrusaSlicer when it is installed (the same
+program that slices): it turns the file into an STL kept with the
+program's own files, which is then opened. Four STEP files from FreeCAD
+and OpenCascade open this way, with the size and volume FreeCAD gives.
+Without PrusaSlicer the built-in reader is used, which only manages plain
+shapes (flat faces, straight cylinders) and refuses a file it would show
+wrong. Very small parts (a few mm) come out coarse.
 
 ![An STL file opened as a part](docs/img/stl-import.png)
 

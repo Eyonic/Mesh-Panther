@@ -1858,7 +1858,17 @@ impl App {
     /// Open an STL file as the body of a new part: holes, bumps, pockets
     /// and the finishes can then be added to it.
     pub(super) fn blueprint_from_stl(&mut self, path: &std::path::Path) {
-        match gc_blueprint::import::Body::open(path) {
+        // A STEP file goes by way of PrusaSlicer when that is installed:
+        // it reads real CAD files, which the built-in reader mostly cannot.
+        let is_step = path
+            .extension()
+            .is_some_and(|e| ["step", "stp"].contains(&e.to_string_lossy().to_lowercase().as_str()));
+        let converted = is_step.then(|| super::slicing::step_as_stl(path)).flatten();
+        let opened = match &converted {
+            Some(stl) => gc_blueprint::import::Body::open(stl).or_else(|_| gc_blueprint::import::Body::open(path)),
+            None => gc_blueprint::import::Body::open(path),
+        };
+        match opened {
             Ok(body) => {
                 let bp = Blueprint {
                     width: body.size[0],
