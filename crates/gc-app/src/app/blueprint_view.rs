@@ -3633,7 +3633,17 @@ impl App {
                     // pocket a pocket.
                     let mm = (now - from).dot(per_mm) / per_mm.length_sq();
                     let raise = ((began + mm) * 10.0).round() / 10.0;
-                    session.bp.details[i].raise = if began > 0.0 { raise.clamp(0.1, 500.0) } else { raise.clamp(-500.0, -0.1) };
+                    // (The knob stops a pocket just short of going right
+                    // through the part; a hole is its own kind.)
+                    let thick = match session.bp.face_of(&session.bp.details[i]) {
+                        View::Top => session.bp.height,
+                        View::Front => session.bp.depth,
+                        View::Side => session.bp.width,
+                    };
+                    // (The floor left is one that still shows and prints.)
+                    let floor = (2.5 * gc_blueprint::auto_cell(&session.bp)).max(0.8);
+                    let deepest = (thick - floor).max(0.1).max(-began);
+                    session.bp.details[i].raise = if began > 0.0 { raise.clamp(0.1, 500.0) } else { raise.clamp(-deepest, -0.1) };
                 }
                 return true;
             }

@@ -154,7 +154,9 @@ the webcam and the files stored on the printer.
 A selected bump or pocket shows a yellow knob in its middle on the 3D
 part. Drag the knob away from the part to make a bump higher (or a pocket
 shallower), into it for the opposite; the height is shown next to it, in
-tenths of a millimetre. A bump stays a bump and a pocket a pocket.
+tenths of a millimetre. A bump stays a bump and a pocket a pocket: the knob stops a
+pocket while a thin floor is still left (type the depth, or make it a
+hole, to go further).
 
 ### A ruler on the part
 
