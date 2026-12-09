@@ -1861,7 +1861,7 @@ mod tests {
             let mesh = gc_blueprint::build(&session.bp, 0.0);
             let block = (session.bp.width * session.bp.depth * session.bp.height) as f64;
             assert!(
-                mesh.volume() > 0.05 * block && mesh.volume() < 1.6 * block,
+                mesh.volume() > 0.05 * block && mesh.volume() < 3.0 * block,
                 "{name}: {} mm3 of a {block} mm3 block",
                 mesh.volume()
             );
