@@ -212,7 +212,7 @@ drawing works like a drawing program: the pointer, one shape icon with all
 shapes behind it, the measure tool (click two things, type the distance),
 copies in rows and in a ring, a mirrored copy, extrude (a shape that
 sticks out, on one face or both) and hole depth (a hole that goes only
-part-way in). **New part → Drawn examples** has eighty-five parts made this
+part-way in). **New part → Drawn examples** has eighty-seven parts made this
 way; `gcode-cad new:drawing:flange` opens one directly.
 
 ![Twenty drawn parts](docs/img/drawn-examples.png)
@@ -248,6 +248,12 @@ bumps and pockets are made afterwards, so those stay clean. The face the
 part is printed on stays flat.
 
 ![Rounded edges, a hollow box, a filled inside corner](docs/img/finish.png)
+
+A bump or pocket can also have slanted sides (the "slant" number next
+to its height or depth): a cone, a pyramid, a countersunk screw hole, a
+pocket a casting lets go of.
+
+![Countersunk holes and a pyramid](docs/img/slant.png)
 
 ### Resizing and round corners
 

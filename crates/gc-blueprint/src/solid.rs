@@ -491,7 +491,7 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
             View::Top => ([ox, oy], nx, ny),
             View::Side => ([oy, oz], ny, nz),
         };
-        let detail_fields: Vec<(Field2, View, f32, (bool, bool), bool, f32)> = details
+        let detail_fields: Vec<(Field2, View, f32, (bool, bool), bool, f32, f32)> = details
             .iter()
             .filter(|d| d.raise != 0.0 || overlapped(d))
             .map(|d| {
@@ -499,7 +499,7 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                 let (origin, na, nb) = grid(view);
                 let field =
                     Field2::new(&[d.outline.clone()], bp.view_size(view), cell, origin, na, nb);
-                (field, view, d.raise, d.faces(), d.pin, if d.raise < 0.0 { d.start.max(0.0) } else { 0.0 })
+                (field, view, d.raise, d.faces(), d.pin, if d.raise < 0.0 { d.start.max(0.0) } else { 0.0 }, d.slant.clamp(0.0, 80.0).to_radians().tan())
             })
             .collect();
         // The holes of a drawing go through the bumps drawn in it too.
@@ -591,8 +591,8 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                         // to its level; a pocket only does when it is marked
                         // as a pin standing in a deeper pocket.
                         let mut lowest = [0.0f32; 6];
-                        for (detail, view, raise, (near, far), pin, start) in &detail_fields {
-                            let s = at(detail, *view);
+                        for (detail, view, raise, (near, far), pin, start, slant) in &detail_fields {
+                            let straight = at(detail, *view);
                             // How far the node is outside each of the two faces.
                             let (out_near, out_far, slot) = match view {
                                 View::Front => (-y, y - bp.depth, 0),
@@ -604,6 +604,14 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                                     .into_iter()
                                     .flatten()
                             {
+                                // Slanted sides: the outline shrinks the
+                                // further out (a bump) or in (a pocket).
+                                let s = if *slant > 0.0 {
+                                    let along = if *raise > 0.0 { beyond } else { -beyond };
+                                    straight + slant * along.max(0.0)
+                                } else {
+                                    straight
+                                };
                                 if *start > 0.0 {
                                     // Cut only between where it begins
                                     // and its depth; the face stays whole.

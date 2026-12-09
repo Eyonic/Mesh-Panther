@@ -258,6 +258,11 @@ pub struct Detail {
     /// a hole in the middle of the part that leaves the outer wall whole.
     #[serde(default)]
     pub start: f32,
+    /// Slanted sides, in degrees from straight: a bump gets narrower
+    /// towards its top (a cone, a pyramid), a pocket towards its bottom
+    /// (a countersink, a mould that lets go).
+    #[serde(default)]
+    pub slant: f32,
     /// The drawing it is drawn in: its near face is the front (front
     /// drawing), the top (top drawing) or the right side (side drawing).
     /// None in older files: the blueprint's `detail_view`.

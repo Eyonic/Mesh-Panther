@@ -111,6 +111,12 @@ impl Maker {
         self
     }
 
+    /// The "slant" number: sides this many degrees from straight.
+    fn slant(&mut self, degrees: f32) -> &mut Self {
+        self.0.selected_detail_mut().expect("a bump or pocket is selected").slant = degrees;
+        self
+    }
+
     /// The "from" number: the pocket begins this far in from the face.
     fn from(&mut self, start: f32) -> &mut Self {
         self.0.selected_detail_mut().expect("a pocket is selected").start = start;
@@ -166,7 +172,7 @@ impl Maker {
 }
 
 /// The names of the examples, easiest first.
-pub const NAMES: [&str; 85] = [
+pub const NAMES: [&str; 87] = [
     "key tag",
     "washer",
     "coaster",
@@ -252,6 +258,8 @@ pub const NAMES: [&str; 85] = [
     "bar of soap",
     "money box",
     "strong bracket",
+    "countersunk plate",
+    "pyramid award",
 ];
 
 /// The example with that name.
@@ -1814,6 +1822,28 @@ pub fn make(name: &str) -> Option<Session> {
             .view(View::Side)
             .circle([20.0, 40.0], 6.0)
             .inner(8.0)
+            .done(),
+        // Slanted sides: screws that sit flush, and a pyramid.
+        "countersunk plate" => Maker::new(name, 80.0, 40.0, 6.0)
+            .outside(Basic::Rounded)
+            .circle([12.0, 12.0], 4.2)
+            .corners()
+            .circle([12.0, 12.0], 9.0)
+            .depth(-2.4, false)
+            .slant(45.0)
+            .corners()
+            .draw(Basic::Rounded, [26.0, 10.0], [54.0, 30.0])
+            .depth(-4.0, false)
+            .slant(20.0)
+            .done(),
+        "pyramid award" => Maker::new(name, 60.0, 60.0, 8.0)
+            .finish(1.5, 0.0, false)
+            .draw(Basic::Box, [8.0, 8.0], [52.0, 52.0])
+            .depth(40.0, false)
+            .slant(27.0)
+            .circle([30.0, 30.0], 30.0)
+            .depth(-1.5, false)
+            .face(1)
             .done(),
         _ => return None,
     };

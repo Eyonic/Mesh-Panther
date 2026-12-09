@@ -345,6 +345,7 @@ fn details_in_a_photo_are_found_and_change_the_solid() {
                 far: false,
                 pin: false,
                 start: 0.0,
+                slant: 0.0,
                 view: None,
             })
             .collect();
@@ -373,6 +374,7 @@ fn details_in_a_photo_are_found_and_change_the_solid() {
             far: false,
             pin: false,
             start: 0.0,
+            slant: 0.0,
             view: None,
         }],
         detail_view: View::Front,
@@ -489,6 +491,7 @@ fn a_hole_goes_through_a_bump_on_top_of_it() {
             far: false,
             pin: false,
             start: 0.0,
+            slant: 0.0,
             view: None,
         }],
         detail_view: View::Top,
@@ -579,6 +582,7 @@ fn edges_are_rounded_and_a_part_is_hollowed() {
         far: false,
         pin: false,
         start: 0.0,
+        slant: 0.0,
         view: Some(View::Top),
     });
     let rib = build(&Blueprint { edge: 4.0, ..ribbed.clone() }, 0.5);
@@ -587,6 +591,42 @@ fn edges_are_rounded_and_a_part_is_hollowed() {
     // A thin wall is not eaten by a round bigger than it.
     let thin = Blueprint { depth: 3.0, edge: 4.0, ..block.clone() };
     assert!(build(&thin, 0.5).volume() as f32 > 0.8 * 40.0 * 3.0 * 20.0);
+}
+
+#[test]
+fn slanted_sides_make_a_cone_and_a_countersink() {
+    use gc_blueprint::tidy;
+    let mut bp = Blueprint {
+        width: 40.0,
+        depth: 40.0,
+        height: 10.0,
+        ..Default::default()
+    };
+    let size = bp.view_size(View::Top);
+    let plain = build(&bp, 0.4).volume();
+    let detail = |raise: f32| Detail {
+        outline: tidy::circle_at([20.0, 20.0], 10.0, size),
+        raise,
+        both: false,
+        far: false,
+        pin: false,
+        start: 0.0,
+        slant: 45.0,
+        view: Some(View::Top),
+    };
+    // A bump 10 mm across the foot and 10 high, at 45 degrees: a cone.
+    bp.details = vec![detail(10.0)];
+    let cone = build(&bp, 0.4);
+    assert!(is_closed(&cone));
+    let expect = std::f64::consts::PI * 100.0 * 10.0 / 3.0;
+    let got = cone.volume() - plain;
+    assert!((got - expect).abs() < expect * 0.08, "{got} {expect}");
+    // The same sunk 5 mm: a countersink, 10 across at the top and 5 at the bottom.
+    bp.details = vec![detail(-5.0)];
+    let sunk = build(&bp, 0.4);
+    let expect = std::f64::consts::PI * 5.0 / 3.0 * (100.0 + 50.0 + 25.0);
+    let got = plain - sunk.volume();
+    assert!((got - expect).abs() < expect * 0.08, "{got} {expect}");
 }
 
 #[test]
@@ -606,6 +646,7 @@ fn a_pocket_can_begin_inside_the_part() {
         far: false,
         pin: false,
         start: 10.0,
+        slant: 0.0,
         view: Some(View::Side),
     });
     let mesh = build(&bp, 0.5);
@@ -633,6 +674,7 @@ fn bumps_and_pockets_on_any_face() {
             far,
             pin: false,
             start: 0.0,
+            slant: 0.0,
             view: Some(view),
         });
         let mesh = build(&bp, 0.5);
@@ -676,6 +718,7 @@ fn a_turned_part_takes_holes_and_bumps_from_the_top_drawing() {
         far: false,
         pin: false,
         start: 0.0,
+        slant: 0.0,
         view: Some(View::Top),
     });
     let mesh = build(&bp, 0.5);
@@ -692,6 +735,7 @@ fn a_turned_part_takes_holes_and_bumps_from_the_top_drawing() {
         far: false,
         pin: false,
         start: 0.0,
+        slant: 0.0,
         view: Some(View::Front),
     });
     let flat = build(&bp, 0.5);
@@ -716,6 +760,7 @@ fn a_pin_stands_in_a_pocket_and_a_pocket_sinks_into_a_bump() {
         far: false,
         pin: false,
         start: 0.0,
+        slant: 0.0,
         view: Some(View::Top),
     };
     let plain = 40.0 * 40.0 * 20.0;
@@ -757,6 +802,7 @@ fn a_bump_on_a_cut_away_face_reaches_down_to_the_part() {
         far: false,
         pin: false,
         start: 0.0,
+        slant: 0.0,
         view: Some(View::Top),
     });
     let mesh = build(&bp, 0.5);

@@ -441,6 +441,7 @@ impl Session {
                 far: false,
                 pin: false,
                 start: 0.0,
+                slant: 0.0,
                 view: Some(view),
             });
             self.bp.shape(view).loops.len() + self.bp.details_in(view).len() - 1
@@ -493,6 +494,7 @@ impl Session {
             far: false,
             pin: false,
             start: 0.0,
+            slant: 0.0,
             view: Some(view),
         });
         let index = self.bp.shape(view).loops.len() + self.bp.details_in(view).len() - 1;
@@ -542,6 +544,28 @@ impl Session {
             if face != was {
                 self.checkpoint();
                 self.set_faces(face);
+            }
+            {
+                let was = self.selected_detail().map_or(0.0, |d| d.slant);
+                let mut slant = was;
+                ui.label("slant");
+                let field = ui
+                    .add(
+                        egui::DragValue::new(&mut slant)
+                            .speed(0.5)
+                            .range(0.0..=80.0)
+                            .suffix("°")
+                            .max_decimals(0),
+                    )
+                    .on_hover_text("Slanted sides. 0: straight. A bump gets narrower towards its top (a cone, a pyramid); a pocket towards its bottom (45° for a countersunk screw).");
+                if field.drag_started() || field.gained_focus() {
+                    self.checkpoint();
+                }
+                if slant != was {
+                    if let Some(d) = self.selected_detail_mut() {
+                        d.slant = slant;
+                    }
+                }
             }
             if sunk {
                 let was = self.selected_detail().map_or(0.0, |d| d.start);
@@ -1039,6 +1063,7 @@ impl Session {
                     far: false,
                     pin: false,
                     start: 0.0,
+                    slant: 0.0,
                     view: Some(view),
                 });
                 self.bp.shape(view).loops.len() + self.bp.details_in(view).len() - 1
@@ -1575,6 +1600,7 @@ fn retrace(session: &mut Session, resize: bool) -> Result<(), String> {
             far: false,
             pin: false,
             start: 0.0,
+            slant: 0.0,
             view: Some(view),
         }));
     }
@@ -2437,6 +2463,7 @@ impl App {
                             far: false,
                             pin: false,
                             start: 0.0,
+                            slant: 0.0,
                             view: Some(dv),
                         });
                         session.outline = Some((dv, own + session.bp.details_in(dv).len() - 1));
