@@ -3381,25 +3381,35 @@ impl App {
             }
             return true;
         }
-        let Some(i) = session.outline.and_then(|(view, l)| detail_at(&session.bp, view, l)) else {
-            // Nothing to put anywhere: the click selects the hole, bump or
-            // pocket it lands on, as a click in the drawing does.
-            if session.tool != Tool::Pointer {
-                return false;
+        // A click on a hole, bump or pocket other than the selected one
+        // selects it, as a click in the drawing does.
+        if session.tool == Tool::Pointer {
+            // Through the mouth of a hole in the top: that hole, whatever
+            // lies behind it.
+            let from = eye - part_offset(session, &bed);
+            let top = session.bp.height;
+            let own = session.bp.shape(View::Top).loops.len();
+            let mouth = (toward.z < -1e-4)
+                .then(|| from + toward * ((top - from.z) / toward.z))
+                .and_then(|p| shape_under(&session.bp, View::Top, [p.x, p.y]))
+                .filter(|l| *l < own)
+                .map(|l| (View::Top, l));
+            let found = mouth.or_else(|| {
+                let (hit, view, ..) = hit_part(session, &bed, eye, toward)?;
+                let others = [View::Top, View::Front, View::Side].into_iter().filter(|v| *v != view);
+                std::iter::once(view).chain(others).find_map(|v| shape_under(&session.bp, v, in_view(v, hit)).map(|l| (v, l)))
+            });
+            if let Some((view, l)) = found.filter(|f| session.outline != Some(*f)) {
+                session.shown = view;
+                session.group.1.clear();
+                session.multi.clear();
+                (session.outline, session.second, session.selected) = (Some((view, l)), None, None);
+                return true;
             }
-            let Some((hit, view, ..)) = hit_part(session, &bed, eye, toward) else {
-                return false;
-            };
-            let others = [View::Top, View::Front, View::Side].into_iter().filter(|v| *v != view);
-            let found = std::iter::once(view).chain(others).find_map(|v| shape_under(&session.bp, v, in_view(v, hit)).map(|l| (v, l)));
-            let Some((view, l)) = found else {
-                return false;
-            };
-            session.shown = view;
-            session.group.1.clear();
-            session.multi.clear();
-            (session.outline, session.second, session.selected) = (Some((view, l)), None, None);
-            return true;
+        }
+        // Else it puts the selected bump or pocket where the click is.
+        let Some(i) = session.outline.and_then(|(view, l)| detail_at(&session.bp, view, l)) else {
+            return false;
         };
         let Some((_, view, near, at)) = hit_part(session, &bed, eye, toward) else {
             return false;
@@ -4390,7 +4400,7 @@ impl App {
                         ("M", "Measure: in the drawing, or two clicks on the 3D part"),
                         ("T", "Lettering"),
                         ("Click a shape", "Select it; drag to move it"),
-                        ("Click the 3D part", "Select the bump, pocket or hole there (nothing selected); else put the selected one there"),
+                        ("Click the 3D part", "Select the bump, pocket or hole there; on plain material: put the selected one there"),
                         ("Drag the yellow knob on the part", "A bump higher, a pocket deeper"),
                         ("Shift-click", "A second shape (distance, join, cut, line up); a third makes a group"),
                         ("Drag over empty paper", "Select the shapes (or points) inside the box"),

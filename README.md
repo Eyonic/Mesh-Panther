@@ -151,10 +151,10 @@ the webcam and the files stored on the printer.
 
 ### Selecting on the part
 
-With the pointer and nothing selected, a click on the 3D part selects the
-bump or pocket it lands on, or the hole whose wall it lands on, and shows
-the drawing it is in. (With a bump or pocket already selected, a click on
-the part puts it there, as before; press Esc first to select another.)
+With the pointer, a click on the 3D part selects the bump or pocket it
+lands on, or the hole it goes into (or whose wall it lands on), and shows
+the drawing it is in. A click on plain material with a bump or pocket
+selected puts that one there, as before.
 
 ### Pulling a bump higher on the part
 
