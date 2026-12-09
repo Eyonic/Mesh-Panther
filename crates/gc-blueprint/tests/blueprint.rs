@@ -739,12 +739,13 @@ fn the_less_common_options_of_a_detail() {
     let loft = with(8.0, More { top, ..Default::default() }).volume() - plain;
     let frustum = std::f64::consts::PI * 8.0 / 3.0 * (64.0 + 32.0 + 16.0);
     assert!((loft - frustum).abs() < frustum * 0.06, "{loft} {frustum}");
-    // By way of a 24 mm circle halfway: two frustums, 16-24 and 24-8.
+    // By way of a 24 mm circle halfway, in one flowing curve: the radius
+    // goes as -24 t2 + 20 t + 8, which squared and summed gives 104.53.
     let wide = tidy::circle_at([20.0, 20.0], 8.0, size);
     let mid = tidy::within(&tidy::circle_at([20.0, 20.0], 12.0, size), &wide, size);
     let top = tidy::within(&tidy::circle_at([20.0, 20.0], 4.0, size), &wide, size);
     let belly = with(8.0, More { top, mid, ..Default::default() }).volume() - plain;
-    let two = std::f64::consts::PI * 4.0 / 3.0 * ((64.0 + 96.0 + 144.0) + (144.0 + 48.0 + 16.0));
+    let two = std::f64::consts::PI * 8.0 * 104.533;
     assert!((belly - two).abs() < two * 0.06, "{belly} {two}");
     // A square groove of 4 mm, 2 mm deep, along the circle: 2 x 4 x 2 pi 8.
     let square = plain - with(0.0, More { sweep: 4.0, sweep_square: true, ..Default::default() }).volume();

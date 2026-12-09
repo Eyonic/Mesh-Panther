@@ -285,7 +285,8 @@ shapes overlap the later one wins), and a "More" section:
   shifts the shape sideways as it goes, keeping its floor level.
 - **Changes into**: a second shape it changes into along its height or
   depth: square to round, wide to narrow, or narrow to wide. A third
-  shape can be passed halfway (a belly, a waist).
+  shape can be passed halfway (a belly, a waist). The three are joined
+  in one flowing curve.
 - **Starts above the face**: a pocket cut into the top of a bump, such as
   the inside of a cup.
 - **Turn it**: turn the shape in its drawing by any angle.

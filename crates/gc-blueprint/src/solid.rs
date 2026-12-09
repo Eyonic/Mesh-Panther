@@ -820,11 +820,11 @@ pub fn build(bp: &Blueprint, cell: f32) -> Mesh {
                                             } else {
                                                 at(mid, *view)
                                             };
-                                            if t < 0.5 {
-                                                straight * (1.0 - 2.0 * t) + half * 2.0 * t
-                                            } else {
-                                                half * (2.0 - 2.0 * t) + other * (2.0 * t - 1.0)
-                                            }
+                                            // One flowing curve through the
+                                            // three, not two straight runs.
+                                            straight * (2.0 * t - 1.0) * (t - 1.0)
+                                                + half * 4.0 * t * (1.0 - t)
+                                                + other * t * (2.0 * t - 1.0)
                                         }
                                         None => straight * (1.0 - t) + other * t,
                                     };
