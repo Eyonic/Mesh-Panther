@@ -384,6 +384,8 @@ pub struct Session {
     /// A corner of a bump or pocket being dragged on the part in the 3D
     /// view: which shape, which corner, and where on the part it was.
     corner_on_part: Option<(usize, usize, glam::Vec3)>,
+    /// A corner (0) or handle end (1, -1) of a pen-drawn shape being pulled.
+    curve_drag: Option<(usize, i8)>,
     /// The pen began on a face of the part in the 3D view: its near face?
     pen_face: Option<bool>,
     /// A shape being drawn on the part in the 3D view: where on the
@@ -452,6 +454,7 @@ impl Session {
             draw_on_part: None,
             pen: (View::Top, Vec::new()),
             pen_face: None,
+            curve_drag: None,
             move_on_part: None,
             corner_on_part: None,
             mesh: Mesh::default(),
@@ -507,10 +510,12 @@ impl Session {
     fn pen_done(&mut self, closed: bool) {
         let view = self.pen.0;
         let size = self.bp.view_size(view);
-        let nodes = std::mem::take(&mut self.pen.1);
+        let mut nodes = std::mem::take(&mut self.pen.1);
         let face = self.pen_face.take();
-        let mut points: Vec<[f32; 2]> =
-            pen_line(&nodes, closed).into_iter().map(|p| p.map(|c| c.clamp(0.0, 1.0))).collect();
+        let made = |nodes: &[([f32; 2], [f32; 2])]| -> Vec<[f32; 2]> {
+            pen_line(nodes, closed).into_iter().map(|p| p.map(|c| c.clamp(0.0, 1.0))).collect()
+        };
+        let mut points = made(&nodes);
         if points.len() < 2 {
             return;
         }
@@ -533,7 +538,13 @@ impl Session {
             };
             let like = gc_blueprint::tidy::basic(gc_blueprint::tidy::Basic::Box, [0.0, 0.0], size, size);
             if (area(&points) > 0.0) != (area(&like) > 0.0) {
-                points.reverse();
+                // (The corners the other way round, so they stay in step
+                // with the outline made from them.)
+                nodes.reverse();
+                for node in &mut nodes {
+                    node.1 = [-node.1[0], -node.1[1]];
+                }
+                points = made(&nodes);
             }
             if face.is_some() {
                 self.bp.details.push(detail(points, DETAIL_RAISE, Default::default()));
@@ -558,6 +569,12 @@ impl Session {
                 let more = &mut self.bp.details[i].more;
                 (more.tilt, more.sink, more.lift) = (tilt, sink, lift);
             }
+        }
+        // A bump or bar keeps its corners and handles, to pull them again.
+        let curved = nodes.iter().any(|n| n.1 != [0.0; 2]);
+        if let Some(d) = self.outline.and_then(|(v, l)| detail_at(&self.bp, v, l)).filter(|_| curved) {
+            self.bp.details[d].more.pen =
+                nodes.iter().map(|(at, pull)| [at[0], at[1], pull[0], pull[1]]).collect();
         }
         self.selected = None;
         self.tool = Tool::Pointer;
@@ -4957,13 +4974,119 @@ impl App {
                 above.add(egui::Shape::line(line, stroke));
             }
         }
+        // A shape drawn with the pen, selected: its corners and curve
+        // handles can be pulled again.
+        let mut curving = false;
+        let curve = (session.tool == Tool::Pointer && !brushing)
+            .then(|| session.outline.filter(|o| o.0 == view).and_then(|(v, l)| detail_at(&session.bp, v, l)))
+            .flatten()
+            .filter(|&d| session.bp.details[d].more.pen.len() >= 2);
+        if let Some(d) = curve {
+            let closed = !session.bp.details[d].more.open;
+            let made = |nodes: &[[f32; 4]]| -> Vec<[f32; 2]> {
+                let nodes: Vec<([f32; 2], [f32; 2])> = nodes.iter().map(|n| ([n[0], n[1]], [n[2], n[3]])).collect();
+                pen_line(&nodes, closed).into_iter().map(|p| p.map(|c| c.clamp(0.0, 1.0))).collect()
+            };
+            let boxed = |p: &[[f32; 2]]| {
+                let lo = [0, 1].map(|k| p.iter().map(|q| q[k]).fold(f32::MAX, f32::min));
+                let hi = [0, 1].map(|k| p.iter().map(|q| q[k]).fold(f32::MIN, f32::max));
+                (lo, hi)
+            };
+            // Moved or resized since: the corners go along. Changed in any
+            // other way: it is an ordinary outline from then on.
+            let mut nodes = session.bp.details[d].more.pen.clone();
+            let outline = session.bp.details[d].outline.clone();
+            let was = made(&nodes);
+            if was != outline {
+                let (alo, ahi) = boxed(&was);
+                let (blo, bhi) = boxed(&outline);
+                for node in &mut nodes {
+                    for k in 0..2 {
+                        let scale = (bhi[k] - blo[k]) / (ahi[k] - alo[k]).max(1e-6);
+                        node[k] = blo[k] + (node[k] - alo[k]) * scale;
+                        node[k + 2] *= scale;
+                    }
+                }
+                let now = made(&nodes);
+                let same = now.len() == outline.len()
+                    && now.iter().zip(&outline).all(|(a, b)| (a[0] - b[0]).abs() < 0.004 && (a[1] - b[1]).abs() < 0.004);
+                if same {
+                    session.bp.details[d].more.pen = nodes.clone();
+                } else {
+                    session.bp.details[d].more.pen.clear();
+                    nodes.clear();
+                }
+            }
+            if !nodes.is_empty() {
+                // Every corner, and the two ends of its handle.
+                let mut grips: Vec<(usize, i8, egui::Pos2)> = Vec::new();
+                for (k, n) in nodes.iter().enumerate() {
+                    if n[2] != 0.0 || n[3] != 0.0 {
+                        grips.push((k, 1, to_screen([n[0] + n[2], n[1] + n[3]])));
+                        grips.push((k, -1, to_screen([n[0] - n[2], n[1] - n[3]])));
+                    }
+                    grips.push((k, 0, to_screen([n[0], n[1]])));
+                }
+                let near = |at: egui::Pos2| {
+                    grips
+                        .iter()
+                        .filter(|g| g.2.distance(at) < 9.0)
+                        .min_by(|a, b| a.2.distance(at).total_cmp(&b.2.distance(at)))
+                        .map(|g| (g.0, g.1))
+                };
+                if response.drag_started_by(egui::PointerButton::Primary) {
+                    session.curve_drag = ui.input(|i| i.pointer.press_origin()).and_then(near);
+                    if session.curve_drag.is_some() {
+                        session.checkpoint();
+                    }
+                }
+                if !response.dragged_by(egui::PointerButton::Primary) && !response.drag_started() {
+                    session.curve_drag = None;
+                }
+                if let (Some((k, which)), Some(at)) = (session.curve_drag, response.interact_pointer_pos()) {
+                    let to = from_screen(at);
+                    let node = &mut nodes[k];
+                    match which {
+                        0 => (node[0], node[1]) = (to[0].clamp(0.0, 1.0), to[1].clamp(0.0, 1.0)),
+                        1 => (node[2], node[3]) = (to[0] - node[0], to[1] - node[1]),
+                        _ => (node[2], node[3]) = (node[0] - to[0], node[1] - to[1]),
+                    }
+                    session.bp.details[d].outline = made(&nodes);
+                    session.bp.details[d].more.pen = nodes.clone();
+                }
+                let hot = session.curve_drag.or(pointer.filter(|_| response.hovered()).and_then(near));
+                curving = hot.is_some();
+                let above = ui
+                    .ctx()
+                    .layer_painter(egui::LayerId::new(egui::Order::Foreground, ui.scope_id().with("curve handles")))
+                    .with_clip_rect(response.rect);
+                let colour = egui::Color32::from_rgb(120, 220, 255);
+                let thin = egui::Stroke::new(1.0, colour.gamma_multiply(0.7));
+                for n in &nodes {
+                    if n[2] != 0.0 || n[3] != 0.0 {
+                        above.line_segment(
+                            [to_screen([n[0] + n[2], n[1] + n[3]]), to_screen([n[0] - n[2], n[1] - n[3]])],
+                            thin,
+                        );
+                    }
+                }
+                for (k, which, at) in &grips {
+                    let lit = hot == Some((*k, *which));
+                    if *which == 0 {
+                        above.rect_filled(egui::Rect::from_center_size(*at, egui::Vec2::splat(if lit { 10.0 } else { 7.0 })), 1.0, colour);
+                    } else {
+                        above.circle(*at, if lit { 5.5 } else { 3.5 }, visuals.extreme_bg_color, egui::Stroke::new(1.5, colour));
+                    }
+                }
+            }
+        }
         // While brushing or drawing a shape, the mouse does not touch the points.
         let measuring = session.tool == Tool::Measure && !brushing;
         if !measuring {
             session.measure.clear();
         }
         let raw_pointer = pointer;
-        let pointer = if brushing || placing.is_some() || measuring || penning {
+        let pointer = if brushing || placing.is_some() || measuring || penning || curving {
             None
         } else {
             pointer
@@ -5220,7 +5343,7 @@ impl App {
                     })
             });
         let adding = ui.input(|i| i.modifiers.shift || i.modifiers.command);
-        if placing.is_none() && !measuring && !penning && (response.drag_started() || response.clicked()) {
+        if placing.is_none() && !measuring && !penning && !curving && (response.drag_started() || response.clicked()) {
             if let Some((l, i)) = hover_handle.filter(|h| (CORNER..CENTRE).contains(&h.1)) {
                 // A corner, a roundness ring or a resize handle.
                 session.multi.clear();

@@ -315,6 +315,11 @@ pub struct More {
     /// through space is then given by two drawings. Empty: level.
     #[serde(default)]
     pub rise: Vec<Point>,
+    /// Drawn with the pen: its corners with their curve handles, as
+    /// (across, up, handle across, handle up) in 0..1 of the drawing. The
+    /// outline is made from these, so the handles can be pulled again.
+    #[serde(default)]
+    pub pen: Vec<[f32; 4]>,
     /// The bar of a sweep is square instead of round.
     #[serde(default)]
     pub sweep_square: bool,
@@ -342,6 +347,7 @@ impl More {
     pub fn flip(&mut self, x: bool, y: bool) {
         for (a, flip) in [x, y].into_iter().enumerate() {
             if flip {
+                self.pen.clear();
                 self.lean[a] = -self.lean[a];
                 self.tilt[a] = -self.tilt[a];
                 for p in &mut self.top {
