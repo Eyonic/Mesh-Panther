@@ -31,7 +31,7 @@ left out on purpose.
 | More infill shapes (about 20) | 12 (stars, lines all one way, spiral, cross hatch and lattice added), plus adaptive and the vault | small each |
 | Rough skin: kinds of noise, on holes, on all walls | one kind; outside, painted, or in holes too (`fuzzy_skin = all`) **done** | small |
 | Brim: inside only, gap to the part, painted ears | width, automatic ears, the gap (`brim_separation`) and inside holes only or too (`brim_type = inner_only`, `outer_and_inner`, `no_brim`) **done**, from the profile; not: ears painted by hand | small |
-| Vase: smooth spiral, flow at begin and end | plain spiral | small |
+| Vase: smooth spiral, flow at begin and end | **done**: the wall slides sideways from one round to the next where it leans (no step where a layer begins), swells from nothing on the first round, and goes round once more at the top with the plastic thinning out, for a level rim; the amounts are fixed | |
 | Fan for where supports touch and for ironing, kick-start | for ironing and where supports touch **done** (`ironing_fan_speed`, `support_material_interface_fan_speed` in the profile); not: kick-start (that is Klipper's own `kick_start_time`) | small |
 | Raft: gap and how much wider | gap (`raft_contact_distance`) and how much wider (`raft_expansion`) **done**, from the profile | |
 | Bed mesh only under the print | **done**: the start code of the profile can use `first_layer_print_min`, `_max`, `_size` and `adaptive_bed_mesh_min`, `_max` (for `BED_MESH_CALIBRATE MESH_MIN=… MESH_MAX=…`) | |

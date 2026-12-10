@@ -855,13 +855,43 @@ fn a_vase_is_one_wall_that_climbs_without_stopping() {
     // never pulled back on the way.
     let heights: Vec<f64> = above.lines().filter(|l| l.starts_with("G1 X")).filter_map(|l| l.split_whitespace().find_map(|w| w.strip_prefix('Z'))?.parse().ok()).collect();
     assert!(heights.len() > 180, "{} lines", heights.len());
-    assert!(heights.windows(2).all(|h| h[1] > h[0] && h[1] - h[0] < 0.06), "not a steady climb");
-    assert!((heights[heights.len() - 1] - 10.0).abs() < 1e-6);
+    // (The last time round is level, at the height of the top: there
+    // the plastic thins out to nothing, so the rim is no step.)
+    let level = heights.iter().rev().take_while(|h| (**h - 10.0).abs() < 1e-6).count();
+    let climb = &heights[..heights.len() - level + 1];
+    assert!(climb.windows(2).all(|h| h[1] > h[0] && h[1] - h[0] < 0.06), "not a steady climb");
+    assert!((heights[heights.len() - 1] - 10.0).abs() < 1e-6 && level >= 4, "{level}");
+    // (Half a round's plastic more than the round below.)
+    let (last, before) = (printed_plastic(layer_of(&sliced.gcode, sliced.layers - 1)), printed_plastic(layer_of(&sliced.gcode, sliced.layers - 2)));
+    assert!((last / before - 1.5).abs() < 0.02, "{last} against {before}");
     let print_part = above.rsplit_once("G1 E-").unwrap().0;
     assert!(!print_part.lines().any(|l| l.starts_with("G1 Z")) && !print_part.contains("E-"));
     // The first time round it swells from nothing: half the plastic.
     let plastic = |layer: usize| printed_plastic(layer_of(&sliced.gcode, layer));
     assert!((plastic(4) / plastic(5) - 0.5).abs() < 0.02, "{} against {}", plastic(4), plastic(5));
+    // A vase that leans in (30 mm square at the bed, 20 mm at 10 mm up):
+    // each round lies 0.1 mm inside the one below. The wall slides over
+    // from the one to the other as it goes round, with no step sideways.
+    let c = |k: usize, z: f32| -> [f32; 3] { let r = if z == 0.0 { 15.0 } else { 10.0 }; [[-r, r, r, -r][k % 4], [-r, -r, r, r][k % 4], z] };
+    let mut cone: Vec<Triangle> = vec![[c(0, 0.0), c(2, 0.0), c(1, 0.0)], [c(0, 0.0), c(3, 0.0), c(2, 0.0)], [c(0, 10.0), c(1, 10.0), c(2, 10.0)], [c(0, 10.0), c(2, 10.0), c(3, 10.0)]];
+    for k in 0..4 {
+        cone.push([c(k, 0.0), c(k + 1, 0.0), c(k + 1, 10.0)]);
+        cone.push([c(k, 0.0), c(k + 1, 10.0), c(k, 10.0)]);
+    }
+    let s = Settings { vase: true, walls: 1, top: 0, infill: 0.0, skirt: false, ..Settings::default() };
+    let text = slice(&cone, &s).unwrap().gcode;
+    let far: Vec<f64> = layer_of(&text, 20)
+        .lines()
+        .filter(|l| l.starts_with("G1 X") && l.contains(" Z"))
+        .map(|l| {
+            let get = |c: char| l.split_whitespace().find_map(|w| w.strip_prefix(c)).and_then(|v| v.parse::<f64>().ok()).unwrap();
+            (get('X') - s.centre[0]).abs().max((get('Y') - s.centre[1]).abs())
+        })
+        .collect();
+    assert!(far.len() >= 4, "{far:?}");
+    // (From one round to the next 0.1 mm inward, a little at a time.)
+    assert!(far.windows(2).all(|f| f[1] <= f[0] + 0.002 && f[0] - f[1] < 0.05), "{far:?}");
+    assert!((far[0] - far[far.len() - 1] - 0.075).abs() < 0.03, "{far:?}");
 }
 
 fn printed_plastic(text: &str) -> f64 {

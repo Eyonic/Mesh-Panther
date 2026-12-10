@@ -137,6 +137,8 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
     let mut kind_accel = s.accel;
     let mut corner_now = 0.0f64;
     let mut spiral_before = false;
+    // (The round of a vase's layer before this one, as it was drawn.)
+    let mut ring_before: Vec<P> = Vec::new();
 
     let thread = std::f64::consts::PI * (s.filament / 2.0).powi(2);
     let mut at: Option<P> = None;
@@ -764,19 +766,56 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                 flow_before = None;
                 let round: f64 = points.windows(2).map(|w| away(w[0], w[1])).sum();
                 let _ = writeln!(g, "G1 F{:.0}", speed * 60.0);
+                // Where the wall leans, this round lies beside the one
+                // below: it slides over from the one to the other as it
+                // goes round, so there is no step sideways where a layer
+                // begins either.
+                let mut slid = points.clone();
+                if ring_before.len() > 2 {
+                    let mut gone = 0.0;
+                    for a in 0..points.len() {
+                        if a > 0 {
+                            gone += away(points[a - 1], points[a]);
+                        }
+                        let near = nearest_on_ring(&ring_before, points[a]);
+                        if away(near, points[a]) < s.width * 2.0 {
+                            let t = (gone / round.max(1e-9)).clamp(0.0, 1.0);
+                            slid[a] = [near[0] + (points[a][0] - near[0]) * t, near[1] + (points[a][1] - near[1]) * t];
+                        }
+                    }
+                }
                 let mut gone = 0.0;
-                for pair in points.windows(2) {
+                for (a, pair) in points.windows(2).enumerate() {
                     let long = away(pair[0], pair[1]);
                     if long < 1e-6 {
                         continue;
                     }
                     let part = (gone + long / 2.0) / round.max(1e-9);
                     gone += long;
-                    let e = long * per_mm * if spiral_before { 1.0 } else { part };
-                    let _ = writeln!(g, "G1 X{:.3} Y{:.3} Z{:.3} E{:.5}", pair[1][0], pair[1][1], layer.z - h + h * gone / round.max(1e-9), e);
+                    let e = away(slid[a], slid[a + 1]) * per_mm * if spiral_before { 1.0 } else { part };
+                    let _ = writeln!(g, "G1 X{:.3} Y{:.3} Z{:.3} E{:.5}", slid[a + 1][0], slid[a + 1][1], layer.z - h + h * gone / round.max(1e-9), e);
                     filament += e;
-                    moves.push(Move::line(pair[0], pair[1], speed));
+                    moves.push(Move::line(slid[a], slid[a + 1], speed));
                 }
+                // The last time round: once more at the height of the
+                // top, with the plastic thinning out to nothing, so the
+                // rim is level and not a step.
+                if layers.get(n + 1).is_none_or(|next| !next.spiral) && spiral_before {
+                    let mut gone = 0.0;
+                    for pair in points.windows(2) {
+                        let long = away(pair[0], pair[1]);
+                        if long < 1e-6 {
+                            continue;
+                        }
+                        let part = (gone + long / 2.0) / round.max(1e-9);
+                        gone += long;
+                        let e = long * per_mm * (1.0 - part);
+                        let _ = writeln!(g, "G1 X{:.3} Y{:.3} Z{:.3} E{:.5}", pair[1][0], pair[1][1], layer.z, e);
+                        filament += e;
+                        moves.push(Move::line(pair[0], pair[1], speed));
+                    }
+                }
+                ring_before = points.clone();
                 at = points.last().copied();
                 trail.clear();
                 continue;
@@ -1034,6 +1073,9 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
             let _ = writeln!(g, "EXCLUDE_OBJECT_END NAME=part_{}", was + 1);
         }
         spiral_before = layer.spiral;
+        if !layer.spiral {
+            ring_before.clear();
+        }
     }
     put(&mut g, &mut moves, &mut held);
     if retract > 0.0 {
@@ -1073,6 +1115,23 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
 
 /// What part of its plastic a line of a closed layer of this length
 /// gets: measured values, straight in between.
+/// The point of a closed round nearest to `p`.
+fn nearest_on_ring(ring: &[P], p: P) -> P {
+    let (mut best, mut least) = (ring[0], f64::MAX);
+    for a in 0..ring.len() {
+        let (from, to) = (ring[a], ring[(a + 1) % ring.len()]);
+        let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
+        let long2 = dx * dx + dy * dy;
+        let t = if long2 > 1e-18 { (((p[0] - from[0]) * dx + (p[1] - from[1]) * dy) / long2).clamp(0.0, 1.0) } else { 0.0 };
+        let q = [from[0] + dx * t, from[1] + dy * t];
+        let d = (q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2);
+        if d < least {
+            (best, least) = (q, d);
+        }
+    }
+    best
+}
+
 pub(crate) fn short_line(long: f64) -> f64 {
     const TABLE: [(f64, f64); 10] =
         [(0.0, 0.0), (0.2, 0.4444), (0.4, 0.6145), (0.6, 0.7059), (0.8, 0.7619), (1.5, 0.8571), (2.0, 0.8889), (3.0, 0.9231), (5.0, 0.952), (10.0, 1.0)];
