@@ -154,7 +154,7 @@ fn both(a: &Shapes, b: &Shapes) -> Shapes {
     a.overlay(b, OverlayRule::Intersect, FillRule::EvenOdd)
 }
 
-fn either(a: &Shapes, b: &Shapes) -> Shapes {
+pub(crate) fn either(a: &Shapes, b: &Shapes) -> Shapes {
     if a.is_empty() {
         return b.clone();
     }
@@ -170,7 +170,7 @@ fn opened(shapes: &Shapes, by: f64) -> Shapes {
     grown(&grown(shapes, -by), by)
 }
 
-fn without(a: &Shapes, b: &Shapes) -> Shapes {
+pub(crate) fn without(a: &Shapes, b: &Shapes) -> Shapes {
     if a.is_empty() || b.is_empty() {
         return a.clone();
     }
@@ -285,8 +285,11 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
     // layer below can carry, all the way to the bed or to the part, with a
     // layer of air above them and some room beside the part.
     let mut supports: Vec<Shapes> = vec![Shapes::new(); n];
+    // (Of tree supports: the trunks, which get a wall around them.)
+    let mut stems: Vec<Shapes> = vec![Shapes::new(); n];
     if s.supports {
         let mut carried = Shapes::new();
+        let mut hang_at: Vec<Shapes> = vec![Shapes::new(); n];
         for i in (0..n.saturating_sub(2)).rev() {
             // What sticks out further over the layer below than the slope
             // that still prints by itself.
@@ -305,11 +308,18 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             // Wider than what hangs, so a support stands firm, and pieces
             // close to each other become one.
             let hangs = if area(&hangs) > 1.0 { grown(&grown(&grown(&hangs, 1.5), 2.0), -2.0) } else { Shapes::new() };
+            if s.tree_supports {
+                hang_at[i] = hangs;
+                continue;
+            }
             carried = without(&either(&carried, &hangs), &grown(&outlines[i], s.support_gap + w / 2.0));
             // (And a layer of air under the part right above.)
             carried = without(&carried, &grown(&outlines[i + 1], s.support_gap * 0.5));
             carried = opened(&carried, w);
             supports[i] = carried.clone();
+        }
+        if s.tree_supports {
+            (supports, stems) = crate::tree::grow(&hang_at, &outlines, &heights, s);
         }
     }
     // A raft lies under the part and its supports, a little wider.
@@ -336,6 +346,9 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         // Where a support meets the part, above or below, it is laid
         // close for the part to lie on; in between, lines far apart. On
         // the bed it is close too, to stick.
+        for ring in grown(&stems[i], -w / 2.0).into_iter().flatten().filter(|c| c.len() > 2) {
+            paths.push(Path { kind: Kind::Support, points: ring, closed: true, slow: Vec::new(), width: 0.0 });
+        }
         if !supports[i].is_empty() {
             let k = s.support_roof_layers;
             let mut close = match supports.get(i + k) {

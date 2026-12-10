@@ -540,3 +540,46 @@ fn a_small_round_of_wall_is_printed_slower() {
         assert!(if r < 4.0 { speed <= 12.0 } else { speed >= 30.0 }, "{speed} mm/s at {r:.1} mm from the hole");
     }
 }
+
+#[test]
+fn tree_supports_hold_the_plate_up_with_less_plastic_and_keep_off_the_legs() {
+    // A big table: plate of 60 x 60 mm, 30 mm up, on two walls.
+    let mut table = block([0.0, 0.0, 0.0], [4.0, 60.0, 30.0]);
+    table.extend(block([56.0, 0.0, 0.0], [60.0, 60.0, 30.0]));
+    table.extend(block([0.0, 0.0, 30.0], [60.0, 60.0, 32.0]));
+    let ask = Settings { supports: true, bridge_span: 0.0, ..Settings::default() };
+    let blocks = slice(&table, &ask).unwrap();
+    let trees = slice(&table, &Settings { tree_supports: true, ..ask }).unwrap();
+    let long = |gcode: &str, layer: usize| printed(layer_of(gcode, layer), "Support material").iter().map(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1])).sum::<f64>();
+    let all = |gcode: &str| (0..150).map(|layer| long(gcode, layer)).sum::<f64>();
+    assert!(all(&trees.gcode) < all(&blocks.gcode) * 0.7, "{:.0} mm as trees, {:.0} mm as blocks", all(&trees.gcode), all(&blocks.gcode));
+    // Right under the plate as much as a block (the plate of the tree),
+    // and on the bed too there is something to stand on.
+    assert!(long(&trees.gcode, 147) > long(&blocks.gcode, 147) * 0.8);
+    assert!(long(&trees.gcode, 0) > 50.0 && long(&trees.gcode, 60) > 50.0);
+    assert!(long(&trees.gcode, 149).abs() < 1e-9);
+    // Nothing in or against the walls (their inner sides are at 84 and
+    // 136 with the table in the middle of the bed).
+    for layer in [0, 40, 100, 147] {
+        for (a, b) in printed(layer_of(&trees.gcode, layer), "Support material") {
+            for p in [a, b] {
+                // (Beside the walls, not past their ends: the plate of
+                // the tree is a little wider than the table.)
+                assert!(p[1] < 80.6 || p[1] > 139.4 || (p[0] > 84.6 && p[0] < 135.4), "layer {layer}: {p:?}");
+            }
+        }
+    }
+    // Every piece of trunk has trunk or bed under it: a layer down there
+    // is support within 1.5 mm of where any support line begins.
+    for layer in [20, 60, 100, 130] {
+        let below = printed(layer_of(&trees.gcode, layer - 1), "Support material");
+        for (a, _) in printed(layer_of(&trees.gcode, layer), "Support material") {
+            let near = below.iter().map(|(c, d)| {
+                let (dx, dy) = (d[0] - c[0], d[1] - c[1]);
+                let t = (((a[0] - c[0]) * dx + (a[1] - c[1]) * dy) / (dx * dx + dy * dy).max(1e-12)).clamp(0.0, 1.0);
+                (a[0] - c[0] - t * dx).hypot(a[1] - c[1] - t * dy)
+            }).fold(f64::MAX, f64::min);
+            assert!(near < 1.5, "layer {layer}: nothing under {a:?} ({near:.1} mm off)");
+        }
+    }
+}

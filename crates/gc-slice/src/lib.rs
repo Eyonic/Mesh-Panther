@@ -13,6 +13,7 @@ mod picture;
 mod side;
 pub mod template;
 mod thin;
+mod tree;
 
 pub use gcode::write;
 pub use side::best_side_down;
@@ -25,7 +26,6 @@ pub type Shapes = Vec<Vec<Vec<P>>>;
 
 /// What this slicer leaves out for now, in plain words.
 pub const NOT_YET: &[&str] = &[
-    "tree supports",
     "more than one material",
 ];
 
@@ -63,6 +63,9 @@ pub struct Settings {
     pub brim: f64,
     /// Supports under what hangs in the air.
     pub supports: bool,
+    /// Supports as trees: a thin plate under what hangs, on trunks that
+    /// lean together and keep off the part.
+    pub tree_supports: bool,
     /// How far a bridge may reach from side to side without supports
     /// under it, in mm.
     pub bridge_span: f64,
@@ -153,6 +156,7 @@ impl Default for Settings {
             seam_nearest: false,
             brim: 0.0,
             supports: false,
+            tree_supports: false,
             bridge_span: 60.0,
             support_angle: 45.0,
             support_spacing: 2.0,

@@ -623,6 +623,9 @@ What it does:
 - "Lay it on its best side": the part is turned onto the side where the
   least hangs in the air and the most lies on the bed, when that is
   clearly better than how it lies;
+- supports as trees on request: a thin plate under what hangs, on
+  trunks that lean together as they go down, grow thicker and keep off
+  the part; about half the plastic of a block under everything;
 - a raft on request: throwaway layers under the part, a little wider,
   with a tenth of a mm of air so the part comes off;
 - a skirt (with more loops around a small part, until the plastic
@@ -632,12 +635,11 @@ What it does:
   is no profile, or when it cannot be read: the file then says so in its
   first line).
 
-What it does not do yet: tree supports,
-more than one material, short ways round instead of across the part. It has not
+What it does not do yet: more than one material, short ways round instead of across the part. It has not
 been proven on a real print yet, so PrusaSlicer stays the standard.
 
 From a terminal, with your printer profile: `gcode-cad --slice part.stl
-part.gcode [20%] [supports] [raft] [best-side] [smooth] [fine] [lines|squares|triangles|gyroid|cubes]`.
+part.gcode [20%] [supports|trees] [raft] [best-side] [smooth] [fine] [lines|squares|triangles|gyroid|cubes]`.
 
 Two tools to judge what it makes, both in `crates/gc-slice/examples`:
 
