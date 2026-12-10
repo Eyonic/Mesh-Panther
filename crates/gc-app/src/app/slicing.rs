@@ -37,6 +37,10 @@ pub struct SliceSettings {
     pub scarf: bool,
     /// Its own slicer gives the outside a rough skin.
     pub fuzzy: bool,
+    /// Its own slicer makes holes this many mm wider all round.
+    pub hole_grow: f32,
+    /// Its own slicer prints this many of the part side by side.
+    pub copies: u32,
 }
 
 impl Default for SliceSettings {
@@ -57,6 +61,8 @@ impl Default for SliceSettings {
             under_roofs: false,
             scarf: false,
             fuzzy: false,
+            hole_grow: 0.0,
+            copies: 1,
         }
     }
 }
@@ -208,6 +214,8 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         under_roofs: matches!(profile_value(ini, "fill_pattern"), Some("supportcubic") | Some("lightning")),
         scarf: false,
         fuzzy: matches!(profile_value(ini, "fuzzy_skin"), Some("external") | Some("all")),
+        hole_grow: 0.0,
+        copies: 1,
     }
 }
 
@@ -309,6 +317,7 @@ pub fn slice_own(stl: &[u8], out: &Path, s: SliceSettings, bed: Bed, tail: &str)
 /// one setting changing step by step.
 fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSettings, bed: Bed, tail: &str, tune: Option<gc_slice::Tune>) -> Result<PathBuf, String> {
     let (triangles, turned) = if s.best_side { gc_slice::best_side_down(&triangles) } else { (triangles, false) };
+    let triangles = if s.copies > 1 { side_by_side(&triangles, s.copies.min(100) as usize, bed)? } else { triangles };
     // A part bigger than the bed is not sliced: it would be printed off
     // the edge.
     let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
@@ -345,6 +354,8 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
             [(s.pattern as usize).min(5)],
         infill_thins: s.under_roofs,
         scarf: s.scarf,
+        hole_grow: s.hole_grow.clamp(0.0, 1.0) as f64,
+        outer_first: profile_value(&ini, "external_perimeters_first") == Some("1"),
         fuzzy: if s.fuzzy { number("fuzzy_skin_thickness", 0.3).clamp(0.05, 1.0) } else { 0.0 },
         fuzzy_step: number("fuzzy_skin_point_dist", 0.8).clamp(0.2, 5.0),
         wipe: profile_value(&ini, "wipe") == Some("1"),
@@ -459,9 +470,13 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "light-inside" => s.under_roofs = true,
             "slanted-seam" => s.scarf = true,
             "rough" => s.fuzzy = true,
+            copies if copies.strip_prefix('x').is_some_and(|n| n.parse::<u32>().is_ok_and(|n| (1..=100).contains(&n))) => s.copies = copies[1..].parse().unwrap_or(1),
+            holes if holes.strip_prefix("holes+").is_some_and(|n| n.parse::<f32>().is_ok_and(|n| (0.0..=1.0).contains(&n))) => {
+                s.hole_grow = holes[6..].parse().unwrap_or(0.0)
+            }
             other => match other.strip_suffix('%').and_then(|n| n.parse::<f32>().ok()) {
                 Some(infill) => s.infill = infill.clamp(0.0, 100.0),
-                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, light-inside, slanted-seam, rough, or an infill like 20%")),
+                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, light-inside, slanted-seam, rough, x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
             },
         }
     }
@@ -487,6 +502,42 @@ fn bed_of(ini: &str) -> Bed {
         bed.height = high;
     }
     bed
+}
+
+/// So many of a part in rows on the bed, 6 mm apart: as square a block
+/// as fits.
+fn side_by_side(triangles: &[gc_slice::Triangle], copies: usize, bed: Bed) -> Result<Vec<gc_slice::Triangle>, String> {
+    const GAP: f32 = 6.0;
+    let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+    for p in triangles.iter().flatten() {
+        for a in 0..2 {
+            lo[a] = lo[a].min(p[a]);
+            hi[a] = hi[a].max(p[a]);
+        }
+    }
+    let (wide, deep) = (hi[0] - lo[0], hi[1] - lo[1]);
+    let (room_x, room_y) = (bed.max[0] - bed.min[0], bed.max[1] - bed.min[1]);
+    let fits = |across: usize| {
+        let rows = copies.div_ceil(across);
+        across as f32 * (wide + GAP) - GAP <= room_x && rows as f32 * (deep + GAP) - GAP <= room_y
+    };
+    // (The squarest block first: as many across as rows, then others.)
+    let square = (copies as f32 * (deep + GAP) / (wide + GAP)).sqrt().round().max(1.0) as usize;
+    let Some(across) = (0..copies).flat_map(|d| [square + d, square.saturating_sub(d)]).find(|&n| (1..=copies).contains(&n) && fits(n)) else {
+        let most = (1..copies).rev().find(|&n| {
+            (1..=n).any(|across| across as f32 * (wide + GAP) - GAP <= room_x && n.div_ceil(across) as f32 * (deep + GAP) - GAP <= room_y)
+        });
+        return Err(match most {
+            Some(most) => format!("{copies} of this part do not fit on the bed side by side; {most} do."),
+            None => "Not even two of this part fit on the bed side by side.".to_string(),
+        });
+    };
+    Ok((0..copies)
+        .flat_map(|n| {
+            let (dx, dy) = ((n % across) as f32 * (wide + GAP), (n / across) as f32 * (deep + GAP));
+            triangles.iter().map(move |t| t.map(|p| [p[0] + dx, p[1] + dy, p[2]]))
+        })
+        .collect())
 }
 
 /// A tuning print for the printer of the profile on this computer:
@@ -670,6 +721,14 @@ pub fn settings_ui(
         ui.checkbox(&mut s.scarf, "Slanted seam").on_hover_text(
             "The outer wall of every layer begins thin and low and ends thinning out over its own beginning, so the seam is a long overlap and no bump or groove. New and not yet proven on a real print.",
         );
+        ui.horizontal(|ui| {
+            ui.label("Copies");
+            ui.add(egui::DragValue::new(&mut s.copies).speed(0.1).range(1..=100)).on_hover_text("So many of the part side by side on the bed, in one print.");
+            ui.label("Holes wider by");
+            ui.add(egui::DragValue::new(&mut s.hole_grow).speed(0.005).range(0.0..=1.0).suffix(" mm")).on_hover_text(
+                "Printed holes come out a little smaller than drawn. This makes every hole and opening inside the part that much wider all round, so a screw or a shaft fits. 0.1 mm is a usual value; a tuning print with a hole tells you yours.",
+            );
+        });
         ui.checkbox(&mut s.fuzzy, "Rough skin").on_hover_text(
             "The outside wall wobbles in and out a little (fuzzy skin): it hides the layer lines and gives grip. Holes and the first layer stay smooth, so the part still fits and sticks.",
         );

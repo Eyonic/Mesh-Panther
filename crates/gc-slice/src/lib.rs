@@ -159,6 +159,13 @@ pub struct Settings {
     pub picture: bool,
     /// How far the print is, told to the printer at every layer (M73).
     pub progress: bool,
+    /// Holes (and every other opening inside the part) are made this
+    /// much wider all round, in mm: printed holes come out a little
+    /// small, and a screw or a shaft has to fit.
+    pub hole_grow: f64,
+    /// The wall that shows is printed before the ones inside it: truer
+    /// to size, but worse on overhangs.
+    pub outer_first: bool,
     /// A print for tuning the printer: one setting changes step by step
     /// as the print rises.
     pub tune: Option<Tune>,
@@ -232,6 +239,8 @@ impl Default for Settings {
             flow: 1.0,
             picture: false,
             progress: false,
+            hole_grow: 0.0,
+            outer_first: false,
             tune: None,
             centre: [110.0, 110.0],
             start: String::new(),

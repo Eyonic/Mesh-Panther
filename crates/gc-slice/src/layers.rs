@@ -305,6 +305,20 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
     // (Triangles sorted by where they begin, so a layer only looks at
     // those near it.)
     let mut outlines: Vec<Shapes> = heights.iter().map(|(z, h)| cut(&placed, (z - h / 2.0) as f32)).collect();
+    if s.hole_grow > 0.0 {
+        for outline in &mut outlines {
+            // (Each hole as a shape of its own, grown, and taken out again.)
+            let holes: Shapes = outline
+                .iter()
+                .flat_map(|shape| shape.iter().skip(1))
+                .map(|hole| vec![hole.iter().rev().copied().collect::<Vec<P>>()])
+                .collect();
+            if !holes.is_empty() {
+                let wider = grown(&holes.simplify_shape(FillRule::NonZero), s.hole_grow.min(1.0));
+                *outline = without(outline, &wider);
+            }
+        }
+    }
     if s.first_shrink > 0.0 {
         if let Some(first) = outlines.first_mut() {
             let smaller = grown(first, -s.first_shrink.min(0.5));
@@ -468,7 +482,8 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             // (On from the back corner of this one: where its walls begin.)
             last_at = island[0][0].iter().copied().max_by(|a, b| (a[1], a[0]).partial_cmp(&(b[1], b[0])).unwrap());
             // Walls, the inner ones first and the one that shows last.
-            for k in (0..s.walls).rev() {
+            let order: Vec<usize> = if s.outer_first { (0..s.walls).collect() } else { (0..s.walls).rev().collect() };
+            for k in order {
                 let kind = if k == 0 { Kind::OuterWall } else { Kind::Wall };
                 // (Only where there is room for the line on both sides of a strip:
                 // two lines on top of each other are worse than none.)
@@ -666,9 +681,10 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         }
         // A patch that shows from above is filled in turn, from one side
         // to the other; the rest any way that is quickest.
+        // (The underside on the bed shows too.)
         let (shows, hidden): (Shapes, Shapes) = broad.into_iter().partition(|patch| {
             let patch = vec![patch.clone()];
-            outlines.get(i + 1).is_none_or(|above| area(&without(&patch, above)) > area(&patch) * 0.3)
+            i == 0 || outlines.get(i + 1).is_none_or(|above| area(&without(&patch, above)) > area(&patch) * 0.3)
         });
         for points in fill::lines(&hidden, sp, angle) {
             fills.push(Path { kind: Kind::Solid, points, closed: false, slow: Vec::new(), width: 0.0 });

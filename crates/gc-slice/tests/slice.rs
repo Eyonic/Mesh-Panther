@@ -796,3 +796,48 @@ fn a_tuning_print_changes_one_setting_step_by_step_as_it_rises() {
     }
     assert!((most - 5.0).abs() < 1e-6 && (pulled - 5.0).abs() < 1e-6, "{most} at most, {pulled} at the end");
 }
+
+#[test]
+fn holes_are_made_wider_on_request_and_the_outside_stays() {
+    // A block with a square hole through it.
+    let mut part: Vec<Triangle> = Vec::new();
+    for (lo, hi) in [([0.0, 0.0], [30.0, 10.0]), ([0.0, 20.0], [30.0, 30.0]), ([0.0, 10.0], [10.0, 20.0]), ([20.0, 10.0], [30.0, 20.0])] {
+        part.extend(block([lo[0], lo[1], 0.0], [hi[0], hi[1], 3.0]));
+    }
+    let base = Settings { skirt: false, ..Settings::default() };
+    let reach = |settings: &Settings| {
+        let sliced = slice(&part, settings).unwrap();
+        let wall = printed(layer_of(&sliced.gcode, 5), "External perimeter");
+        // Along the row through the middle: the wall of the hole nearest
+        // the middle, and the outside furthest from it.
+        let xs: Vec<f64> = wall.iter().filter(|(a, b)| (a[1] - 110.0) * (b[1] - 110.0) <= 0.0 && (a[0] - b[0]).abs() < 1e-6).map(|(a, _)| a[0]).collect();
+        let hole = xs.iter().map(|x| (x - 110.0).abs()).fold(f64::MAX, f64::min);
+        let outside = xs.iter().map(|x| (x - 110.0).abs()).fold(0.0, f64::max);
+        (hole, outside)
+    };
+    let (plain, wider) = (reach(&base), reach(&Settings { hole_grow: 0.15, ..base.clone() }));
+    assert!((plain.0 - 5.22).abs() < 0.01 && (plain.1 - 14.78).abs() < 0.01, "{plain:?}");
+    assert!((wider.0 - 5.37).abs() < 0.01 && (wider.1 - 14.78).abs() < 0.01, "{wider:?}");
+}
+
+#[test]
+fn the_wall_that_shows_goes_first_on_request_and_the_underside_is_filled_in_turn() {
+    let part = block([0.0; 3], [30.0, 30.0, 3.0]);
+    let base = Settings { skirt: false, ..Settings::default() };
+    let order = |settings: &Settings| {
+        let sliced = slice(&part, settings).unwrap();
+        let layer = layer_of(&sliced.gcode, 5);
+        layer.find(";TYPE:External perimeter").unwrap() < layer.find(";TYPE:Perimeter").unwrap()
+    };
+    assert!(!order(&base) && order(&Settings { outer_first: true, ..base.clone() }));
+    // The first layer: its lines one after the other from one side to the
+    // other, each beside the last.
+    let sliced = slice(&part, &base).unwrap();
+    let lines: Vec<f64> = printed(layer_of(&sliced.gcode, 0), "Solid infill")
+        .iter()
+        .filter(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]) > 3.0)
+        .map(|(a, b)| (a[0] + b[0] - a[1] - b[1]) / 2.0)
+        .collect();
+    assert!(lines.len() > 50, "{} lines", lines.len());
+    assert!(lines.windows(2).all(|w| w[1] > w[0]) || lines.windows(2).all(|w| w[1] < w[0]), "not in turn");
+}

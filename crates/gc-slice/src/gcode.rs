@@ -256,6 +256,8 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                     Kind::Wall => "Perimeter",
                     Kind::OuterWall => "External perimeter",
                     Kind::Solid => "Solid infill",
+                    // (On the bed it is the underside that shows.)
+                    Kind::Top if n == 0 => "Solid infill",
                     Kind::Top => "Top solid infill",
                     Kind::Infill => "Internal infill",
                     Kind::Bridge => "Bridge infill",

@@ -621,6 +621,12 @@ What it does:
 - from your profile too: the nozzle wipes back over the line while the
   plastic is pulled back, the fan (how hard, from which layer), a
   hotter or colder first layer, and how much plastic a bridge gets;
+- "Copies": so many of the part side by side in one print, as square a
+  block as fits the bed (it says how many fit when it is too many);
+- "Holes wider by": every hole and opening inside the part that much
+  wider all round, so a screw or a shaft fits; the outside stays;
+- the underside on the bed is filled from one side to the other like
+  the top, and the outer wall goes first when your profile says so;
 - the same part gives the very same file every time;
 - how long the print takes is worked out with the speeding up and
   slowing down of your profile counted (within a few percent of what
@@ -669,7 +675,7 @@ What it does not do yet: more than one material, short ways round instead of acr
 been proven on a real print yet, so PrusaSlicer stays the standard.
 
 From a terminal, with your printer profile: `gcode-cad --slice part.stl
-part.gcode [20%] [supports|trees] [raft] [best-side] [smooth] [fine] [lines|squares|triangles|gyroid|cubes|honeycomb] [light-inside] [slanted-seam] [rough]`.
+part.gcode [20%] [supports|trees] [raft] [best-side] [smooth] [fine] [lines|squares|triangles|gyroid|cubes|honeycomb] [light-inside] [slanted-seam] [rough] [x3] [holes+0.1]`.
 
 Two tools to judge what it makes, both in `crates/gc-slice/examples`:
 
