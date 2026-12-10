@@ -56,6 +56,12 @@ pub struct Settings {
     /// inside. As strong as full infill where the load is, for less
     /// plastic.
     pub infill_adaptive: bool,
+    /// Infill only where it holds a roof up: all of it right under the
+    /// roof, and going down ever less of it, in towards the walls like a
+    /// vault, each layer resting on the one below. Deeper than that the
+    /// part is hollow. The least plastic of all; not for parts that must
+    /// take a load.
+    pub infill_vault: bool,
     /// The wall that shows begins and ends on a slope, so its seam is a
     /// long thin overlap and no bump.
     pub scarf: bool,
@@ -265,6 +271,7 @@ impl Default for Settings {
             pattern: Pattern::Lines,
             infill_thins: false,
             infill_adaptive: false,
+            infill_vault: false,
             scarf: false,
             skirt: true,
             skirt_distance: 6.0,

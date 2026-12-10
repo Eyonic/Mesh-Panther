@@ -497,6 +497,57 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
     let shield = if s.draft_shield { outlines.iter().chain(&supports).fold(Shapes::new(), |all, o| either(&all, o)) } else { Shapes::new() };
     let mut layers = Vec::with_capacity(n);
     let mut last_at: Option<P> = None;
+    // A vault: what of each layer is left hollow. It begins as a slit
+    // under the middle of a roof and widens by a layer's height with
+    // every layer down, so the infill that is left leans out from the
+    // walls no steeper than 45 degrees and always rests on the layer
+    // below.
+    let mut hollow: Vec<Shapes> = vec![Shapes::new(); outlines.len()];
+    if s.infill_vault && s.infill > 0.5 && !s.vase && outlines.len() > 2 {
+        let count = outlines.len();
+        let (roof, floor) = (
+            if s.top > 0 { (s.top as f64 * s.layer).max(s.top_thick) } else { 0.0 },
+            if s.bottom > 0 { (s.bottom as f64 * s.layer).max(s.bottom_thick) } else { 0.0 },
+        );
+        // (What of a layer is open inside, as worked out again below.)
+        let open_of = |i: usize| -> Shapes {
+            let z = heights[i].0;
+            if z - heights[0].0 < floor - 1e-6 || heights[count - 1].0 - z < roof - 1e-6 {
+                return Shapes::new();
+            }
+            let mut open = inner[i].clone();
+            for j in 0..count {
+                let near = if j < i { z - heights[j].0 <= floor + 1e-6 } else { heights[j].0 - z <= roof + 1e-6 };
+                if j != i && near {
+                    open = both(&open, &covers[j]);
+                }
+            }
+            open
+        };
+        let mut above = open_of(count - 1);
+        for i in (0..count - 1).rev() {
+            let open = open_of(i);
+            let mut now = both(&grown(&hollow[i + 1], heights[i + 1].1), &open);
+            // Under a roof that begins here: a slit down its middle.
+            for shape in opened(&without(&open, &above), w * 2.0) {
+                let patch = vec![shape];
+                let (mut lo, mut hi) = (0.0f64, 200.0f64);
+                for _ in 0..14 {
+                    let mid = (lo + hi) / 2.0;
+                    if grown(&patch, -mid).is_empty() {
+                        hi = mid;
+                    } else {
+                        lo = mid;
+                    }
+                }
+                if lo > 3.0 {
+                    now = either(&now, &both(&grown(&patch, -(lo - 0.4)), &open));
+                }
+            }
+            hollow[i] = now;
+            above = open;
+        }
+    }
     let mut open_below = Shapes::new();
     for i in 0..n {
         let mut paths = Vec::new();
@@ -879,6 +930,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                     }
                     vec![(dense.clone(), room), (without(&half, &dense), room * 2.0), (without(&open, &either(&half, &dense)), room * 4.0)]
                 }
+                _ if !hollow[i].is_empty() => vec![(without(&open, &grown(&hollow[i], w * 0.75)), room)],
                 _ => vec![(open.clone(), room)],
             };
             let runs: Vec<Vec<P>> = if zones.len() == 1 {
@@ -907,6 +959,16 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             for points in runs {
                 fills.push(Path { kind: Kind::Infill, points, closed: false, slow: Vec::new(), width: 0.0 });
             }
+            // The rim of a vault: a line round the hollow, on which the
+            // rim of the next layer rests and the lines end.
+            if !hollow[i].is_empty() {
+                let rims: Vec<Vec<P>> = grown(&hollow[i], w * 0.5).into_iter().flatten().filter(|c| c.len() > 2).map(|c| c.iter().copied().chain([c[0]]).collect()).collect();
+                for points in fill::clipped(rims, &grown(&open, -w * 0.25)) {
+                    if points.windows(2).map(|l| dist(l[0], l[1])).sum::<f64>() > w * 2.0 {
+                        fills.push(Path { kind: Kind::Infill, points, closed: false, slow: Vec::new(), width: 0.0 });
+                    }
+                }
+            }
         }
         // Of each island its walls, then what fills it, before the next.
         for (island, mine) in by_island {
@@ -933,7 +995,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             }
         }
         let inside = if s.avoid_crossing { grown(&outlines[i], -w * 0.3) } else { Shapes::new() };
-        layers.push(Layer { z: heights[i].0, height: heights[i].1, paths, spiral: false, inside, rooms: if under_roof.is_empty() { Shapes::new() } else { inner[i].clone() } });
+        layers.push(Layer { z: heights[i].0, height: heights[i].1, paths, spiral: false, inside, rooms: if under_roof.is_empty() && hollow[i].is_empty() { Shapes::new() } else { inner[i].clone() } });
     }
     if s.raft_layers > 0 && !foot.is_empty() {
         // The raft: a close first layer that sticks, open layers on it,

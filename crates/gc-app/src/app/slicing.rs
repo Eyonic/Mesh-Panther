@@ -36,6 +36,8 @@ pub struct SliceSettings {
     pub adaptive: bool,
     /// Its own slicer puts less infill deep inside the part.
     pub under_roofs: bool,
+    /// Its own slicer puts infill only where it holds a roof up.
+    pub vault: bool,
     /// Its own slicer makes the seam a slanted overlap.
     pub scarf: bool,
     /// Its own slicer gives the outside a rough skin.
@@ -92,6 +94,7 @@ impl Default for SliceSettings {
             trees: false,
             adaptive: false,
             under_roofs: false,
+            vault: false,
             scarf: false,
             fuzzy: false,
             hole_grow: 0.0,
@@ -258,7 +261,8 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         best_side: false,
         trees: matches!(profile_value(ini, "support_material_style"), Some("organic") | Some("tree")),
         adaptive: profile_value(ini, "fill_pattern") == Some("adaptivecubic"),
-        under_roofs: matches!(profile_value(ini, "fill_pattern"), Some("supportcubic") | Some("lightning")),
+        under_roofs: profile_value(ini, "fill_pattern") == Some("supportcubic"),
+        vault: profile_value(ini, "fill_pattern") == Some("lightning"),
         scarf: false,
         fuzzy: matches!(profile_value(ini, "fuzzy_skin"), Some("external") | Some("all")),
         hole_grow: tuned("hole_grow").clamp(0.0, 1.0) as f32,
@@ -449,8 +453,9 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         lift: number("retract_lift", 0.0).clamp(0.0, 5.0),
         set_accel: number("default_acceleration", 0.0) > 0.0,
         bridge_accel: number("bridge_acceleration", 0.0).clamp(0.0, 50000.0),
-        infill_thins: s.under_roofs,
-        infill_adaptive: s.adaptive,
+        infill_thins: s.under_roofs && !s.vault,
+        infill_adaptive: s.adaptive && !s.vault,
+        infill_vault: s.vault,
         scarf: s.scarf,
         hole_grow: s.hole_grow.clamp(0.0, 1.0) as f64,
         outer_first: profile_value(&ini, "external_perimeters_first") == Some("1"),
@@ -625,6 +630,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "sandwich" => s.sandwich = true,
             "inside-travel" => s.inside_travel = true,
             "light-inside" => s.under_roofs = true,
+            "roof-only" => s.vault = true,
             "adaptive" => s.adaptive = true,
             "slanted-seam" => s.scarf = true,
             "rough" => s.fuzzy = true,
@@ -644,7 +650,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             }
             other => match other.strip_suffix('%').and_then(|n| n.parse::<f32>().ok()) {
                 Some(infill) => s.infill = infill.clamp(0.0, 100.0),
-                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, vase, ears, polyholes, one-top-wall, seam-back, seam-front, seam-left, seam-right, seam-nearest, seam-scattered, sandwich, inside-travel, light-inside, adaptive, slanted-seam, rough, three-ways, four-ways, mirror, on-front, on-back, on-left, on-right, upside-down, size150 (percent), turn90 (degrees), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
+                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, vase, ears, polyholes, one-top-wall, seam-back, seam-front, seam-left, seam-right, seam-nearest, seam-scattered, sandwich, inside-travel, light-inside, roof-only, adaptive, slanted-seam, rough, three-ways, four-ways, mirror, on-front, on-back, on-left, on-right, upside-down, size150 (percent), turn90 (degrees), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
             },
         }
     }
@@ -1004,8 +1010,8 @@ pub fn settings_ui(
             });
             ui.horizontal(|ui| {
                 ui.label("Infill density");
-                let mut mode = if s.adaptive { 2 } else if s.under_roofs { 1 } else { 0 };
-                const MODES: [&str; 3] = ["Even everywhere", "Less deep inside", "Adaptive: dense near every surface"];
+                let mut mode = if s.vault { 3 } else if s.adaptive { 2 } else if s.under_roofs { 1 } else { 0 };
+                const MODES: [&str; 4] = ["Even everywhere", "Less deep inside", "Adaptive: dense near every surface", "Only what holds the top up"];
                 egui::ComboBox::from_id_salt("own-infill-density")
                     .selected_text(MODES[mode])
                     .show_ui(ui, |ui| {
@@ -1015,9 +1021,9 @@ pub fn settings_ui(
                     })
                     .response
                     .on_hover_text(
-                        "Less deep inside: all of the infill only in the few mm under a top, where the top rests on it; under that half, deeper down a quarter. Saves the most plastic and time.\n\nAdaptive: all of the infill also along the walls and above a floor, and less only deep inside. Nearly as strong as even infill, for less plastic.\n\nBoth work with lines, squares, triangles and cubes; every line that stays lies right over one below.",
+                        "Less deep inside: all of the infill only in the few mm under a top, where the top rests on it; under that half, deeper down a quarter. Saves the most plastic and time.\n\nAdaptive: all of the infill also along the walls and above a floor, and less only deep inside. Nearly as strong as even infill, for less plastic.\n\nBoth work with lines, squares, triangles and cubes; every line that stays lies right over one below.\n\nOnly what holds the top up: all of the infill right under a top, and going down ever less of it, leaning in to the walls like a vault; deeper down the part is hollow. The least plastic of all (lightning infill), for parts that only have to look right, not carry a load.",
                     );
-                (s.under_roofs, s.adaptive) = (mode == 1, mode == 2);
+                (s.under_roofs, s.adaptive, s.vault) = (mode == 1, mode == 2, mode == 3);
             });
             ui.horizontal(|ui| {
                 ui.label("Fill runs");

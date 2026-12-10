@@ -1276,3 +1276,39 @@ fn prism(outline: &[[f64; 2]], high: f64) -> Vec<Triangle> {
     }
     part
 }
+
+#[test]
+fn a_vault_of_infill_holds_the_roof_and_rests_on_the_layer_below() {
+    let part = block([0.0; 3], [40.0, 40.0, 30.0]);
+    let base = Settings { skirt: false, pattern: gc_slice::Pattern::Lines, ..Settings::default() };
+    let (even, vault) = (slice(&part, &base).unwrap(), slice(&part, &Settings { infill_vault: true, ..base }).unwrap());
+    assert!(vault.filament_mm < even.filament_mm * 0.9, "{} of {}", vault.filament_mm, even.filament_mm);
+    let long = |text: &str| printed(text, "Internal infill").iter().map(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1])).sum::<f64>();
+    let layers = 150;
+    // Right under the roof all of the infill; halfway down far less; near
+    // the bed none.
+    let full = long(layer_of(&even.gcode, 100));
+    assert!(long(layer_of(&vault.gcode, layers - 7)) > full * 0.9);
+    let half = long(layer_of(&vault.gcode, layers - 7 - 70));
+    assert!(half > full * 0.2 && half < full * 0.8, "{half} of {full}");
+    assert!(long(layer_of(&vault.gcode, 9)) < 1.0, "{}", long(layer_of(&vault.gcode, 9)));
+    // Every end of an infill line lies within a layer's height (and a
+    // little) of an infill line or the wall's inside of the layer below.
+    for layer in [layers - 10, layers - 30, layers - 60] {
+        let below = printed(layer_of(&vault.gcode, layer - 1), "Internal infill");
+        for (a, b) in printed(layer_of(&vault.gcode, layer), "Internal infill") {
+            for p in [a, b] {
+                let wall = [p[0] - 90.0, 130.0 - p[0], p[1] - 90.0, 130.0 - p[1]].into_iter().fold(f64::MAX, f64::min);
+                let near = below
+                    .iter()
+                    .map(|(c, d)| {
+                        let (u, v) = ([d[0] - c[0], d[1] - c[1]], [p[0] - c[0], p[1] - c[1]]);
+                        let t = ((u[0] * v[0] + u[1] * v[1]) / (u[0] * u[0] + u[1] * u[1]).max(1e-12)).clamp(0.0, 1.0);
+                        (v[0] - t * u[0]).hypot(v[1] - t * u[1])
+                    })
+                    .fold(f64::MAX, f64::min);
+                assert!(near < 0.75 || wall < 1.6, "layer {layer}: {p:?} is {near} from the infill below");
+            }
+        }
+    }
+}
