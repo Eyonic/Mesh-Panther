@@ -68,9 +68,7 @@ line the nozzle will lay, coloured by what it is.
 
 ![The bottom of the Raspberry Pi case, sliced](docs/img/pi-case-sliced.png)
 
-## The viewer and editor
 
-![The editor](docs/img/editor.png)
 
 ## Read more
 
