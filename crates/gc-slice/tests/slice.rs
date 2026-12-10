@@ -2535,7 +2535,17 @@ fn a_solid_of_its_own_can_be_taken_out_of_the_part() {
     // Below the hole as it was; in it, the wall round the hole more (40 mm and its own width).
     assert!((walls(&text, 5) - walls(&plain, 5)).abs() < 1.0);
     assert!((walls(&text, 20) - walls(&plain, 20) - 41.5).abs() < 2.0, "{} {}", walls(&text, 20), walls(&plain, 20));
-    // And less plastic in all.
-    let used = |text: &str| -> f64 { text.lines().find_map(|l| l.strip_prefix("; filament used [mm] = ")).unwrap().parse().unwrap() };
-    assert!(used(&text) < used(&plain) * 0.97);
+    // And nothing is printed in the hole itself.
+    let mid = Settings::default().centre;
+    let inside = |text: &str| -> usize {
+        layer_of(text, 20)
+            .lines()
+            .filter(|l| l.starts_with("G1 X") && l.contains(" E"))
+            .filter(|l| {
+                let get = |c: char| l.split_whitespace().find_map(|w| w.strip_prefix(c)).and_then(|v| v.parse::<f64>().ok()).unwrap();
+                (get('X') - mid[0]).abs() < 4.0 && (get('Y') - mid[1]).abs() < 4.0
+            })
+            .count()
+    };
+    assert_eq!(inside(&text), 0);
 }
