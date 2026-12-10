@@ -1,8 +1,46 @@
-# gcode-cad
+# Mesh-Panther
 
-A Rust desktop app for 3D printing: design a part, see and edit its
-G-code, send it to a Klipper printer. The plan is in
-[docs/design.md](docs/design.md) and [docs/features.md](docs/features.md).
+**From an idea to a part on the printer, in one program, written in
+Rust from the first line to the last.**
+
+Most 3D printing takes three programs: one to draw the part, one to
+slice it, one to talk to the printer. Mesh-Panther is all three. Draw a
+part with real sizes and formulas, or take a photo of the thing you want
+and trace it into a blueprint. Slice it with a slicer that lives inside
+the program, look at every single move the nozzle will make, change what
+you do not like, and send it to a Klipper printer.
+
+- **A CAD program that speaks plainly.** Steps from top to bottom,
+  drawings with sizes you can name, bumps, pockets, rounded edges. No
+  jargon in the buttons.
+- **A slicer of its own.** Walls, seven infill shapes, tree supports,
+  a vault of infill that only holds the roof up, slanted seams, rough
+  skin, vase mode, holes that fit, parts cut in two with pin holes to
+  glue them. No C or C++ underneath: every line that decides where the
+  nozzle goes is in this repository.
+- **A G-code viewer and editor.** Opens files of any slicer, five
+  million moves without stuttering, colours by speed, flow or time, and
+  edits you can undo.
+- **Tuning prints that remember.** Nine small test prints for
+  temperature, flow, pressure advance and more; the value that came out
+  best is kept for every print after it.
+- **One file.** The G-code carries the design inside it. Open the print
+  and the part you drew is there again.
+
+It is a work in progress and honest about it: the built-in slicer is
+checked against PrusaSlicer on dozens of models and by its own tests,
+but it is new and still has to earn its place on a real printer.
+PrusaSlicer can be used instead with one tick. Linux desktop only.
+
+The program itself is called `gcode-cad` (that is the command you run).
+The plan is in [docs/design.md](docs/design.md) and
+[docs/features.md](docs/features.md).
+
+If it saves you a failed print, a coffee is welcome:
+
+<a href="https://www.buymeacoffee.com/Eyonic" target="_blank">
+  <img src="https://www.buymeacoffee.com/assets/img/custom_images/orange_img.png" alt="Buy Me A Coffee" height="41" width="174">
+</a>
 
 ![The editor](docs/img/editor.png)
 
