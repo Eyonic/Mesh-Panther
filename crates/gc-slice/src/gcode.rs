@@ -786,7 +786,15 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
             // over that stretch again, thinning out, so the two ends lie
             // over each other as two wedges.
             let round: f64 = points.windows(2).map(|w| away(w[0], w[1])).sum();
-            if s.scarf && n > 0 && kind == Kind::OuterWall && path.closed && round > 12.0 && slow.iter().all(|&k| k == 0) && more.iter().all(|&m| m == 0.0) {
+            // (Not in a sharp corner, when asked: there a plain seam is
+            // hidden, and a slanted one would show.)
+            let in_corner = s.scarf_not_sharper > 0.0 && points.len() > 3 && {
+                let (here, before, after) = (points[0], points[points.len() - 2], points[1]);
+                let (u, v) = ([before[0] - here[0], before[1] - here[1]], [after[0] - here[0], after[1] - here[1]]);
+                let angle = (u[0] * v[1] - u[1] * v[0]).atan2(u[0] * v[0] + u[1] * v[1]).abs().to_degrees();
+                angle < s.scarf_not_sharper.min(179.0)
+            };
+            if s.scarf && !in_corner && n > 0 && kind == Kind::OuterWall && path.closed && round > 12.0 && slow.iter().all(|&k| k == 0) && more.iter().all(|&m| m == 0.0) {
                 flow_before = None;
                 const LOW: f64 = 0.2;
                 let ramp = 12.0f64.min(round / 3.0);

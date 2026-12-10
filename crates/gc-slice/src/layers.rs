@@ -295,6 +295,21 @@ pub fn heights_of(placed: &[Triangle], s: &Settings) -> Vec<(f64, f64)> {
             }
         }
     }
+    // Exactly as tall as drawn: what the top is off is spread over the
+    // last layers, each changing by no more than a seventh.
+    if s.exact_height && heights.len() > 2 {
+        let off = tall - heights[heights.len() - 1].0;
+        if off.abs() > 0.004 {
+            let count = ((off.abs() / (s.layer * 0.15)).ceil() as usize).clamp(1, heights.len() - 1);
+            let first = heights.len() - count;
+            let mut top = heights[first - 1].0;
+            for layer in &mut heights[first..] {
+                layer.1 = (layer.1 + off / count as f64).clamp(0.04, (s.nozzle_hole * 0.8).max(layer.1));
+                top += layer.1;
+                layer.0 = top;
+            }
+        }
+    }
     heights
 }
 
@@ -1557,7 +1572,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                 }
             }
         }
-        layers.push(Layer { z: heights[i].0, height: heights[i].1, paths, spiral: false, inside, rooms: if under_roof.is_empty() && hollow[i].is_empty() { Shapes::new() } else { inner[i].clone() },
+        layers.push(Layer { z: heights[i].0, height: heights[i].1, paths, spiral: false, inside, rooms: if under_roof.is_empty() && hollow[i].is_empty() && !s.infill_no_retract { Shapes::new() } else { inner[i].clone() },
             // (Where a seam was asked for: the round of each such spot at this height.)
             seams: s
                 .spots

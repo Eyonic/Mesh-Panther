@@ -2913,3 +2913,57 @@ fn a_brim_inside_holes_a_wider_raft_and_pulling_back_at_every_layer() {
     let back = text.lines().filter(|l| l.starts_with("G1 E") && !l.starts_with("G1 E-")).count();
     assert!((back as i64 - asked as i64).abs() <= 1, "{back} {asked}");
 }
+
+#[test]
+fn exactly_as_tall_as_drawn_a_plain_seam_in_a_corner_and_no_pulling_back_inside_the_infill() {
+    // A block of 10.1 mm in layers of 0.2: half a layer off as it comes,
+    // exact when asked, with no layer far from 0.2.
+    let part = block([0.0; 3], [20.0, 20.0, 10.1]);
+    let base = Settings { skirt: false, ..Settings::default() };
+    let tops = |s: &Settings| -> Vec<f64> { slice(&part, s).unwrap().gcode.lines().filter_map(|l| l.strip_prefix(";Z:")).map(|z| z.parse::<f64>().unwrap()).collect() };
+    let (plain, exact) = (tops(&base), tops(&Settings { exact_height: true, ..base.clone() }));
+    assert!((plain[plain.len() - 1] - 10.1).abs() > 0.05, "{}", plain[plain.len() - 1]);
+    assert!((exact[exact.len() - 1] - 10.1).abs() < 0.0011, "{}", exact[exact.len() - 1]);
+    assert_eq!(plain.len(), exact.len());
+    assert!(exact.windows(2).all(|z| (z[1] - z[0] - 0.2).abs() < 0.035), "{exact:?}");
+    // (A part that is a whole number of layers stays as it is.)
+    let whole = block([0.0; 3], [20.0, 20.0, 10.0]);
+    assert_eq!(slice(&whole, &base).unwrap().gcode, slice(&whole, &Settings { exact_height: true, ..base.clone() }).unwrap().gcode);
+    // A slanted seam is left out where the seam lies in a sharp corner:
+    // a block's seam is in a corner, so nothing changes; round, it is
+    // slanted as asked.
+    let slanted = Settings { scarf: true, ..base.clone() };
+    let plain = slice(&whole, &base).unwrap().gcode;
+    assert_ne!(slice(&whole, &slanted).unwrap().gcode, plain);
+    assert_eq!(slice(&whole, &Settings { scarf_not_sharper: 155.0, ..slanted.clone() }).unwrap().gcode, plain);
+    let mut round = Vec::new();
+    for k in 0..64 {
+        let at = |k: usize, z: f32| { let a = k as f32 / 64.0 * std::f32::consts::TAU; [15.0 * a.cos(), 15.0 * a.sin(), z] };
+        let (a, b) = (k, (k + 1) % 64);
+        round.push([at(a, 0.0), at(b, 0.0), at(b, 4.0)]);
+        round.push([at(a, 0.0), at(b, 4.0), at(a, 4.0)]);
+        round.push([[0.0, 0.0, 0.0], at(b, 0.0), at(a, 0.0)]);
+        round.push([[0.0, 0.0, 4.0], at(a, 4.0), at(b, 4.0)]);
+    }
+    assert_eq!(slice(&round, &slanted).unwrap().gcode, slice(&round, &Settings { scarf_not_sharper: 155.0, ..slanted.clone() }).unwrap().gcode);
+    assert_ne!(slice(&round, &slanted).unwrap().gcode, slice(&round, &base).unwrap().gcode);
+    // With no pulling back inside the infill, a block with open infill
+    // needs it less often, and never more.
+    let mut found = Vec::new();
+    for (name, big) in [
+        ("cross", { let mut p = block([0.0, 20.0, 0.0], [60.0, 40.0, 6.0]); p.extend(block([20.0, 0.0, 0.0], [40.0, 60.0, 6.0])); p }),
+        ("corner", { let mut p = block([0.0, 0.0, 0.0], [60.0, 15.0, 6.0]); p.extend(block([0.0, 0.0, 0.0], [15.0, 60.0, 6.0])); p }),
+        ("tee", { let mut p = block([0.0, 0.0, 0.0], [70.0, 12.0, 6.0]); p.extend(block([29.0, 0.0, 0.0], [41.0, 50.0, 6.0])); p }),
+    ] {
+        for pattern in [Pattern::Grid, Pattern::Triangles, Pattern::Gyroid] {
+            let pulls = |s: &Settings| slice(&big, s).unwrap().gcode.lines().filter(|l| (l.starts_with("G1 ") && l.contains(" E-")) || l.trim() == "G10").count();
+            let sparse = Settings { skirt: false, infill: 15.0, pattern, retract_least: 2.0, ..Settings::default() };
+            let (usual, fewer) = (pulls(&sparse), pulls(&Settings { infill_no_retract: true, ..sparse.clone() }));
+            found.push((name, format!("{pattern:?}"), usual, fewer));
+        }
+    }
+    // Never more often, and with a pattern of many loose pieces (gyroid)
+    // a third less.
+    assert!(found.iter().all(|f| f.3 <= f.2), "{found:?}");
+    assert!(found.iter().filter(|f| f.1 == "Gyroid").all(|f| (f.3 as f64) < f.2 as f64 * 0.7), "{found:?}");
+}

@@ -121,6 +121,9 @@ What it does:
 - infill "Only what holds the top up": a vault leaning in to the walls
   under every top, hollow below it (lightning infill);
 - "One wall on top": no rings of inner walls in the top that shows;
+- "Exactly as tall as drawn": the last few layers are each made a little
+  thinner or thicker, so a part of 10.1 mm comes out 10.1 mm tall and not
+  10.0 or 10.2 (`exact-height` on the command line);
 - "Round holes with flat sides, true to size" (polyholes);
 - "Pads under sharp corners" (mouse ears), and "Outer wall between the
   inner ones" (inner, outer, inner);

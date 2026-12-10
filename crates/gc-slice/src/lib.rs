@@ -106,6 +106,18 @@ pub struct Settings {
     /// The wall that shows begins and ends on a slope, so its seam is a
     /// long thin overlap and no bump.
     pub scarf: bool,
+    /// No slanted seam where the seam lies in a corner sharper than
+    /// this many degrees (180 is straight on; 0: slanted everywhere).
+    /// A corner hides a plain seam better than a slanted one.
+    pub scarf_not_sharper: f64,
+    /// The part comes out exactly as tall as it is drawn: what its
+    /// height is off from a whole number of layers is spread over the
+    /// last few layers.
+    pub exact_height: bool,
+    /// From one line of infill to the next inside the same room, the
+    /// plastic is not pulled back, on every layer (what oozes there is
+    /// inside the part and not seen).
+    pub infill_no_retract: bool,
     pub skirt: bool,
     /// How far the skirt lies from the part, in mm.
     pub skirt_distance: f64,
@@ -534,6 +546,9 @@ impl Default for Settings {
             infill_adaptive: false,
             infill_vault: false,
             scarf: false,
+            scarf_not_sharper: 0.0,
+            exact_height: false,
+            infill_no_retract: false,
             skirt: true,
             skirt_distance: 6.0,
             skirt_layers: 1,
