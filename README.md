@@ -44,17 +44,20 @@ If it saves you a failed print, a coffee is welcome:
 
 ## The CAD
 
-It can start from a photo. Here a photo of a Raspberry Pi is opened in
-the editor and traced: the outline and the parts that stick out become a
-drawing with real sizes, and the drawing becomes a solid.
+It can start from a photo. Here a photo of a Raspberry Pi 3 B+ is opened
+in the editor and "A case for it" is pressed: the program draws the
+bottom of a case round the board, with a post under each of its four
+holes and an opening in the wall for every plug. The sizes come from the
+maker's drawing of the board; the photo lies under the drawing so you can
+see that it fits.
 
-![A photo of a Raspberry Pi traced in the editor](docs/img/pi-photo.png)
+![A case drawn round a photo of a Raspberry Pi](docs/img/pi-photo.png)
 
 *Photo of the board: pololu.com.*
 
-The case for it, bottom and lid, made in the program:
+The lid that closes it, with slots for air and an opening over the pins:
 
-![A Raspberry Pi case, bottom and lid, as designed](docs/img/pi-case.png)
+![The lid of the Raspberry Pi case](docs/img/pi-case.png)
 
 ![The design screen](docs/img/design.png)
 

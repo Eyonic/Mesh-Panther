@@ -382,3 +382,27 @@ right-click: sharp again), or type the roundness in the panel.
 
 ---
 [Back to the front page](../README.md)
+
+## A case for the thing in the photo
+
+Under the photo step there is "A case for it". Set the real size of the
+thing first, then press:
+
+- **Box** and **Its lid**: a plain box with 0.7 mm of room round the
+  thing, 2 mm walls and a lid with a lip that drops in.
+- **Case** and **Its lid** under "It is a Raspberry Pi 3 B+": the same,
+  with a post and a pin under each of the four mounting holes and an
+  opening for every plug (power, HDMI, sound, network, USB, memory card),
+  and a lid with slots for air and an opening over the row of pins. The
+  measurements are the maker's own.
+
+The photo stays under the drawing, moved to where the thing will lie, so
+you can see whether the openings are where the plugs are. Everything is an
+ordinary drawing afterwards: move an opening, add one, change a wall.
+
+Not yet tried with a real board in a printed case: measure before you
+trust it. The place of the memory card slot is the least certain.
+
+From the command line, for a picture or an STL:
+`gcode-cad --screenshot out.png photo.jpg --width 87 --flat --case pi --stl case.stl`
+(`pi`, `pi-lid`, `box`, `box-lid`).

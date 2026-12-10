@@ -417,9 +417,167 @@ pub const NAMES: [&str; 120] = [
     "wave rail",
 ];
 
+/// Something a case is made around: a circuit board, or any flat thing
+/// with plugs at its edges.
+pub struct Board {
+    /// How long and how wide it is, in mm, and how thick the board itself.
+    pub size: [f32; 2],
+    pub thick: f32,
+    /// How far its highest part stands above the board, and how far its
+    /// lowest hangs under it.
+    pub tall: f32,
+    pub under: f32,
+    /// The middles of its mounting holes, from its front left corner.
+    pub holes: Vec<[f32; 2]>,
+    pub ports: Vec<Port>,
+    /// Openings wanted in the lid: lowest corner and highest, in mm.
+    pub lid_openings: Vec<[[f32; 2]; 2]>,
+    /// How round its corners are.
+    pub corner: f32,
+    /// How far its plugs stick out past it: left, front, right, back.
+    pub beyond: [f32; 4],
+}
+
+impl Board {
+    /// The space kept free round the board plus the wall: how far the
+    /// outside of its case is from the board.
+    pub const AROUND: f32 = 2.7;
+
+    /// A plain thing of that size, with nothing known about it.
+    pub fn plain(size: [f32; 2], tall: f32) -> Board {
+        Board {
+            size,
+            thick: 0.0,
+            tall,
+            under: 0.0,
+            holes: Vec::new(),
+            ports: Vec::new(),
+            lid_openings: Vec::new(),
+            corner: 2.3,
+            beyond: [0.0; 4],
+        }
+    }
+}
+
+/// A box with round corners, as corner points in mm.
+fn round_box(lo: [f32; 2], hi: [f32; 2], r: f32) -> Vec<[f32; 2]> {
+    let r = r.min((hi[0] - lo[0]) / 2.0).min((hi[1] - lo[1]) / 2.0).max(0.01);
+    let middles = [[hi[0] - r, hi[1] - r], [lo[0] + r, hi[1] - r], [lo[0] + r, lo[1] + r], [hi[0] - r, lo[1] + r]];
+    let mut points = Vec::new();
+    for (k, c) in middles.iter().enumerate() {
+        for i in 0..=8 {
+            let a = (k as f32 + i as f32 / 8.0) * std::f32::consts::FRAC_PI_2;
+            points.push([c[0] + r * a.cos(), c[1] + r * a.sin()]);
+        }
+    }
+    points
+}
+
+/// A plug or slot at an edge of the board that the wall must leave open.
+pub struct Port {
+    /// The edge: 0 front, 1 right, 2 back, 3 left.
+    pub edge: u8,
+    /// Its middle along that edge, and how wide the opening is (with
+    /// room for the plug).
+    pub at: f32,
+    pub wide: f32,
+    /// From where to where the opening runs, measured up from the top of
+    /// the board. `None`: open up to the rim, for a plug that sticks out
+    /// past the board, so the board can be lowered in.
+    pub low: f32,
+    pub high: Option<f32>,
+}
+
+/// The Raspberry Pi 3 Model B+, from its maker's mechanical drawing
+/// (board, holes and the middles of the plugs; the width of each opening
+/// leaves room for a plug).
+pub fn pi_3b_plus() -> Board {
+    let port = |edge, at, wide, low, high| Port { edge, at, wide, low, high };
+    Board {
+        size: [85.0, 56.0],
+        thick: 1.6,
+        tall: 16.0,
+        under: 2.5,
+        holes: vec![[3.5, 3.5], [61.5, 3.5], [3.5, 52.5], [61.5, 52.5]],
+        ports: vec![
+            port(0, 10.6, 12.0, -1.5, None),  // power (micro-USB)
+            port(0, 32.0, 21.0, -2.0, None),  // HDMI
+            port(0, 53.5, 9.0, -1.0, None),   // sound
+            port(1, 10.25, 16.5, -0.5, None), // network
+            port(1, 38.0, 33.0, -0.5, None),  // the four USB plugs
+            port(3, 28.0, 15.0, -4.5, Some(0.5)), // memory card, under the board
+        ],
+        // The row of pins along the back.
+        lid_openings: vec![[[6.5, 49.5], [58.5, 55.5]]],
+        corner: 3.0,
+        beyond: [0.0, 2.5, 2.0, 0.0],
+    }
+}
+
+/// A case round a board: the bottom with posts the board sits on and
+/// openings for its plugs, or the lid that closes it.
+pub fn case(name: &str, board: &Board, lid: bool) -> Session {
+    // Room round the board, wall, floor, and how high the posts are.
+    let (room, wall, floor) = (0.7f32, 2.0f32, 2.0f32);
+    let post = if board.holes.is_empty() { 0.0 } else { board.under.max(2.0) + 1.0 };
+    let off = wall + room;
+    debug_assert!((off - Board::AROUND).abs() < 1e-4);
+    let (outer, inner) = (board.corner + off, board.corner + room);
+    let (w, d) = (board.size[0] + 2.0 * off, board.size[1] + 2.0 * off);
+    // The top of the board, and the rim of the bottom half.
+    let top = floor + post + board.thick;
+    // (Above the highest part: a little air, and the lip of the lid.)
+    let high = top + board.tall + 4.0;
+    if lid {
+        // (As it is printed: flat on its outside, the lip upward.)
+        let mut m = Maker::new(name, w, d, wall);
+        m.outline(&round_box([0.0, 0.0], [w, d], outer));
+        m.draw(Basic::Box, [wall + 0.25, wall + 0.25], [w - wall - 0.25, d - wall - 0.25])
+            .round(inner - 0.25)
+            .depth(3.0, false)
+            .frame(1.6);
+        if board.ports.is_empty() {
+            return m.done();
+        }
+        // Slots to let the heat out, and the openings asked for. (Seen
+        // from its inside, the lid is the board mirrored front to back.)
+        for k in 0..6 {
+            let x = w * 0.22 + k as f32 * 6.0;
+            m.draw(Basic::Slot, [x, d * 0.34], [x + 2.6, d * 0.72]);
+        }
+        for [lo, hi] in &board.lid_openings {
+            m.draw(Basic::Rounded, [off + lo[0], d - off - hi[1]], [off + hi[0], d - off - lo[1]]);
+        }
+        return m.done();
+    }
+    let mut m = Maker::new(name, w, d, high);
+    m.outline(&round_box([0.0, 0.0], [w, d], outer));
+    m.draw(Basic::Box, [wall, wall], [w - wall, d - wall]).round(inner).depth(-(high - floor), false);
+    // Posts under the mounting holes, each with a pin that goes through.
+    for hole in &board.holes {
+        let c = [off + hole[0], off + hole[1]];
+        m.circle(c, 6.0).depth(-(high - floor - post), false).pin();
+        m.circle(c, 2.3).depth(-(high - floor - post - board.thick - 1.2), false).pin();
+    }
+    // The openings, each cut through its own wall only.
+    for p in &board.ports {
+        let (lo, hi) = (top + p.low, p.high.map_or(high + 1.0, |h| top + h));
+        let along = off + p.at;
+        m.view(if p.edge % 2 == 0 { View::Front } else { View::Side });
+        m.draw(Basic::Box, [along - p.wide / 2.0, lo], [along + p.wide / 2.0, hi]).depth(-(wall + 1.0), false);
+        if p.edge >= 2 {
+            m.face(1);
+        }
+    }
+    m.view(View::Top);
+    m.done()
+}
+
 /// The example with that name.
 pub fn make(name: &str) -> Option<Session> {
     let s = match name {
+        "pi case" => return Some(case(name, &pi_3b_plus(), false)),
+        "pi case lid" => return Some(case(name, &pi_3b_plus(), true)),
         "key tag" => Maker::new(name, 50.0, 24.0, 3.0)
             .outside(Basic::Rounded)
             .circle([9.0, 12.0], 6.0)
@@ -2691,5 +2849,25 @@ mod tests {
                 mesh.volume()
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod case_tests {
+    use super::*;
+
+    #[test]
+    fn a_case_for_the_pi_has_a_post_and_a_pin_for_every_hole_and_an_opening_for_every_plug() {
+        let board = pi_3b_plus();
+        let bottom = case("pi", &board, false);
+        let standing = bottom.bp.details.iter().filter(|d| d.pin).count();
+        assert_eq!(standing, 2 * board.holes.len());
+        let openings = bottom.bp.details.iter().filter(|d| d.view != Some(View::Top) && d.raise < 0.0).count();
+        assert_eq!(openings, board.ports.len());
+        // Room for the board, the wall, and height for the lid's lip above the plugs.
+        assert!((bottom.bp.width - (85.0 + 2.0 * Board::AROUND)).abs() < 1e-3);
+        assert!(bottom.bp.height > 2.0 + 3.5 + board.thick + board.tall + 3.0);
+        let lid = case("pi lid", &board, true);
+        assert_eq!((lid.bp.width, lid.bp.depth), (bottom.bp.width, bottom.bp.depth));
     }
 }

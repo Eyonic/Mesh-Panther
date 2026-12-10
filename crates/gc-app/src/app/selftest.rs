@@ -40,6 +40,8 @@ pub struct SelfTestOptions {
     /// In blueprint mode: width and thickness of the part in mm.
     pub width: Option<f32>,
     pub thickness: Option<f32>,
+    /// In blueprint mode: make a case round it (pi, pi-lid, box, box-lid).
+    pub case: Option<String>,
     /// Set to an error message when a step fails.
     pub outcome: Arc<Mutex<Result<(), String>>>,
 }
@@ -463,6 +465,11 @@ impl App {
         if frames == 5 && self.selftest.as_ref().unwrap().opts.flat {
             self.blueprint.as_mut().unwrap().lay_flat();
             self.pending_fit = true;
+        }
+        if frames == 8 {
+            if let Some(kind) = self.selftest.as_ref().unwrap().opts.case.clone() {
+                self.case_around(kind.starts_with("pi"), kind.ends_with("lid"));
+            }
         }
         if frames == 7 {
             // In blueprint mode, --line picks the step of the guide.

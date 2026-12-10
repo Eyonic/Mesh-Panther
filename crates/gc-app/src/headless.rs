@@ -118,6 +118,8 @@ pub struct RenderArgs {
     pub flat: bool,
     pub width: Option<f32>,
     pub thickness: Option<f32>,
+    /// Make a case round what the photo shows: pi, pi-lid, box or box-lid.
+    pub case: Option<String>,
 }
 
 impl RenderArgs {
@@ -146,6 +148,7 @@ impl RenderArgs {
             flat: false,
             width: None,
             thickness: None,
+            case: None,
         };
         let mut it = args.iter();
         while let Some(arg) = it.next() {
@@ -193,6 +196,7 @@ impl RenderArgs {
                 "--seams" => r.seams = true,
                 "--turned" => r.turned = true,
                 "--flat" => r.flat = true,
+                "--case" => r.case = Some(value("--case")?.to_string()),
                 "--width" => {
                     r.width = Some(
                         value("--width")?

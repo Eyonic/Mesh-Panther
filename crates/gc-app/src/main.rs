@@ -32,7 +32,7 @@ USAGE:
                                            open the window, save a picture of it, close
         [--color MODE] [--layers N] [--light] [--seams] [--tab info|edit|code]
         [--do 'EDIT...'] [--undo N] [--redo N] [--save-as FILE] [--line N]
-        with a photo instead of G-code: [--turned] [--flat] [--width MM] [--thickness MM] [--stl OUT.stl] [--save-as OUT.gcode]
+        with a photo instead of G-code: [--turned] [--flat] [--width MM] [--thickness MM] [--case pi|pi-lid|box|box-lid] [--stl OUT.stl] [--save-as OUT.gcode]
     gcode-cad --slice PART.stl OUT.gcode [quick|good-looking|strong] [20%] [supports|trees] [supports-from-bed] [supports-under30] [raft] [best-side] [smooth] [fine] [lines|squares|triangles|gyroid|cubes|honeycomb|rings] [vase] [ears] [polyholes] [one-top-wall] [tidy-corners] [exact-outside] [gentle-flow] [thick-infill] [follow-shape] [seam-back|seam-front|seam-left|seam-right|seam-nearest|seam-scattered] [sandwich] [inside-travel] [light-inside|adaptive|roof-only] [slanted-seam] [rough] [three-ways|four-ways] [x3] [holes+0.1] [size150] [turn90] [mirror] [below20|above20] [pins] [also=OTHER.stl] [one-by-one] [walls3] [top5] [bottom4] [brim5] [speed80] [on-front|on-back|on-left|on-right|upside-down|on-flat1]
                                         slice with gcode-cad's own slicer and your printer profile
     gcode-cad --tune temperature|pressure|pull-back|flow|max-flow|corners|shaper|speed FROM TO OUT.gcode
@@ -132,6 +132,7 @@ fn main() -> ExitCode {
                     flat: r.flat,
                     width: r.width,
                     thickness: r.thickness,
+                    case: r.case,
                     outcome: outcome.clone(),
                 };
                 let ran = app::run_with(Some(r.file), Some(options));

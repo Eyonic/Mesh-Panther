@@ -305,6 +305,9 @@ pub struct Session {
     photo: Option<Photo>,
     trace: TraceOptions,
     show_photo: bool,
+    /// A case was asked for: for a Raspberry Pi 3 B+ (or a plain box), and
+    /// the lid instead of the bottom.
+    case_wanted: Option<(bool, bool)>,
     keep_proportions: bool,
     undo: Vec<Blueprint>,
     redo: Vec<Blueprint>,
@@ -485,6 +488,7 @@ impl Session {
             photo: None,
             trace: TraceOptions::default(),
             show_photo: true,
+            case_wanted: None,
             keep_proportions: true,
             undo: Vec::new(),
             redo: Vec::new(),
@@ -4191,7 +4195,53 @@ impl App {
         }
     }
 
+    /// Replace the drawing by a case round what it shows: for a Raspberry
+    /// Pi 3 B+ with `pi`, else a plain box; the lid or the bottom. The
+    /// photo stays under the drawing, where the thing will lie.
+    pub(super) fn case_around(&mut self, pi: bool, lid: bool) {
+        let Some(old) = self.blueprint.take() else {
+            return;
+        };
+        let from_above = old.photo.as_ref().is_none_or(|p| p.view == View::Top);
+        let board = if pi {
+            examples::pi_3b_plus()
+        } else if from_above {
+            examples::Board::plain([old.bp.width, old.bp.depth], old.bp.height)
+        } else {
+            examples::Board::plain([old.bp.width, old.bp.height], old.bp.depth)
+        };
+        let name = format!("{} {}", old.name, if lid { "lid" } else { "case" });
+        let mut session = examples::case(&name, &board, lid);
+        if let Some(mut photo) = old.photo.filter(|_| !lid) {
+            // Where the board itself is in the picture, and from there
+            // where the outside of the case comes.
+            let (b, e, around) = (photo.bounds, board.beyond, examples::Board::AROUND);
+            let per = [
+                (b[2] - b[0]) / (board.size[0] + e[0] + e[2]),
+                (b[3] - b[1]) / (board.size[1] + e[1] + e[3]),
+            ];
+            photo.bounds = [
+                b[0] + (e[0] - around) * per[0],
+                b[1] + (e[3] - around) * per[1],
+                b[2] - (e[2] - around) * per[0],
+                b[3] - (e[1] - around) * per[1],
+            ];
+            photo.view = View::Top;
+            photo.strokes.clear();
+            session.photo = Some(photo);
+        }
+        self.enter_blueprint(session);
+        self.say(if lid {
+            "This is the lid. It is printed as it lies here, and goes on upside down."
+        } else {
+            "This is the bottom of the case. The photo shows where the thing will lie."
+        });
+    }
+
     pub(super) fn blueprint_keys(&mut self, ctx: &egui::Context) {
+        if let Some((pi, lid)) = self.blueprint.as_mut().and_then(|s| s.case_wanted.take()) {
+            self.case_around(pi, lid);
+        }
         if self.blueprint.is_none() || ctx.egui_wants_keyboard_input() {
             return;
         }
@@ -4734,6 +4784,27 @@ impl App {
                             );
                         });
                     ui.checkbox(&mut session.show_photo, "Show the photo behind the drawing");
+                    ui.add_space(10.0);
+                    ui.strong("A case for it");
+                    ui.weak("Makes a box that the thing in the photo fits in, with a lid. Set its real size first.");
+                    ui.horizontal(|ui| {
+                        if ui.button("Box").on_hover_text("A plain box with room for it").clicked() {
+                            session.case_wanted = Some((false, false));
+                        }
+                        if ui.button("Its lid").clicked() {
+                            session.case_wanted = Some((false, true));
+                        }
+                    });
+                    ui.label("It is a Raspberry Pi 3 B+:");
+                    ui.horizontal(|ui| {
+                        let tip = "Posts under its four holes and an opening for every plug, from the maker's measurements";
+                        if ui.button("Case").on_hover_text(tip).clicked() {
+                            session.case_wanted = Some((true, false));
+                        }
+                        if ui.button("Its lid").on_hover_text("With slots for air and an opening over the pins").clicked() {
+                            session.case_wanted = Some((true, true));
+                        }
+                    });
                     ui.add_space(10.0);
                     ui.strong("Fix the photo with a brush");
                     ui.horizontal(|ui| {
