@@ -114,6 +114,8 @@ pub struct SliceSettings {
     pub support_loose: bool,
     /// Its own slicer slows the wall above an edge that hung out.
     pub curl_slow: bool,
+    /// Its own slicer steps inward when the outer wall has gone round.
+    pub seam_tuck: bool,
     /// Its own slicer climbs to full speed over this many layers.
     pub slow_layers: u8,
     /// Its own slicer makes the part differently between two heights:
@@ -193,6 +195,7 @@ impl Default for SliceSettings {
             infill_combine: false,
             support_loose: false,
             curl_slow: false,
+            seam_tuck: false,
             slow_layers: 0,
             band: false,
             band_from: 0.0,
@@ -393,6 +396,7 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         infill_combine: false,
         support_loose: false,
         curl_slow: false,
+        seam_tuck: false,
         slow_layers: 0,
         band: false,
         band_from: 0.0,
@@ -596,6 +600,7 @@ impl SliceSettings {
         self.small_flow = what == 3;
         self.gentle_flow = what == 3;
         self.infill_combine = what == 3;
+        self.seam_tuck = what == 3;
         (self.scarf, self.one_top_wall, self.fine, self.iron, self.under_roofs, self.adaptive, self.vault) = (false, false, false, false, false, false, false);
         match what {
             1 => (self.layer, self.infill, self.speed, self.under_roofs) = (0.28, 10.0, 130.0, true),
@@ -846,6 +851,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         contour_tops: s.contour_tops,
         infill_combine: s.infill_combine,
         curl_slow: s.curl_slow,
+        seam_tuck: s.seam_tuck,
         slow_layers: if s.slow_layers > 0 { s.slow_layers as usize } else { number("slow_down_layers", 0.0).clamp(0.0, 50.0) as usize },
         pauses: if s.pause_at > 0.0 { vec![(s.pause_at as f64, s.pause_change)] } else { Vec::new() },
         precise_wall: s.precise_wall,
@@ -1044,6 +1050,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "thick-infill" => s.infill_combine = true,
             "loose-supports" => s.support_loose = true,
             "mind-curl" => s.curl_slow = true,
+            "tuck-seam" => s.seam_tuck = true,
             _ if word.starts_with("band@") => {
                 // band@FROM-TO:INFILL[:WALLS], like band@4-8:80:4
                 let bad = || format!("{word}: wanted like band@4-8:80 (from 4 to 8 mm, 80 % infill)");
@@ -1652,7 +1659,7 @@ pub fn settings_ui(
         // What is switched on, in one place: a click switches it off
         // again, without looking for it in the groups below.
         {
-            let switches: [(&mut bool, &str); 24] = [
+            let switches: [(&mut bool, &str); 25] = [
                 (&mut s.scarf, "Slanted seam"),
                 (&mut s.one_top_wall, "One wall on top"),
                 (&mut s.gentle_flow, "Slow down and speed up in steps"),
@@ -1676,6 +1683,7 @@ pub fn settings_ui(
                 (&mut s.support_from_bed, "Supports only standing on the bed"),
                 (&mut s.support_loose, "Supports come off easier"),
                 (&mut s.curl_slow, "Slower over edges that curl up"),
+                (&mut s.seam_tuck, "Seam tucked in"),
                 (&mut s.band, "Different between two heights"),
             ];
             if switches.iter().any(|(on, _)| **on) {
@@ -1811,6 +1819,9 @@ pub fn settings_ui(
                     s.slow_layers = if from <= 2 { 0 } else { (from - 1) as u8 };
                 }
             });
+            ui.checkbox(&mut s.seam_tuck, "Tuck the seam in").on_hover_text(
+                "When the wall that shows has gone round, the nozzle takes a small step inward before it leaves, so the last drop of plastic lands inside the part and not on the outside. (Wipe on loops.)",
+            );
             ui.checkbox(&mut s.curl_slow, "Slower over edges that curl up").on_hover_text(
                 "An edge that hangs out tends to curl upward as it cools. The wall of the next layer, right above it, is then printed slower too, so the nozzle does not knock into the curled edge. (Slow down for curled perimeters.)",
             );

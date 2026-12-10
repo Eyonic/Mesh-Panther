@@ -13,7 +13,7 @@ left out on purpose.
 | Supports: gap above and below, pattern where they touch, tree settings | air above settable ("Come off easier", or the contact distance of the profile); the rest fixed | medium |
 | Walls of changing width everywhere (Arachne) | one line down the middle in thin places only | large |
 | Pull-back details: speed of pushing back, extra on restart, least travel | **done** (from the profile); not: on layer change, hop only above a height | |
-| Seam: gap, inner seams staggered, wipe along the loop, slanted seam only where it helps | gap **done** (`seam_gap` in the profile); the rest not | small to medium |
+| Seam: gap, inner seams staggered, wipe along the loop, slanted seam only where it helps | gap (`seam_gap` in the profile) and a step inward at the end ("Tuck the seam in") **done**; the rest not | small to medium |
 | Bridges: thick bridges, density, a second bridge layer over infill, counterbore holes | flow, speed, acceleration, and tops over infill laid as bridges | medium |
 | Overhangs: slow for curled walls, extra walls, every other layer reversed | slowing in steps, and slower over an edge that curls **done**; the rest not | medium |
 | Ironing: pattern, flow, spacing, inset, speed | flow, spacing and speed **done** (from the profile) | |

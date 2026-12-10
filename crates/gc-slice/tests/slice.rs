@@ -2012,3 +2012,36 @@ fn a_brim_can_keep_a_slit_from_the_part() {
     };
     assert!((reach(0.3) - reach(0.0) - 0.6).abs() < 0.02, "{} {}", reach(0.3), reach(0.0));
 }
+
+#[test]
+fn the_seam_can_be_tucked_in_with_a_step_towards_the_inside() {
+    let part = block([0.0; 3], [20.0, 20.0, 2.0]);
+    let plain = slice(&part, &Settings::default()).unwrap().gcode;
+    let tucked = slice(&part, &Settings { seam_tuck: true, ..Settings::default() }).unwrap().gcode;
+    // After the last line of the outer wall: one move without plastic that ends inside the wall's square.
+    let (mut on, mut last_e, mut found) = (false, false, None);
+    let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+    for line in layer_of(&tucked, 5).lines() {
+        if let Some(name) = line.strip_prefix(";TYPE:") {
+            on = name == "External perimeter";
+            last_e = false;
+        } else if on && line.starts_with("G1 X") {
+            let value = |c: char| line.split_whitespace().find_map(|w| w.strip_prefix(c)).and_then(|v| v.parse::<f64>().ok()).unwrap();
+            let p = [value('X'), value('Y')];
+            if line.contains(" E") {
+                for k in 0..2 {
+                    lo[k] = lo[k].min(p[k]);
+                    hi[k] = hi[k].max(p[k]);
+                }
+                last_e = true;
+            } else if last_e && found.is_none() {
+                found = Some(p);
+            }
+        }
+    }
+    let p = found.expect("a step after the wall");
+    let within = (p[0] - lo[0]).min(hi[0] - p[0]).min(p[1] - lo[1]).min(hi[1] - p[1]);
+    assert!(within > 0.15 && within < 0.45, "{within}");
+    let plastic = |text: &str| -> f64 { text.lines().find_map(|l| l.strip_prefix("; filament used [mm] = ")).unwrap().parse().unwrap() };
+    assert!((plastic(&plain) - plastic(&tucked)).abs() < 1e-6);
+}

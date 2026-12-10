@@ -799,6 +799,29 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                 let _ = writeln!(g, "G1 Z{:.3} F600", layer.z);
             }
             at = points.last().copied();
+            // (Tucked in: a step towards the nearest inner wall.)
+            if s.seam_tuck && n > 0 && kind == Kind::OuterWall && path.closed && points.len() > 2 {
+                let (a, b) = (points[points.len() - 2], points[points.len() - 1]);
+                let long = away(a, b);
+                if long > 1e-6 {
+                    // (Square to the wall; at a corner, between its two sides.)
+                    let (c, d) = (points[0], points[1]);
+                    let on = away(c, d).max(1e-9);
+                    let both = [(b[1] - a[1]) / long + (d[1] - c[1]) / on, (a[0] - b[0]) / long + (c[0] - d[0]) / on];
+                    let size = both[0].hypot(both[1]);
+                    let side = if size > 0.2 { [both[0] / size * s.width, both[1] / size * s.width] } else { [(b[1] - a[1]) / long * s.width, (a[0] - b[0]) / long * s.width] };
+                    let near = |p: P| layer.paths.iter().filter(|other| other.kind == Kind::Wall).flat_map(|other| other.points.iter()).map(|q| away(p, *q)).fold(f64::MAX, f64::min);
+                    let (one, other) = ([b[0] + side[0], b[1] + side[1]], [b[0] - side[0], b[1] - side[1]]);
+                    let (d1, d2) = (near(one), near(other));
+                    if d1.min(d2) < s.width * 30.0 && (d1 - d2).abs() > 1e-6 {
+                        let to = if d1 < d2 { one } else { other };
+                        let to = [b[0] + (to[0] - b[0]) * 0.6, b[1] + (to[1] - b[1]) * 0.6];
+                        let _ = writeln!(g, "G1 X{:.3} Y{:.3} F{:.0}", to[0], to[1], speed * 60.0);
+                        moves.push(Move::line(b, to, speed));
+                        at = Some(to);
+                    }
+                }
+            }
             // (Wiped back along an open line; along a round one, on over
             // its beginning.)
             trail = points;
