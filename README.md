@@ -694,6 +694,9 @@ What it does:
   flatter than an angle you set, and bridges left free up to a length;
 - walls, closed layers on top and underneath, a brim and the overall
   speed set for one part, or left as your printer settings say;
+- "One part after the other": each part from the bed to its top before
+  the next, laid far enough apart for the print head (you give its
+  size), the lowest first;
 - "Cut at height": only the piece under or over a level cut is printed,
   for a part too tall for the printer; with "Holes for pins" both
   pieces get holes at the same places in the cut, for bits of filament
@@ -770,7 +773,7 @@ What it does not do yet: more than one material. It has not
 been proven on a real print yet, so PrusaSlicer stays the standard.
 
 From a terminal, with your printer profile: `gcode-cad --slice part.stl
-part.gcode [20%] [supports|trees] [supports-from-bed] [supports-under30] [raft] [best-side] [smooth] [fine] [lines|squares|triangles|gyroid|cubes|honeycomb|rings] [vase] [ears] [polyholes] [one-top-wall] [seam-back|seam-front|seam-left|seam-right|seam-nearest|seam-scattered] [sandwich] [inside-travel] [light-inside|adaptive|roof-only] [slanted-seam] [rough] [three-ways|four-ways] [x3] [holes+0.1] [size150] [turn90] [mirror] [below20|above20] [pins] [also=OTHER.stl] [walls3] [top5] [bottom4] [brim5] [speed80] [on-front|on-back|on-left|on-right|upside-down|on-flat1]`.
+part.gcode [20%] [supports|trees] [supports-from-bed] [supports-under30] [raft] [best-side] [smooth] [fine] [lines|squares|triangles|gyroid|cubes|honeycomb|rings] [vase] [ears] [polyholes] [one-top-wall] [seam-back|seam-front|seam-left|seam-right|seam-nearest|seam-scattered] [sandwich] [inside-travel] [light-inside|adaptive|roof-only] [slanted-seam] [rough] [three-ways|four-ways] [x3] [holes+0.1] [size150] [turn90] [mirror] [below20|above20] [pins] [also=OTHER.stl] [one-by-one] [walls3] [top5] [bottom4] [brim5] [speed80] [on-front|on-back|on-left|on-right|upside-down|on-flat1]`.
 
 Two tools to judge what it makes, both in `crates/gc-slice/examples`:
 

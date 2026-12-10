@@ -170,7 +170,9 @@ fn main() {
     );
     say(lo[2] >= 0.0 && hi[2] <= bed[2] + 0.01, format!("height within the printer: {:.2}..{:.1} of {}", lo[2], hi[2], bed[2]));
     say(lowest_print >= 0.1 && lowest_print <= 0.4, format!("the first layer is printed at {lowest_print:.2} mm"));
-    say(z_drops == 0, format!("the nozzle never prints lower than it has been ({z_drops} times)"));
+    // (Parts printed one after the other each begin at the bed again.)
+    let one_by_one = text.contains("\n; one part after the other\n");
+    say(z_drops == 0 || one_by_one, format!("the nozzle never prints lower than it has been ({z_drops} times)"));
     say(no_feed == 0, format!("every move has a speed ({no_feed} without)"));
     say(top_speed <= 300.0, format!("fastest move {top_speed:.0} mm/s (at most 300)"));
     say(top_flow <= 15.0, format!("most plastic at once {top_flow:.1} mm³/s at up to {top_print_speed:.0} mm/s (a usual hot end melts about 12 to 15)"));

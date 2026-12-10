@@ -87,7 +87,65 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
     // Where each layer begins in the text, and at which move: for telling
     // the printer how far it is.
     let mut marks: Vec<(usize, usize)> = Vec::new();
-    for (n, layer) in layers.iter().enumerate() {
+    // Which part on the bed a line belongs to (a skirt round them all to none).
+    let object_of = |path: &crate::Path| -> Option<usize> {
+        if path.kind == Kind::Skirt || path.points.is_empty() {
+            return None;
+        }
+        let middle = path.points[path.points.len() / 2];
+        s.objects.iter().position(|b| (b[0] - 2.5..=b[2] + 2.5).contains(&(middle[0] - s.centre[0])) && (b[1] - 2.5..=b[3] + 2.5).contains(&(middle[1] - s.centre[1])))
+    };
+    // The layers in the order they are printed: all of the print layer
+    // by layer, or one part after the other, each from the bed up.
+    let by_object = s.objects.len() > 1 && !s.one_by_one.is_empty() && s.tune.is_none();
+    let rounds: Vec<(usize, Option<usize>)> = if by_object {
+        s.one_by_one.iter().filter(|o| **o < s.objects.len()).flat_map(|o| (0..layers.len()).map(move |n| (n, Some(*o)))).collect()
+    } else {
+        (0..layers.len()).map(|n| (n, None)).collect()
+    };
+    if by_object {
+        let _ = writeln!(g, "; one part after the other");
+    }
+    let (mut part_now, mut highest) = (None, 0.0f64);
+    for (n, only) in rounds {
+        let layer = &layers[n];
+        // (Of this part only; the skirt goes with the first.)
+        let mine = |path: &crate::Path| match only {
+            Some(o) => object_of(path).map_or(Some(o) == s.one_by_one.first().copied(), |it| it == o),
+            None => true,
+        };
+        if !layer.paths.iter().any(|p| mine(p)) {
+            continue;
+        }
+        if only != part_now {
+            if let (Some(_), Some(o)) = (part_now, only) {
+                // To the next part: up over everything that stands, across
+                // to a corner beside it, and down there. Its first layer
+                // as any first layer: fan off, and as hot.
+                if !pulled_back && retract > 0.0 {
+                    let _ = writeln!(g, "G1 E-{:.3} F{:.0}", retract, s.retract_speed * 60.0);
+                    pulled_back = true;
+                }
+                let b = s.objects[o];
+                let corner = [b[0] - 2.0 + s.centre[0], b[1] - 2.0 + s.centre[1]];
+                let _ = writeln!(g, "G1 Z{:.3} F600\nG1 X{:.3} Y{:.3} F{:.0}", highest + 5.0, corner[0], corner[1], s.travel_speed * 60.0);
+                if let Some(here) = at {
+                    travel += away(here, corner);
+                    moves.push(Move::line(here, corner, s.travel_speed));
+                }
+                moves.push(Move::still((highest + 5.0) / 10.0));
+                at = Some(corner);
+                trail.clear();
+                if s.fan_from > 0 {
+                    let _ = writeln!(g, "M107");
+                }
+                if first_nozzle != s.nozzle {
+                    let _ = writeln!(g, "M109 S{first_nozzle}");
+                }
+            }
+            part_now = only;
+        }
+        highest = highest.max(layer.z);
         let _ = writeln!(g, ";LAYER_CHANGE\n;Z:{:.3}\n;HEIGHT:{:.3}", layer.z, layer.height);
         marks.push((g.len(), moves.len()));
         if !layer.spiral {
@@ -144,14 +202,13 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
         let per_mm = ((s.width - h) * h + std::f64::consts::PI * (h / 2.0).powi(2)) / thread * s.flow;
         // (Over open air the line is a round thread, as thick as the hole.)
         let bridge_per_mm = std::f64::consts::PI * (s.nozzle_hole / 2.0).powi(2) / thread * s.flow * s.bridge_flow;
-        let mut left: Vec<&crate::Path> = layer.paths.iter().collect();
+        let mut left: Vec<&crate::Path> = layer.paths.iter().filter(|p| mine(p)).collect();
         // How long this layer takes as it is, and how much slower it must
         // go to take long enough.
         let cool = if n == 0 || s.layer_seconds <= 0.0 {
             1.0
         } else {
-            let takes: f64 = layer
-                .paths
+            let takes: f64 = left
                 .iter()
                 .map(|p| {
                     let long: f64 = p.points.windows(2).map(|w| away(w[0], w[1])).sum::<f64>()

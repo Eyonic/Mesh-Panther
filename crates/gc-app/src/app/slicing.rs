@@ -72,6 +72,12 @@ pub struct SliceSettings {
     /// How fast its own slicer prints, in percent of the printer
     /// settings' speeds.
     pub speed: f32,
+    /// Its own slicer prints the parts on the bed one after the other.
+    pub one_by_one: bool,
+    /// For that: how far the print head reaches round the nozzle, and how
+    /// high a finished part may be under the bar the head hangs from, mm.
+    pub head_round: f32,
+    pub head_under: f32,
     /// Its own slicer puts supports only where they can stand on the bed.
     pub support_from_bed: bool,
     /// Its own slicer supports what lies flatter than this many degrees
@@ -136,6 +142,9 @@ impl Default for SliceSettings {
             bottom_layers: -1,
             brim: -1.0,
             speed: 100.0,
+            one_by_one: false,
+            head_round: 40.0,
+            head_under: 20.0,
             support_from_bed: false,
             support_flatter: 0.0,
             bridge_free: 0.0,
@@ -315,6 +324,9 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         bottom_layers: -1,
         brim: -1.0,
         speed: 100.0,
+        one_by_one: false,
+        head_round: number_of(ini, "extruder_clearance_radius", 40.0),
+        head_under: number_of(ini, "extruder_clearance_height", 20.0),
         support_from_bed: profile_value(ini, "support_material_buildplate_only") == Some("1"),
         support_flatter: 0.0,
         bridge_free: 0.0,
@@ -496,13 +508,41 @@ fn cut_level(triangles: Vec<gc_slice::Triangle>, s: &SliceSettings) -> Vec<gc_sl
     out
 }
 
+/// A number of a profile, or what is usual.
+fn number_of(ini: &str, key: &str, usual: f32) -> f32 {
+    profile_value(ini, key).and_then(first_number).unwrap_or(usual)
+}
+
 /// The same from triangles; with `tune`, as a tuning print: hollow, and
 /// one setting changing step by step.
 fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSettings, bed: Bed, tail: &str, tune: Option<gc_slice::Tune>) -> Result<PathBuf, String> {
     let triangles = placed(triangles, &s);
     let (triangles, turned) = if s.best_side { gc_slice::best_side_down(&triangles) } else { (triangles, false) };
     let others = if tune.is_none() && s.own { plate() } else { Vec::new() };
-    let (triangles, objects) = if !others.is_empty() {
+    let mut one_by_one: Vec<usize> = Vec::new();
+    let (triangles, objects) = if s.one_by_one && tune.is_none() && s.own && (!others.is_empty() || s.copies > 1) {
+        // One after the other: far enough apart for the print head to
+        // pass what already stands, the lowest first, and nothing that
+        // was printed earlier higher than the bar the head hangs from.
+        let (round, under) = (s.head_round.clamp(5.0, 200.0), s.head_under.clamp(1.0, 500.0));
+        let mut parts = vec![triangles; s.copies.clamp(1, 100) as usize];
+        for path in &others {
+            let bytes = std::fs::read(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+            parts.push(gc_slice::read_stl(&bytes).map_err(|e| format!("{}: {e}", path.display()))?);
+        }
+        let (all, boxes, high) = in_rows_apart(parts, bed, round + 3.0).map_err(|_| {
+            format!("Printed one after the other, the parts must lie {round:.0} mm apart for the print head to pass, and so they do not fit on the bed. Print them together layer by layer, or take one off.")
+        })?;
+        let mut order: Vec<usize> = (0..boxes.len()).collect();
+        order.sort_by(|a, b| high[*a].total_cmp(&high[*b]));
+        if let Some(too_high) = order.iter().rev().skip(1).map(|n| high[*n]).find(|h| *h > under) {
+            return Err(format!(
+                "A part of {too_high:.0} mm high would be in the way of the print head while the next one is printed: there is {under:.0} mm under the bar it hangs from. Only the last part printed may be higher. Print them together layer by layer."
+            ));
+        }
+        one_by_one = order;
+        (all, boxes)
+    } else if !others.is_empty() {
         // Other parts on the same bed: the copies of this one, then each
         // of those, laid out in rows.
         let mut parts = vec![triangles; s.copies.clamp(1, 100) as usize];
@@ -664,6 +704,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         progress: true,
         pressure_advance: tuned("pressure_advance").clamp(0.0, 2.0),
         objects,
+        one_by_one,
         tune,
         ..base
     };
@@ -764,6 +805,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
                 add_to_plate(Path::new(&also[5..]))?;
             }
             "pins" => s.cut_pins = true,
+            "one-by-one" => s.one_by_one = true,
             n if n.strip_prefix("walls").is_some_and(|n| n.parse::<i16>().is_ok_and(|n| (1..=10).contains(&n))) => s.walls = n[5..].parse().unwrap_or(-1),
             n if n.strip_prefix("top").is_some_and(|n| n.parse::<i16>().is_ok_and(|n| (0..=30).contains(&n))) => s.top_layers = n[3..].parse().unwrap_or(-1),
             n if n.strip_prefix("bottom").is_some_and(|n| n.parse::<i16>().is_ok_and(|n| (0..=30).contains(&n))) => s.bottom_layers = n[6..].parse().unwrap_or(-1),
@@ -791,7 +833,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             }
             other => match other.strip_suffix('%').and_then(|n| n.parse::<f32>().ok()) {
                 Some(infill) => s.infill = infill.clamp(0.0, 100.0),
-                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, vase, ears, polyholes, one-top-wall, seam-back, seam-front, seam-left, seam-right, seam-nearest, seam-scattered, sandwich, inside-travel, light-inside, roof-only, adaptive, slanted-seam, rough, three-ways, four-ways, mirror, on-front, on-back, on-left, on-right, upside-down, on-flat1 (its biggest flat side; up to on-flat6), size150 (percent), turn90 (degrees), below20 or above20 (only the piece under or over that height in mm), pins (holes for pins in the cut), also=OTHER.stl (another part on the same bed), walls3, top5, bottom4 (so many walls and closed layers), brim5 (a brim so many mm wide), speed80 (percent of the usual speeds), supports-from-bed, supports-under30 (supports under what lies flatter than so many degrees), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
+                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, vase, ears, polyholes, one-top-wall, seam-back, seam-front, seam-left, seam-right, seam-nearest, seam-scattered, sandwich, inside-travel, light-inside, roof-only, adaptive, slanted-seam, rough, three-ways, four-ways, mirror, on-front, on-back, on-left, on-right, upside-down, on-flat1 (its biggest flat side; up to on-flat6), size150 (percent), turn90 (degrees), below20 or above20 (only the piece under or over that height in mm), pins (holes for pins in the cut), also=OTHER.stl (another part on the same bed), one-by-one (the parts one after the other), walls3, top5, bottom4 (so many walls and closed layers), brim5 (a brim so many mm wide), speed80 (percent of the usual speeds), supports-from-bed, supports-under30 (supports under what lies flatter than so many degrees), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
             },
         }
     }
@@ -844,21 +886,28 @@ pub fn add_to_plate(path: &Path) -> Result<String, String> {
 /// Different parts in rows on the bed, 6 mm apart, the deepest first;
 /// and the box round each, from the middle of them all.
 fn in_rows(parts: Vec<Vec<gc_slice::Triangle>>, bed: Bed) -> Result<(Vec<gc_slice::Triangle>, Vec<[f64; 4]>), String> {
-    const GAP: f32 = 6.0;
+    in_rows_apart(parts, bed, 6.0).map(|(all, boxes, _)| (all, boxes))
+}
+
+/// The same so many mm apart, and how high each part is.
+fn in_rows_apart(parts: Vec<Vec<gc_slice::Triangle>>, bed: Bed, apart: f32) -> Result<(Vec<gc_slice::Triangle>, Vec<[f64; 4]>, Vec<f32>), String> {
+    #[allow(non_snake_case)]
+    let GAP = apart;
     let room = [bed.max[0] - bed.min[0], bed.max[1] - bed.min[1]];
     // Each from its own lowest corner, with its size.
-    let mut sized: Vec<(Vec<gc_slice::Triangle>, [f32; 2])> = parts
+    let mut sized: Vec<(Vec<gc_slice::Triangle>, [f32; 3])> = parts
         .into_iter()
         .filter(|part| !part.is_empty())
         .map(|part| {
             let lo = [0, 1, 2].map(|a| part.iter().flatten().map(|p| p[a]).fold(f32::MAX, f32::min));
-            let hi = [0, 1].map(|a| part.iter().flatten().map(|p| p[a]).fold(f32::MIN, f32::max));
-            (part.into_iter().map(|t| t.map(|p| [p[0] - lo[0], p[1] - lo[1], p[2] - lo[2]])).collect(), [hi[0] - lo[0], hi[1] - lo[1]])
+            let hi = [0, 1, 2].map(|a| part.iter().flatten().map(|p| p[a]).fold(f32::MIN, f32::max));
+            (part.into_iter().map(|t| t.map(|p| [p[0] - lo[0], p[1] - lo[1], p[2] - lo[2]])).collect(), [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]])
         })
         .collect();
     sized.sort_by(|a, b| b.1[1].total_cmp(&a.1[1]));
     let (mut x, mut y, mut row_deep) = (0.0f32, 0.0f32, 0.0f32);
     let (mut all, mut boxes, mut reach) = (Vec::new(), Vec::new(), [0.0f32; 2]);
+    let mut high = Vec::new();
     for (part, size) in sized {
         if x > 0.0 && x + size[0] > room[0] {
             (x, y, row_deep) = (0.0, y + row_deep + GAP, 0.0);
@@ -868,11 +917,12 @@ fn in_rows(parts: Vec<Vec<gc_slice::Triangle>>, bed: Bed) -> Result<(Vec<gc_slic
         }
         all.extend(part.into_iter().map(|t| t.map(|p| [p[0] + x, p[1] + y, p[2]])));
         boxes.push([x, y, x + size[0], y + size[1]]);
+        high.push(size[2]);
         reach = [reach[0].max(x + size[0]), reach[1].max(y + size[1])];
         (x, row_deep) = (x + size[0] + GAP, row_deep.max(size[1]));
     }
     let boxes = boxes.into_iter().map(|b| [(b[0] - reach[0] / 2.0) as f64, (b[1] - reach[1] / 2.0) as f64, (b[2] - reach[0] / 2.0) as f64, (b[3] - reach[1] / 2.0) as f64]).collect();
-    Ok((all, boxes))
+    Ok((all, boxes, high))
 }
 
 /// So many of a part in rows on the bed, 6 mm apart: as square a block
@@ -1395,6 +1445,24 @@ pub fn settings_ui(
             }
             if ui.button("Another part on the bed…").on_hover_text("Pick an STL file: it is printed beside this part, in the same print and with the same settings. Klipper can leave out one that came loose while the others go on.").clicked() {
                 action = Some(ProfileAction::AddPart);
+            }
+            if s.copies > 1 || !others.is_empty() {
+                ui.checkbox(&mut s.one_by_one, "One part after the other").on_hover_text(
+                    "Each part is printed from the bed to its top before the next begins, the lowest first. No threads between the parts, and what is finished stays good if a later one fails. The parts are laid further apart so the print head can pass what already stands.",
+                );
+                if s.one_by_one {
+                    ui.horizontal(|ui| {
+                        ui.label("Print head reaches");
+                        ui.add(egui::DragValue::new(&mut s.head_round).speed(0.5).range(5.0..=200.0).suffix(" mm")).on_hover_text(
+                            "Measure on your printer: from the tip of the nozzle sideways to the furthest edge of the print head (fan, cover, probe). The parts are laid at least this far apart.",
+                        );
+                        ui.label("room under the bar");
+                        ui.add(egui::DragValue::new(&mut s.head_under).speed(0.5).range(1.0..=500.0).suffix(" mm")).on_hover_text(
+                            "Measure on your printer: from the tip of the nozzle up to the lowest thing that moves with the head across the bed (the bar it rides on, a cable chain). No part but the last may be higher than this.",
+                        );
+                    });
+                    ui.weak("Measure both on your printer first: a wrong number lets the head run into a finished part.");
+                }
             }
             ui.checkbox(&mut s.best_side, "Lay it on its best side").on_hover_text(
                 "Before slicing, the part is turned onto the side where the least of it hangs in the air and the most of it lies on the bed. Only when that is clearly better than how it lies now.",

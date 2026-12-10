@@ -1351,3 +1351,42 @@ fn pads_under_corners_stay_on_the_bed() {
     assert!(pads.len() > 40);
     assert!(pads.iter().all(|(a, b)| [a, b].iter().all(|p| (0.2..=219.8).contains(&p[0]))), "over the edge");
 }
+
+#[test]
+fn parts_can_be_printed_one_after_the_other_each_from_the_bed_up() {
+    let mut both = block([0.0; 3], [20.0, 20.0, 2.0]);
+    both.extend(block([60.0, 0.0, 0.0], [80.0, 20.0, 4.0]));
+    let objects = vec![[-40.0, -10.0, -20.0, 10.0], [20.0, -10.0, 40.0, 10.0]];
+    let settings = Settings { objects, one_by_one: vec![0, 1], ..Settings::default() };
+    let text = slice(&both, &settings).unwrap().gcode;
+    // Every printed line of the first part comes before any of the
+    // second; the heights go 0.2 to 2, then back to 0.2 and up to 4.
+    let (mut z, mut kind) = (0.0f64, String::new());
+    let mut seen: Vec<(usize, f64)> = Vec::new();
+    let mut at = [0.0f64; 2];
+    for line in text.lines() {
+        let num = |tag: char| line.split_whitespace().find_map(|w| w.strip_prefix(tag)).and_then(|n| n.parse::<f64>().ok());
+        if let Some(k) = line.strip_prefix(";TYPE:") {
+            kind = k.to_string();
+        } else if line.starts_with("G1 Z") {
+            z = num('Z').unwrap();
+        } else if line.starts_with("G1 X") {
+            let to = [num('X').unwrap(), num('Y').unwrap()];
+            if num('E').is_some_and(|e| e > 0.0) && kind != "Skirt/Brim" && (to[0] - at[0]).hypot(to[1] - at[1]) > 0.5 {
+                seen.push((usize::from(to[0] > 110.0), z));
+            }
+            at = to;
+        }
+    }
+    let change = seen.iter().position(|(part, _)| *part == 1).unwrap();
+    assert!(seen[change..].iter().all(|(part, _)| *part == 1) && change > 100);
+    assert!((seen[change - 1].1 - 2.0).abs() < 1e-6 && (seen[change].1 - 0.2).abs() < 1e-6 && (seen.last().unwrap().1 - 4.0).abs() < 1e-6);
+    // Between them: up over what stands before going across.
+    let between = text.split("G1 Z2.000 F600").nth(1).unwrap();
+    let lift = between.lines().position(|l| l == "G1 Z7.000 F600").unwrap();
+    let down = between.lines().position(|l| l == "G1 Z0.200 F600").unwrap();
+    assert!(lift < down && between.lines().nth(lift + 1).unwrap().starts_with("G1 X128.000 Y98.000"));
+    // As much plastic as layer by layer.
+    let together = slice(&both, &Settings { objects: settings.objects.clone(), ..Settings::default() }).unwrap();
+    assert!((together.filament_mm - slice(&both, &settings).unwrap().filament_mm).abs() < 1.0);
+}

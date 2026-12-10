@@ -253,6 +253,12 @@ pub struct Settings {
     /// one out that came loose while the others go on (needs
     /// `[exclude_object]` in the printer's settings).
     pub objects: Vec<[f64; 4]>,
+    /// The parts in `objects` printed one after the other, each from the
+    /// bed to its top, in the order given here (their numbers). Whoever
+    /// asks must have made sure the print head clears what already
+    /// stands. Fewer threads between the parts, and what is finished
+    /// stays finished if a later one fails.
+    pub one_by_one: Vec<usize>,
     /// Klipper's pressure advance for this print (0: left as the printer
     /// has it).
     pub pressure_advance: f64,
@@ -356,6 +362,7 @@ impl Default for Settings {
             bottom_thick: 0.0,
             accels: [0.0; 6],
             objects: Vec::new(),
+            one_by_one: Vec::new(),
             pressure_advance: 0.0,
             tune: None,
             centre: [110.0, 110.0],
