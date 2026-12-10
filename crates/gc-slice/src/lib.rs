@@ -307,6 +307,14 @@ pub struct Settings {
     /// The sparse infill of a layer before its walls (the walls then
     /// lean on it; its lines may show through a thin wall).
     pub infill_first: bool,
+    /// Tree supports: how far a branch leans (degrees from upright,
+    /// usual 40), how far apart branches begin (mm, usual 6), how thick
+    /// a branch is at its tip and at most (mm across, usual 2.4 and 8).
+    /// 0: the usual.
+    pub tree_angle: f64,
+    pub tree_apart: f64,
+    pub tree_tip: f64,
+    pub tree_thick: f64,
     /// Layers of air under a support that stands on the part itself
     /// (0: it stands right on it).
     pub support_air_below: usize,
@@ -415,6 +423,11 @@ pub struct Settings {
     /// printed with the value between the two nearest; a bridge with half.
     /// (Empty: one value for all. Klipper only.)
     pub pressure_by_flow: Vec<[f64; 2]>,
+    /// And by how fast a line speeds up (mm/s2, value): lines with an
+    /// acceleration of their own get what suits it. Alone, the table
+    /// gives the value; with `pressure_by_flow` or `pressure_advance`,
+    /// only how much it differs from that of the usual acceleration.
+    pub pressure_by_accel: Vec<[f64; 2]>,
     /// A print for tuning the printer: one setting changes step by step
     /// as the print rises.
     pub tune: Option<Tune>,
@@ -531,6 +544,10 @@ impl Default for Settings {
             infill_width: 0.0,
             support_width: 0.0,
             support_air_below: 0,
+            tree_angle: 0.0,
+            tree_apart: 0.0,
+            tree_tip: 0.0,
+            tree_thick: 0.0,
             support_roof_rings: false,
             infill_overlap: 0.25,
             infill_first: false,
@@ -562,6 +579,7 @@ impl Default for Settings {
             one_by_one: Vec::new(),
             pressure_advance: 0.0,
             pressure_by_flow: Vec::new(),
+            pressure_by_accel: Vec::new(),
             tune: None,
             centre: [110.0, 110.0],
             start: String::new(),
@@ -747,6 +765,18 @@ pub enum Pattern {
     /// Rings that follow the walls inward: bends evenly every way, good
     /// for soft plastic.
     Concentric,
+    /// Straight lines the same way in every layer: walls of one line,
+    /// open from end to end (bends easily across them).
+    Aligned,
+    /// One long spiral from the middle of the bed outward: no crossings
+    /// and hardly a stop.
+    Spiral,
+    /// Lines one way for a few mm of height, then the other way: stiff
+    /// across both, with far fewer crossings than squares.
+    CrossHatch,
+    /// Two ways in every layer, both leaning as they rise: a lattice of
+    /// slanted walls, strong upward too.
+    Lattice,
 }
 
 /// What a line is part of.

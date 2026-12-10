@@ -352,6 +352,10 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
             Some("grid") => 1,
             Some("triangles") => 2,
             Some("stars") => 7,
+            Some("alignedrectilinear") => 8,
+            Some("archimedeanchords") => 9,
+            Some("crosshatch") => 10,
+            Some("2dlattice") => 11,
             Some("cubic") | Some("adaptivecubic") | Some("supportcubic") => 4,
             Some("gyroid") => 3,
             Some("honeycomb") | Some("3dhoneycomb") => 5,
@@ -641,7 +645,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         infill: Some(painted.infill.clamp(0.0, 100.0) as f64),
         pattern: match painted.pattern {
             0 => None,
-            n => Some([gc_slice::Pattern::Lines, gc_slice::Pattern::Grid, gc_slice::Pattern::Triangles, gc_slice::Pattern::Gyroid, gc_slice::Pattern::Cubic, gc_slice::Pattern::Honeycomb, gc_slice::Pattern::Concentric, gc_slice::Pattern::Stars][(n as usize - 1).min(7)]),
+            n => Some([gc_slice::Pattern::Lines, gc_slice::Pattern::Grid, gc_slice::Pattern::Triangles, gc_slice::Pattern::Gyroid, gc_slice::Pattern::Cubic, gc_slice::Pattern::Honeycomb, gc_slice::Pattern::Concentric, gc_slice::Pattern::Stars, gc_slice::Pattern::Aligned, gc_slice::Pattern::Spiral, gc_slice::Pattern::CrossHatch, gc_slice::Pattern::Lattice][(n as usize - 1).min(11)]),
         },
         walls: (painted.walls > 0).then_some(painted.walls as usize),
         ..gc_slice::Spot::default()
@@ -787,7 +791,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         adaptive: s.fine,
         solid_below: number("solid_infill_below_area", base.solid_below).clamp(0.0, 1000.0),
         layer_seconds: number("slowdown_below_layer_time", base.layer_seconds).clamp(0.0, 60.0),
-        pattern: [gc_slice::Pattern::Lines, gc_slice::Pattern::Grid, gc_slice::Pattern::Triangles, gc_slice::Pattern::Gyroid, gc_slice::Pattern::Cubic, gc_slice::Pattern::Honeycomb, gc_slice::Pattern::Concentric, gc_slice::Pattern::Stars]
+        pattern: [gc_slice::Pattern::Lines, gc_slice::Pattern::Grid, gc_slice::Pattern::Triangles, gc_slice::Pattern::Gyroid, gc_slice::Pattern::Cubic, gc_slice::Pattern::Honeycomb, gc_slice::Pattern::Concentric, gc_slice::Pattern::Stars, gc_slice::Pattern::Aligned, gc_slice::Pattern::Spiral, gc_slice::Pattern::CrossHatch, gc_slice::Pattern::Lattice]
             [(s.pattern as usize).min(7)],
         vase: s.vase,
         avoid_crossing: s.inside_travel,
@@ -838,6 +842,10 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         top_width: number("top_infill_extrusion_width", 0.0).clamp(0.0, 1.2),
         infill_width: number("infill_extrusion_width", 0.0).clamp(0.0, 1.2),
         support_width: number("support_material_extrusion_width", 0.0).clamp(0.0, 1.2),
+        tree_angle: number("support_tree_angle", number("tree_support_branch_angle", 0.0)).clamp(0.0, 60.0),
+        tree_apart: number("support_tree_branch_distance", number("tree_support_branch_distance", 0.0)).clamp(0.0, 20.0),
+        tree_tip: number("support_tree_tip_diameter", number("tree_support_tip_diameter", 0.0)).clamp(0.0, 10.0),
+        tree_thick: number("support_tree_branch_diameter", number("tree_support_branch_diameter", 0.0)).clamp(0.0, 30.0),
         support_air_below: match number("support_material_bottom_contact_distance", 0.0) {
             d if d > 0.0 => (d / (s.layer as f64).max(0.05)).round().clamp(1.0, 3.0) as usize,
             _ => 0,
@@ -966,6 +974,19 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
             table.sort_by(|a, b| a[0].total_cmp(&b[0]));
             table
         },
+        // (And "1000:0.045, 4000:0.038": at so fast a speeding up, this value.)
+        pressure_by_accel: {
+            let mut table: Vec<[f64; 2]> = std::fs::read_to_string(tuned_path())
+                .ok()
+                .and_then(|ini| profile_value(&ini, "pressure_advance_by_acceleration").map(str::to_string))
+                .unwrap_or_default()
+                .split(',')
+                .filter_map(|pair| pair.trim().trim_matches('"').split_once(':').and_then(|(accel, value)| Some([accel.trim().parse::<f64>().ok()?, value.trim().parse::<f64>().ok()?])))
+                .filter(|p| p[0] > 0.0 && (0.0..=2.0).contains(&p[1]))
+                .collect();
+            table.sort_by(|a, b| a[0].total_cmp(&b[0]));
+            table
+        },
         objects,
         one_by_one,
         spots,
@@ -1065,6 +1086,10 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "honeycomb" => s.pattern = 5,
             "rings" => s.pattern = 6,
             "stars" => s.pattern = 7,
+            "aligned" => s.pattern = 8,
+            "spiral" => s.pattern = 9,
+            "cross-hatch" => s.pattern = 10,
+            "lattice" => s.pattern = 11,
             "vase" => s.vase = true,
             "ears" => s.ears = true,
             "polyholes" => s.polyholes = true,
@@ -1141,7 +1166,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             }
             other => match other.strip_suffix('%').and_then(|n| n.parse::<f32>().ok()) {
                 Some(infill) => s.infill = infill.clamp(0.0, 100.0),
-                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, vase, ears, polyholes, one-top-wall, seam-back, seam-front, seam-left, seam-right, seam-nearest, seam-scattered, sandwich, inside-travel, light-inside, roof-only, adaptive, slanted-seam, rough, three-ways, four-ways, mirror, on-front, on-back, on-left, on-right, upside-down, on-flat1 (its biggest flat side; up to on-flat6), size150 (percent), turn90 (degrees), below20 or above20 (only the piece under or over that height in mm), pins (holes for pins in the cut), quick, good-looking or strong (a set of settings for what matters most; give it first), also=OTHER.stl (another part on the same bed), one-by-one (the parts one after the other), walls3, top5, bottom4 (so many walls and closed layers), brim5 (a brim so many mm wide), speed80 (percent of the usual speeds), supports-from-bed, supports-under30 (supports under what lies flatter than so many degrees), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
+                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, stars, aligned, spiral, cross-hatch, lattice, vase, ears, polyholes, one-top-wall, seam-back, seam-front, seam-left, seam-right, seam-nearest, seam-scattered, sandwich, inside-travel, light-inside, roof-only, adaptive, slanted-seam, rough, three-ways, four-ways, mirror, on-front, on-back, on-left, on-right, upside-down, on-flat1 (its biggest flat side; up to on-flat6), size150 (percent), turn90 (degrees), below20 or above20 (only the piece under or over that height in mm), pins (holes for pins in the cut), quick, good-looking or strong (a set of settings for what matters most; give it first), also=OTHER.stl (another part on the same bed), one-by-one (the parts one after the other), walls3, top5, bottom4 (so many walls and closed layers), brim5 (a brim so many mm wide), speed80 (percent of the usual speeds), supports-from-bed, supports-under30 (supports under what lies flatter than so many degrees), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
             },
         }
     }
@@ -1779,7 +1804,7 @@ pub fn settings_ui(
             ui.checkbox(&mut s.infill_combine, "Infill every other layer, twice as thick").on_hover_text(
                 "With thin layers (0.16 mm or less on a 0.4 mm nozzle) and squares or triangles as infill shape, the infill is laid only every other layer, with the plastic of two. As strong, and quicker. Thicker layers are left as they are. (Infill combination.)",
             );
-            const NAMES: [&str; 8] = ["Lines", "Squares", "Triangles", "Gyroid waves", "Cubes", "Honeycomb", "Rings", "Stars"];
+            const NAMES: [&str; 12] = ["Lines", "Squares", "Triangles", "Gyroid waves", "Cubes", "Honeycomb", "Rings", "Stars", "Lines all one way", "Spiral", "Cross hatch", "Lattice"];
             ui.horizontal(|ui| {
                 ui.label("Infill shape");
                 egui::ComboBox::from_id_salt("own-infill-shape").selected_text(NAMES[(s.pattern as usize).min(7)]).show_ui(ui, |ui| {
@@ -1945,7 +1970,7 @@ pub fn settings_ui(
             });
             ui.horizontal(|ui| {
                 ui.label("Infill shape there");
-                const SHAPES: [&str; 9] = ["As everywhere", "Lines", "Squares", "Triangles", "Gyroid waves", "Cubes", "Honeycomb", "Rings", "Stars"];
+                const SHAPES: [&str; 13] = ["As everywhere", "Lines", "Squares", "Triangles", "Gyroid waves", "Cubes", "Honeycomb", "Rings", "Stars", "Lines all one way", "Spiral", "Cross hatch", "Lattice"];
                 egui::ComboBox::from_id_salt("patch-shape").selected_text(SHAPES[patch.pattern.min(8) as usize]).show_ui(ui, |ui| {
                     for (n, name) in SHAPES.iter().enumerate() {
                         ui.selectable_value(&mut patch.pattern, n as u8, *name);

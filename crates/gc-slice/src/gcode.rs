@@ -622,15 +622,31 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
             // (Never more plastic a second than the hot end can melt.)
             let speed = if s.most_flow > 0.0 && per_mm > 0.0 { speed.min(s.most_flow / (per_mm * thread)) } else { speed };
             // (Pressure advance to suit how much plastic this line asks a second.)
-            if s.pressure_by_flow.len() > 1 && s.tune.is_none() && per_mm > 0.0 && !matches!(kind, Kind::Skirt | Kind::Iron) {
-                let (flow, table) = (speed * per_mm * thread, &s.pressure_by_flow);
-                let value = if flow <= table[0][0] {
-                    table[0][1]
-                } else if flow >= table[table.len() - 1][0] {
-                    table[table.len() - 1][1]
+            if (s.pressure_by_flow.len() > 1 || s.pressure_by_accel.len() > 1) && s.tune.is_none() && per_mm > 0.0 && !matches!(kind, Kind::Skirt | Kind::Iron) {
+                // (From a table: the value at `x`, between its rows.)
+                let from = |table: &[[f64; 2]], x: f64| -> f64 {
+                    if x <= table[0][0] {
+                        table[0][1]
+                    } else if x >= table[table.len() - 1][0] {
+                        table[table.len() - 1][1]
+                    } else {
+                        table.windows(2).find(|w| x <= w[1][0]).map_or(table[0][1], |w| w[0][1] + (w[1][1] - w[0][1]) * (x - w[0][0]) / (w[1][0] - w[0][0]).max(1e-9))
+                    }
+                };
+                let by_flow = if s.pressure_by_flow.len() > 1 { from(&s.pressure_by_flow, speed * per_mm * thread) } else { s.pressure_advance };
+                // (By how fast it speeds up as well: what that table
+                // says for this line, against what it says for the
+                // usual acceleration.)
+                let by_accel = if s.pressure_by_accel.len() > 1 && accel_now > 0.0 {
+                    if s.pressure_by_flow.len() > 1 || s.pressure_advance > 0.0 {
+                        from(&s.pressure_by_accel, accel_now) - from(&s.pressure_by_accel, if s.accel > 0.0 { s.accel } else { accel_now })
+                    } else {
+                        from(&s.pressure_by_accel, accel_now)
+                    }
                 } else {
-                    table.windows(2).find(|w| flow <= w[1][0]).map_or(table[0][1], |w| w[0][1] + (w[1][1] - w[0][1]) * (flow - w[0][0]) / (w[1][0] - w[0][0]).max(1e-9))
-                } * if kind == Kind::Bridge { 0.5 } else { 1.0 };
+                    0.0
+                };
+                let value = (by_flow + by_accel).clamp(0.0, 2.0) * if kind == Kind::Bridge { 0.5 } else { 1.0 };
                 if (value - pressure_now).abs() > 0.001 {
                     let _ = writeln!(g, "SET_PRESSURE_ADVANCE ADVANCE={value:.4}");
                     pressure_now = value;

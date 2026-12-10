@@ -2295,3 +2295,96 @@ fn corners_are_taken_gentler_on_the_wall_that_shows() {
     assert!(seen[0] > 10 && seen[1] > 10);
     assert!(!slice(&part, &Settings::default()).unwrap().gcode.contains("SQUARE_CORNER"));
 }
+
+#[test]
+fn trees_can_be_made_with_more_or_thicker_branches() {
+    // A roof on one leg: trees hold up the rest of it.
+    let mut part = block([0.0; 3], [6.0, 40.0, 20.0]);
+    part.extend(block([0.0, 0.0, 20.0], [40.0, 40.0, 22.0]));
+    let plastic = |s: &Settings, layer: usize| -> f64 {
+        let text = slice(&part, s).unwrap().gcode;
+        let mut on = false;
+        let mut sum = 0.0;
+        for line in layer_of(&text, layer).lines() {
+            if let Some(name) = line.strip_prefix(";TYPE:") {
+                on = name == "Support material";
+            } else if on && line.starts_with("G1 X") {
+                sum += line.split_whitespace().find_map(|w| w.strip_prefix('E')).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+            }
+        }
+        sum
+    };
+    let base = Settings { supports: true, tree_supports: true, ..Settings::default() };
+    let usual = plastic(&base, 70);
+    assert!(usual > 0.0);
+    // Stated as the usual: nothing changes.
+    assert_eq!(usual, plastic(&Settings { tree_angle: 40.0, tree_apart: 6.0, tree_tip: 2.4, tree_thick: 8.0, ..base.clone() }, 70));
+    // Closer together: more trunks high up. Thicker tips: more plastic there.
+    assert!(plastic(&Settings { tree_apart: 3.0, ..base.clone() }, 85) > plastic(&base, 85) * 1.3);
+    assert!(plastic(&Settings { tree_tip: 5.0, tree_thick: 10.0, ..base.clone() }, 85) > plastic(&base, 85) * 1.3);
+}
+
+#[test]
+fn pressure_advance_can_follow_how_fast_a_line_speeds_up() {
+    let part = block([0.0; 3], [30.0, 30.0, 3.0]);
+    // The wall that shows speeds up gentler than the rest.
+    let base = Settings { skirt: false, set_accel: true, accel: 3000.0, accels: [1000.0, 0.0, 0.0, 0.0, 0.0, 0.0], ..Settings::default() };
+    let text = slice(&part, &Settings { pressure_by_accel: vec![[1000.0, 0.05], [3000.0, 0.03]], ..base.clone() }).unwrap().gcode;
+    let before = |text: &str, kind: &str| -> f64 {
+        let layer = layer_of(text, 8);
+        layer[layer.find(&format!(";TYPE:{kind}")).unwrap()..].lines().find_map(|l| l.strip_prefix("SET_PRESSURE_ADVANCE ADVANCE=")).map_or(f64::NAN, |v| v.parse::<f64>().unwrap())
+    };
+    assert_eq!((before(&text, "External perimeter"), before(&text, "Internal infill")), (0.05, 0.03));
+    // With a value of its own for the usual: only the difference.
+    let text = slice(&part, &Settings { pressure_advance: 0.04, pressure_by_accel: vec![[1000.0, 0.05], [3000.0, 0.03]], ..base.clone() }).unwrap().gcode;
+    assert_eq!((before(&text, "External perimeter"), before(&text, "Internal infill")), (0.06, 0.04));
+}
+
+#[test]
+fn four_more_shapes_of_infill() {
+    use gc_slice::Pattern;
+    let part = block([0.0; 3], [40.0, 40.0, 10.0]);
+    // The lines of infill of a layer: each as (from, to).
+    let lines = |pattern: Pattern, layer: usize| -> Vec<[[f64; 2]; 2]> {
+        let text = slice(&part, &Settings { pattern, infill: 20.0, skirt: false, ..Settings::default() }).unwrap().gcode;
+        let (mut on, mut at, mut out) = (false, [0.0f64; 2], Vec::new());
+        for line in layer_of(&text, layer).lines() {
+            if let Some(name) = line.strip_prefix(";TYPE:") {
+                on = name == "Internal infill";
+            } else if line.starts_with("G1 X") {
+                let get = |c: char| line.split_whitespace().find_map(|w| w.strip_prefix(c)).and_then(|v| v.parse::<f64>().ok());
+                let to = [get('X').unwrap(), get('Y').unwrap()];
+                if on && line.contains(" E") {
+                    out.push([at, to]);
+                }
+                at = to;
+            }
+        }
+        out
+    };
+    let long = |l: &[[f64; 2]; 2]| (l[1][0] - l[0][0]).hypot(l[1][1] - l[0][1]);
+    let way = |l: &[[f64; 2]; 2]| ((l[1][1] - l[0][1]).atan2(l[1][0] - l[0][0]).to_degrees() + 360.0) % 180.0;
+    let ways = |all: &[[[f64; 2]; 2]]| -> Vec<i64> {
+        let mut found: Vec<i64> = all.iter().filter(|l| long(l) > 5.0).map(|l| way(l).round() as i64).collect();
+        found.sort();
+        found.dedup();
+        found
+    };
+    // All one way: the same in two layers that follow each other.
+    assert_eq!(ways(&lines(Pattern::Aligned, 20)), [45]);
+    assert_eq!(ways(&lines(Pattern::Aligned, 21)), [45]);
+    // Cross hatch: one way low, the other way 2 mm higher.
+    let (low, high) = (ways(&lines(Pattern::CrossHatch, 12)), ways(&lines(Pattern::CrossHatch, 22)));
+    assert!(low.len() == 1 && high.len() == 1 && low != high, "{low:?} {high:?}");
+    // Lattice: both ways in one layer, and stepping aside as it rises.
+    let both = ways(&lines(Pattern::Lattice, 20));
+    assert!(both.contains(&45) && both.contains(&135), "{both:?}");
+    assert_ne!(lines(Pattern::Lattice, 20), lines(Pattern::Lattice, 21));
+    // Spiral: many short pieces turning round, the same in every layer,
+    // and about as much plastic as lines.
+    let (spiral, plain) = (lines(Pattern::Spiral, 20), lines(Pattern::Lines, 20));
+    assert!(spiral.len() > 200 && ways(&spiral).is_empty());
+    assert_eq!(spiral, lines(Pattern::Spiral, 21));
+    let (a, b): (f64, f64) = (spiral.iter().map(long).sum(), plain.iter().map(long).sum());
+    assert!((a / b - 1.0).abs() < 0.25, "{a} {b}");
+}

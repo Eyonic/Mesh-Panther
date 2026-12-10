@@ -10,7 +10,7 @@ left out on purpose.
 |---|---|---|
 | Fan harder on bridges and overhangs | **done** (from `bridge_fan_speed` in the profile) | |
 | Pause or filament change at a height | **done** ("Stop at a height") | |
-| Supports: gap above and below, pattern where they touch, tree settings | air above ("Come off easier", or the contact distance of the profile), air below (`support_material_bottom_contact_distance`) and rings where they touch (`support_material_interface_pattern = concentric`) **done**; tree settings fixed | medium |
+| Supports: gap above and below, pattern where they touch, tree settings | air above ("Come off easier", or the contact distance of the profile), air below (`support_material_bottom_contact_distance`) and rings where they touch (`support_material_interface_pattern = concentric`) and of trees the lean, distance, tip and trunk thickness (`support_tree_angle`, `support_tree_branch_distance`, `support_tree_tip_diameter`, `support_tree_branch_diameter`) **done**, from the profile | medium |
 | Walls of changing width everywhere (Arachne) | one line down the middle in thin places only | large |
 | Pull-back details: speed of pushing back, extra on restart, least travel | **done** (from the profile); not: on layer change, hop only above a height | |
 | Seam: gap, inner seams staggered, wipe along the loop, slanted seam only where it helps | gap (`seam_gap` in the profile) and a step inward at the end ("Tuck the seam in") **done**; the rest not | small to medium |
@@ -21,12 +21,12 @@ left out on purpose.
 | Layer heights set by hand | automatic, or a height of its own between two levels ("Different between two heights") **done**; no curve drawn by hand | medium |
 | Modifier bodies, settings per height range, bodies that take away | paint, a few values per part, and infill and walls between two heights **done**; modifier bodies not | medium |
 | Flow slowing down ahead of a slower line | **done** (with "Slow down and speed up in steps"), where the next line begins where the last one stopped | |
-| Pressure advance by acceleration too, with its own tuning print | by flow, table written by hand | medium |
+| Pressure advance by acceleration too, with its own tuning print | by flow and by acceleration **done**, both tables written by hand (`pressure_advance_by_flow`, `pressure_advance_by_acceleration` in tuned.ini); the tuning print finds one value, not the table | small |
 | Line width per kind of line (first layer, infill, supports) | general, outer wall, top, infill and supports **done** (`infill_extrusion_width`, `support_material_extrusion_width` in the profile); first layer not | small |
 | Cornering per kind of line, travel acceleration | travel acceleration (`travel_acceleration`) and cornering on the outer wall against the rest (`outer_wall_jerk`, `default_jerk`, written as Klipper's square corner velocity) **done**, from the profile | small |
 | Speeds: first-layer infill, number of slow layers, where supports touch | slow layers ("Full speed from layer") and the filling of the first layer (`first_layer_infill_speed`) **done**; where supports touch not | small |
 | Pattern of top and bottom, flow of the top, overlap of infill and wall | lines from one side, or rings (`top_fill_pattern = concentric`), flow of the top (`top_solid_infill_flow_ratio`) and the overlap (`infill_overlap`) **done**, all from the profile; a pattern for the bottom not | small |
-| More infill shapes (about 20) | 8 (stars added), plus adaptive and the vault | small each |
+| More infill shapes (about 20) | 12 (stars, lines all one way, spiral, cross hatch and lattice added), plus adaptive and the vault | small each |
 | Rough skin: kinds of noise, on holes, on all walls | one kind; outside, painted, or in holes too (`fuzzy_skin = all`) **done** | small |
 | Brim: inside only, gap to the part, painted ears | width, automatic ears, and the gap **done** (`brim_separation` in the profile) | small |
 | Vase: smooth spiral, flow at begin and end | plain spiral | small |

@@ -44,18 +44,18 @@ fn nearest_edge(shapes: &Shapes, p: P) -> Option<P> {
 
 /// Where trunks begin under a plate: places all over it, about `APART`
 /// from each other.
-fn tips(plate: &Shapes) -> Vec<P> {
+fn tips(plate: &Shapes, apart: f64) -> Vec<P> {
     let mut out: Vec<P> = Vec::new();
     let add = |p: P, out: &mut Vec<P>| {
-        if out.iter().all(|q| away(p, *q) > APART * 0.8) {
+        if out.iter().all(|q| away(p, *q) > apart * 0.8) {
             out.push(p);
         }
     };
     for angle in [0.0, std::f64::consts::FRAC_PI_2] {
-        for run in fill::apart(plate, APART, angle) {
+        for run in fill::apart(plate, apart, angle) {
             for line in run.chunks_exact(2) {
                 let long = away(line[0], line[1]);
-                let steps = (long / APART).ceil().max(1.0) as usize;
+                let steps = (long / apart).ceil().max(1.0) as usize;
                 for k in 0..=steps {
                     // (A little in from the ends, so the trunk stands
                     // under the plate, not beside it.)
@@ -83,6 +83,12 @@ fn tips(plate: &Shapes) -> Vec<P> {
 pub fn grow(hang_at: &[Shapes], outlines: &[Shapes], heights: &[(f64, f64)], s: &Settings) -> (Vec<Shapes>, Vec<Shapes>) {
     let n = outlines.len();
     let gap = s.support_gap + s.width / 2.0;
+    // (How the trees are made: as asked, or the usual.)
+    let or = |asked: f64, usual: f64, least: f64, most: f64| if asked > 0.0 { asked.clamp(least, most) } else { usual };
+    let apart = or(s.tree_apart, APART, 2.0, 20.0);
+    let thin = or(s.tree_tip / 2.0, THIN, 0.4, 5.0);
+    let thick = or(s.tree_thick / 2.0, THICK, 1.0, 15.0).max(thin);
+    let slope = or(s.tree_angle, 40.0, 5.0, 60.0).to_radians().tan();
     let clear = |i: usize, shape: &Shapes| -> Shapes {
         let free = without(shape, &grown(&outlines[i], gap));
         match outlines.get(i + 1) {
@@ -104,13 +110,13 @@ pub fn grow(hang_at: &[Shapes], outlines: &[Shapes], heights: &[(f64, f64)], s: 
         }
         plates.insert(0, clear(i, &hang_at[i]));
         // Where a trunk may not stand: in the part, or within a line of it.
-        let keep_out = grown(&outlines[i], gap + THIN * 0.5);
+        let keep_out = grown(&outlines[i], gap + thin * 0.5);
         // Each trunk leans towards its nearest neighbour, as far as a
         // slope of 40 degrees lets it, and gets a little thicker.
-        let lean = h * 0.84;
+        let lean = h * slope;
         let places: Vec<P> = trunks.iter().map(|t| t.at).collect();
         for (k, trunk) in trunks.iter_mut().enumerate() {
-            let near = places.iter().enumerate().filter(|(m, _)| *m != k).map(|(_, p)| (*p, away(*p, trunk.at))).filter(|(_, far)| *far < APART * 2.5).min_by(|a, b| a.1.total_cmp(&b.1));
+            let near = places.iter().enumerate().filter(|(m, _)| *m != k).map(|(_, p)| (*p, away(*p, trunk.at))).filter(|(_, far)| *far < apart * 2.5).min_by(|a, b| a.1.total_cmp(&b.1));
             if let Some((to, far)) = near.filter(|(_, far)| *far > 1e-6) {
                 let step = lean.min(far / 2.0);
                 let moved = [trunk.at[0] + (to[0] - trunk.at[0]) * step / far, trunk.at[1] + (to[1] - trunk.at[1]) * step / far];
@@ -118,7 +124,7 @@ pub fn grow(hang_at: &[Shapes], outlines: &[Shapes], heights: &[(f64, f64)], s: 
                     trunk.at = moved;
                 }
             }
-            trunk.thick = (trunk.thick + h * 0.1).min(THICK);
+            trunk.thick = (trunk.thick + h * 0.1).min(thick);
         }
         // One that meets the part steps aside if a small step does it;
         // otherwise it ends there, standing on the part.
@@ -137,9 +143,9 @@ pub fn grow(hang_at: &[Shapes], outlines: &[Shapes], heights: &[(f64, f64)], s: 
         });
         // New trunks under the plate that is done.
         if let Some(done) = done {
-            for tip in tips(&clear(i, &done)) {
-                if !fill::inside(&keep_out, tip) && trunks.iter().all(|t| away(t.at, tip) > t.thick.max(APART * 0.4)) {
-                    trunks.push(Trunk { at: tip, thick: THIN });
+            for tip in tips(&clear(i, &done), apart) {
+                if !fill::inside(&keep_out, tip) && trunks.iter().all(|t| away(t.at, tip) > t.thick.max(apart * 0.4)) {
+                    trunks.push(Trunk { at: tip, thick: thin });
                 }
             }
         }
@@ -151,7 +157,7 @@ pub fn grow(hang_at: &[Shapes], outlines: &[Shapes], heights: &[(f64, f64)], s: 
                 if away(trunks[k].at, trunks[m].at) < 0.5 {
                     let other = trunks.remove(m);
                     trunks[k].at = [(trunks[k].at[0] + other.at[0]) / 2.0, (trunks[k].at[1] + other.at[1]) / 2.0];
-                    trunks[k].thick = trunks[k].thick.hypot(other.thick).min(THICK);
+                    trunks[k].thick = trunks[k].thick.hypot(other.thick).min(thick);
                 } else {
                     m += 1;
                 }

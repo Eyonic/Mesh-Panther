@@ -1179,6 +1179,31 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                     }
                     Pattern::Gyroid => fill::gyroid(open, room, heights[i].0),
                     Pattern::Honeycomb => fill::honeycomb(open, room, sp),
+                    Pattern::Aligned => fill::lines(open, room, std::f64::consts::FRAC_PI_4),
+                    Pattern::CrossHatch => {
+                        let turn = if ((heights[i].0 / 2.0).floor() as i64) % 2 == 0 { 1.0 } else { 3.0 };
+                        fill::lines(open, room, turn * std::f64::consts::FRAC_PI_4)
+                    }
+                    Pattern::Lattice => {
+                        let step = heights[i].0 * 0.7;
+                        let pieces: Vec<Vec<P>> = [(45.0f64, step), (135.0, -step)].iter().flat_map(|(a, aside)| fill::shifted(open, room * 2.0, a.to_radians(), *aside)).collect();
+                        fill::chained(open, pieces, room * 2.0 * 1.5)
+                    }
+                    Pattern::Spiral => {
+                        // (Round the middle of the bed, so every layer
+                        // lies on the one below; as far as the room goes.)
+                        let c = s.centre;
+                        let far = open.iter().flatten().flatten().map(|p| dist(*p, c)).fold(0.0, f64::max);
+                        let near = if fill::inside(open, c) { 0.0 } else { open.iter().flatten().flatten().map(|p| dist(*p, c)).fold(f64::MAX, f64::min).max(room) - room };
+                        let per_turn = room / std::f64::consts::TAU;
+                        let (mut turn, mut line) = (near / per_turn, Vec::new());
+                        while turn * per_turn <= far + room && line.len() < 400_000 {
+                            let r = turn * per_turn;
+                            line.push([c[0] + r * turn.cos(), c[1] + r * turn.sin()]);
+                            turn += (1.0 / r.max(1.0)).min(0.3);
+                        }
+                        fill::clipped(vec![line], open)
+                    }
                     Pattern::Concentric => {
                         let (mut rings, mut left) = (Vec::new(), grown(open, -room / 2.0));
                         for _ in 0..400 {
@@ -1203,7 +1228,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             // (Waves and honeycomb do not lie over themselves at half as
             // many: those stay as they are.)
             let zones: Vec<(Shapes, f64)> = match under_roof.get(i) {
-                Some((dense, half)) if !matches!(s.pattern, Pattern::Gyroid | Pattern::Honeycomb | Pattern::Concentric) => {
+                Some((dense, half)) if !matches!(s.pattern, Pattern::Gyroid | Pattern::Honeycomb | Pattern::Concentric | Pattern::Spiral) => {
                     let (mut dense, mut half) = (both(&open, dense), both(&open, half));
                     if s.infill_adaptive {
                         // (And a band along the walls: all of it close to
