@@ -28,10 +28,10 @@ left out on purpose.
 | Pattern of top and bottom, flow of the top, overlap of infill and wall | lines from one side only | small |
 | More infill shapes (about 20) | 8 (stars added), plus adaptive and the vault | small each |
 | Rough skin: kinds of noise, on holes, on all walls | one kind, outside or painted | small |
-| Brim: inside only, gap to the part, painted ears | width and automatic ears | small |
+| Brim: inside only, gap to the part, painted ears | width, automatic ears, and the gap **done** (`brim_separation` in the profile) | small |
 | Vase: smooth spiral, flow at begin and end | plain spiral | small |
 | Fan for where supports touch and for ironing, kick-start | not there | small |
-| Raft: gap and how much wider | fixed | small |
+| Raft: gap and how much wider | gap **done** (`raft_contact_distance` in the profile) | small |
 | Bed mesh only under the print | not there (little gain) | small |
 | Exact Z height, one extra wall every other layer, infill first, direction of the walls, timelapse | not there | small each |
 | Arcs (G2/G3), pull-back by the firmware | not there (little gain on Klipper) | small |

@@ -119,6 +119,9 @@ pub struct Settings {
     pub seam_random: bool,
     /// A brim this many mm wide around the first layer (0: none).
     pub brim: f64,
+    /// A slit this wide between the brim and the part, so it breaks off
+    /// clean (0: against the part).
+    pub brim_gap: f64,
     /// Supports under what hangs in the air.
     pub supports: bool,
     /// Supports as trees: a thin plate under what hangs, on trunks that
@@ -143,6 +146,8 @@ pub struct Settings {
     pub support_air: usize,
     /// A raft: this many throwaway layers under the part (0: none).
     pub raft_layers: usize,
+    /// The air between the raft and the part, in mm.
+    pub raft_gap: f64,
     /// The hole of the nozzle in mm.
     pub nozzle_hole: f64,
     /// Speed over open air in mm/s.
@@ -406,6 +411,7 @@ impl Default for Settings {
             seam_side: None,
             seam_random: false,
             brim: 0.0,
+            brim_gap: 0.0,
             supports: false,
             tree_supports: false,
             bridge_span: 60.0,
@@ -416,6 +422,7 @@ impl Default for Settings {
             support_gap: 0.5,
             support_air: 1,
             raft_layers: 0,
+            raft_gap: 0.1,
             nozzle_hole: 0.4,
             bridge_speed: 25.0,
             seam_gap: 0.0,

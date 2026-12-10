@@ -2001,3 +2001,14 @@ fn the_speed_can_climb_over_the_first_few_layers() {
     assert_eq!(fastest(&climbing, 4), full);
     assert_eq!(layer_of(&plain, 6), layer_of(&climbing, 6));
 }
+
+#[test]
+fn a_brim_can_keep_a_slit_from_the_part() {
+    let part = block([0.0; 3], [20.0, 20.0, 2.0]);
+    let reach = |gap: f64| -> f64 {
+        let text = slice(&part, &Settings { brim: 3.0, brim_gap: gap, skirt: false, ..Settings::default() }).unwrap().gcode;
+        let xs: Vec<f64> = layer_of(&text, 0).lines().filter(|l| l.starts_with("G1 X") && l.contains(" E")).filter_map(|l| l.split_whitespace().find_map(|w| w.strip_prefix('X')).and_then(|v| v.parse().ok())).collect();
+        xs.iter().cloned().fold(f64::MIN, f64::max) - xs.iter().cloned().fold(f64::MAX, f64::min)
+    };
+    assert!((reach(0.3) - reach(0.0) - 0.6).abs() < 0.02, "{} {}", reach(0.3), reach(0.0));
+}

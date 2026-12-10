@@ -711,7 +711,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         if i == 0 && s.brim > 0.0 && s.raft_layers == 0 {
             // Rings against the outside of the part, the outermost first.
             for k in (1..=(s.brim / sp).round() as usize).rev() {
-                for shape in grown(&outlines[0], w / 2.0 + k as f64 * sp) {
+                for shape in grown(&outlines[0], w / 2.0 + k as f64 * sp + s.brim_gap.clamp(0.0, 2.0)) {
                     if let Some(outside) = shape.first() {
                         paths.push(Path { kind: Kind::Skirt, points: outside.clone(), closed: true, slow: Vec::new(), width: 0.0, lift: Vec::new() });
                     }
@@ -1315,7 +1315,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             }
             raft.push(Layer { z, height: h, paths, spiral: false, inside: Shapes::new(), rooms: Shapes::new(), seams: Vec::new() });
         }
-        let up = z + 0.1;
+        let up = z + s.raft_gap.clamp(0.0, 0.5);
         for layer in &mut layers {
             layer.z += up;
         }
