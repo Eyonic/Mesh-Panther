@@ -393,7 +393,8 @@ whether everything fits.
 - **Move another object**: drag it in the 3D view and it slides over the
   bed; with Shift it goes up and down. "move" opens the list with exact
   places, turned, upside down, and how much one runs into the other.
-- **Name, copy**: right-click the tab of the object you are drawing.
+- **Name**: double-click the tab of the object you are drawing and type.
+- **Copy**: right-click that tab.
 - **all**: shows the other objects with the one you are drawing, or
   only that one.
 - **Take one out**: right-click its tab.

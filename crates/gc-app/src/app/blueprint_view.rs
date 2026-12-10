@@ -441,6 +441,7 @@ pub struct Session {
     photo_owner: String,
     /// The name of an object being typed.
     object_name: Option<String>,
+    object_name_fresh: bool,
     /// Another part being dragged in the 3D view: which, where it was
     /// grabbed, and where it was then.
     moving_other: Option<(usize, glam::Vec3, [f32; 3])>,
@@ -573,6 +574,7 @@ impl Session {
             photos: Vec::new(),
             photo_owner: String::new(),
             object_name: None,
+            object_name_fresh: false,
             moving_other: None,
             refit_wanted: false,
             hide_others: false,
@@ -6750,19 +6752,31 @@ impl App {
                         let (mut go, mut gone, mut add) = (None, None, None);
                         for name in session.bp.objects_in_order() {
                             if name == own {
-                                let tab = ui.selectable_label(true, &own).on_hover_text(
-                                    "The object you are drawing. Right-click to give it a name or make a copy. The other objects are shown in orange: drag one in the 3D view to move it (with Shift: up and down).",
-                                );
-                                tab.context_menu(|ui| {
-                                    let typing = session.object_name.get_or_insert_with(|| own.clone());
-                                    ui.label("Name");
-                                    let typed = ui.text_edit_singleline(typing);
-                                    if (typed.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) || ui.button("Keep the name").clicked() {
+                                // (Its name being typed: in the tab itself.)
+                                if let Some(typing) = &mut session.object_name {
+                                    let typed = ui.add(egui::TextEdit::singleline(typing).desired_width(110.0));
+                                    if std::mem::take(&mut session.object_name_fresh) {
+                                        typed.request_focus();
+                                    } else if typed.lost_focus() {
                                         let new = session.object_name.take().unwrap_or_default();
-                                        session.checkpoint();
-                                        if session.bp.rename_object(&own, &new) {
-                                            session.photo_owner = session.bp.own_name();
+                                        if !ui.input(|i| i.key_pressed(egui::Key::Escape)) && new.trim() != own {
+                                            session.checkpoint();
+                                            if session.bp.rename_object(&own, &new) {
+                                                session.photo_owner = session.bp.own_name();
+                                            }
                                         }
+                                    }
+                                    continue;
+                                }
+                                let tab = ui.selectable_label(true, &own).on_hover_text(
+                                    "The object you are drawing. Double-click to give it a name; right-click for a copy. The other objects are shown in orange: drag one in the 3D view to move it (with Shift: up and down).",
+                                );
+                                if tab.double_clicked() {
+                                    (session.object_name, session.object_name_fresh) = (Some(own.clone()), true);
+                                }
+                                tab.context_menu(|ui| {
+                                    if ui.button("Give it a name").clicked() {
+                                        (session.object_name, session.object_name_fresh) = (Some(own.clone()), true);
                                         ui.close();
                                     }
                                     if ui.button("A copy of it as a new object").clicked() {
