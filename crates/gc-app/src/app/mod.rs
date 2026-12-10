@@ -112,6 +112,7 @@ enum DialogPurpose {
     SliceProfile,
     /// An STL file to print on the same bed as the part.
     PlatePart,
+    PlateZone,
 }
 
 /// Everything that decides what the 3D image looks like. A frame is only
@@ -632,6 +633,10 @@ impl App {
             }
             Some(slicing::ProfileAction::AddPart) => {
                 self.dialog_purpose = DialogPurpose::PlatePart;
+                self.file_dialog.pick_file();
+            }
+            Some(slicing::ProfileAction::AddZone) => {
+                self.dialog_purpose = DialogPurpose::PlateZone;
                 self.file_dialog.pick_file();
             }
             Some(slicing::ProfileAction::Forget) => {
@@ -1683,6 +1688,10 @@ impl App {
                 DialogPurpose::DesignSave => self.design_save_only(&path),
                 DialogPurpose::SliceProfile => self.take_profile(&path),
                 DialogPurpose::PlatePart => match slicing::add_to_plate(&path) {
+                    Ok(done) => self.say(&done),
+                    Err(why) => self.say(&why),
+                },
+                DialogPurpose::PlateZone => match slicing::add_zone(&path, 100.0, 0) {
                     Ok(done) => self.say(&done),
                     Err(why) => self.say(&why),
                 },

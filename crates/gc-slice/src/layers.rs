@@ -322,6 +322,11 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
     let in_spots = |z: f64, pick: &dyn Fn(&crate::Spot) -> bool| -> Shapes {
         let mut all = Shapes::new();
         for spot in s.spots.iter().filter(|spot| pick(spot)) {
+            if !spot.body.is_empty() {
+                let there: Vec<Triangle> = spot.body.iter().map(|t| t.map(|p| [p[0] + shift[0], p[1] + shift[1], p[2] + shift[2]])).collect();
+                all = either(&all, &cut(&there, z as f32));
+                continue;
+            }
             if let Some(half) = spot.flat {
                 if spot.between.is_some_and(|b| z < b[0] || z > b[1]) {
                     continue;
@@ -461,10 +466,30 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         .collect();
     // More walls in a spot: there the room begins further in.
     let most_walls = s.spots.iter().filter_map(|spot| spot.walls).max().unwrap_or(0).min(12);
+    // (And where a layer hangs over the one below, when asked: what
+    // sticks out, and a few lines round it.)
+    let hung: Vec<Shapes> = if s.overhang_walls && !s.vase {
+        (0..outlines.len())
+            .map(|i| match i {
+                0 => Shapes::new(),
+                _ => {
+                    let out = opened(&without(&outlines[i], &grown(&outlines[i - 1], w * 0.5)), w * 0.5);
+                    if area(&out) > w * w * 4.0 { both(&grown(&out, w * 3.0), &outlines[i]) } else { Shapes::new() }
+                }
+            })
+            .collect()
+    } else {
+        vec![Shapes::new(); outlines.len()]
+    };
+    let most_walls = if hung.iter().any(|h| !h.is_empty()) { most_walls.max(s.walls + 2) } else { most_walls };
+    let in_spots_or_hung = |i: usize, walls: usize| -> Shapes {
+        let there = in_spots(heights[i].0, &|spot| spot.walls.is_some_and(|n| n.min(12) >= walls));
+        if walls <= s.walls + 2 && !hung[i].is_empty() { either(&there, &hung[i]) } else { there }
+    };
     if most_walls > s.walls && !s.vase {
         for i in 0..outlines.len() {
             for walls in s.walls + 1..=most_walls {
-                let there = in_spots(heights[i].0, &|spot| spot.walls.is_some_and(|n| n.min(12) >= walls));
+                let there = in_spots_or_hung(i, walls);
                 if !there.is_empty() {
                     inner[i] = without(&inner[i], &without(&there, &grown(&outlines[i], -(w / 2.0 + (walls as f64 - overlap) * room_of(heights[i].1)))));
                 }
@@ -804,7 +829,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             // far as its spot reaches.)
             if most_walls > s.walls && !s.vase {
                 for k in (s.walls..most_walls).rev() {
-                    let there = in_spots(heights[i].0, &|spot| spot.walls.is_some_and(|n| n.min(12) > k));
+                    let there = in_spots_or_hung(i, k + 1);
                     if there.is_empty() {
                         continue;
                     }

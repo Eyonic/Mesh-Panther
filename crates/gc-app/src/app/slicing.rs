@@ -634,9 +634,43 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
     let mut triangles = triangles;
     let whole = triangles.len();
     triangles.extend(painted.dabs.iter().map(|(at, _)| [*at; 3]));
+    // Zones from files go along too: four marks a known way apart, from
+    // which is read afterwards where the part went.
+    let zones = if tune.is_none() && s.own { zones() } else { Vec::new() };
+    const MARKS: [[f32; 3]; 4] = [[0.0; 3], [100.0, 0.0, 0.0], [0.0, 100.0, 0.0], [0.0, 0.0, 100.0]];
+    if !zones.is_empty() {
+        triangles.extend(MARKS.iter().map(|at| [*at; 3]));
+    }
     let triangles = placed_whole(triangles, &s);
     let (mut triangles, turned) = if s.best_side { gc_slice::best_side_down(&triangles) } else { (triangles, false) };
-    let dabs: Vec<[f32; 3]> = triangles.split_off(whole).iter().map(|t| t[0]).collect();
+    let mut dabs: Vec<[f32; 3]> = triangles.split_off(whole).iter().map(|t| t[0]).collect();
+    let marks: Vec<[f32; 3]> = if zones.is_empty() { Vec::new() } else { dabs.split_off(dabs.len() - 4) };
+    let dabs = dabs;
+    let mut zone_spots: Vec<gc_slice::Spot> = Vec::new();
+    for (path, infill, walls) in &zones {
+        let bytes = std::fs::read(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+        let body: Vec<gc_slice::Triangle> = gc_slice::read_stl(&bytes)
+            .map_err(|e| format!("{}: {e}", path.display()))?
+            .into_iter()
+            .map(|t| {
+                t.map(|p| {
+                    let mut q = marks[0];
+                    for a in 0..3 {
+                        for k in 0..3 {
+                            q[k] += (marks[a + 1][k] - marks[0][k]) * p[a] / 100.0;
+                        }
+                    }
+                    q
+                })
+            })
+            .collect();
+        zone_spots.push(gc_slice::Spot {
+            infill: (*infill >= 0.0).then_some(infill.clamp(0.0, 100.0) as f64),
+            walls: (*walls > 0).then_some(*walls as usize),
+            body,
+            ..gc_slice::Spot::default()
+        });
+    }
     let triangles = cut_level(triangles, &s);
     let grown_by = if s.size.is_finite() && s.size > 0.0 { (s.size / 100.0).clamp(0.01, 100.0) } else { 1.0 };
     let stronger_at = |at: [f32; 3], r: f32, dx: f64, dy: f64| gc_slice::Spot {
@@ -676,6 +710,10 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         });
     }
     let others = if tune.is_none() && s.own { plate() } else { Vec::new() };
+    if !zone_spots.is_empty() && (!others.is_empty() || s.copies > 1 || (s.cut_at.is_finite() && s.cut_at > 0.0)) {
+        return Err("A zone from a file works with one whole part on the bed: take the other parts, the copies or the cut off, or the zone.".to_string());
+    }
+    spots.extend(zone_spots);
     // The other parts that are made their own way: a box round each, in
     // which the infill and the walls are as asked for that part.
     let ways = PLATE_WAYS.lock().map(|w| w.clone()).unwrap_or_default();
@@ -842,6 +880,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         top_width: number("top_infill_extrusion_width", 0.0).clamp(0.0, 1.2),
         infill_width: number("infill_extrusion_width", 0.0).clamp(0.0, 1.2),
         support_width: number("support_material_extrusion_width", 0.0).clamp(0.0, 1.2),
+        overhang_walls: number("extra_perimeters_on_overhangs", 0.0) > 0.5,
         tree_angle: number("support_tree_angle", number("tree_support_branch_angle", 0.0)).clamp(0.0, 60.0),
         tree_apart: number("support_tree_branch_distance", number("tree_support_branch_distance", 0.0)).clamp(0.0, 20.0),
         tree_tip: number("support_tree_tip_diameter", number("tree_support_tip_diameter", 0.0)).clamp(0.0, 10.0),
@@ -1131,6 +1170,16 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "slanted-seam" => s.scarf = true,
             "rough" => s.fuzzy = true,
             "mirror" => s.mirror = true,
+            zone if zone.starts_with("zone=") => {
+                // zone=FILE.stl:INFILL[:WALLS]
+                let wrong = || format!("\"{zone}\" is not zone=FILE.stl:INFILL or zone=FILE.stl:INFILL:WALLS");
+                let (file, rest) = zone[5..].split_once(".stl:").ok_or_else(wrong)?;
+                let file = format!("{file}.stl");
+                let mut numbers = rest.split(':').map(|t| t.trim_end_matches('%').parse::<f32>().map_err(|_| wrong()));
+                let infill = numbers.next().ok_or_else(wrong)??;
+                let walls = numbers.next().transpose()?.unwrap_or(0.0).clamp(0.0, 12.0) as u8;
+                add_zone(Path::new(&file), infill, walls)?;
+            }
             also if also.starts_with("also=") => {
                 add_to_plate(Path::new(&also[5..]))?;
             }
@@ -1166,7 +1215,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             }
             other => match other.strip_suffix('%').and_then(|n| n.parse::<f32>().ok()) {
                 Some(infill) => s.infill = infill.clamp(0.0, 100.0),
-                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, stars, aligned, spiral, cross-hatch, lattice, vase, ears, polyholes, one-top-wall, seam-back, seam-front, seam-left, seam-right, seam-nearest, seam-scattered, sandwich, inside-travel, light-inside, roof-only, adaptive, slanted-seam, rough, three-ways, four-ways, mirror, on-front, on-back, on-left, on-right, upside-down, on-flat1 (its biggest flat side; up to on-flat6), size150 (percent), turn90 (degrees), below20 or above20 (only the piece under or over that height in mm), pins (holes for pins in the cut), quick, good-looking or strong (a set of settings for what matters most; give it first), also=OTHER.stl (another part on the same bed), one-by-one (the parts one after the other), walls3, top5, bottom4 (so many walls and closed layers), brim5 (a brim so many mm wide), speed80 (percent of the usual speeds), supports-from-bed, supports-under30 (supports under what lies flatter than so many degrees), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
+                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, stars, aligned, spiral, cross-hatch, lattice, vase, ears, polyholes, one-top-wall, seam-back, seam-front, seam-left, seam-right, seam-nearest, seam-scattered, sandwich, inside-travel, light-inside, roof-only, adaptive, slanted-seam, rough, three-ways, four-ways, mirror, on-front, on-back, on-left, on-right, upside-down, on-flat1 (its biggest flat side; up to on-flat6), size150 (percent), turn90 (degrees), below20 or above20 (only the piece under or over that height in mm), pins (holes for pins in the cut), quick, good-looking or strong (a set of settings for what matters most; give it first), also=OTHER.stl (another part on the same bed), zone=OTHER.stl:40 (that much infill where that solid runs through the part; :40:5 for walls too), one-by-one (the parts one after the other), walls3, top5, bottom4 (so many walls and closed layers), brim5 (a brim so many mm wide), speed80 (percent of the usual speeds), supports-from-bed, supports-under30 (supports under what lies flatter than so many degrees), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
             },
         }
     }
@@ -1277,6 +1326,29 @@ static PLATE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new())
 /// How each of them is made, where that is not as everything else:
 /// infill in percent (under 0: as everywhere) and walls (0: as everywhere).
 static PLATE_WAYS: std::sync::Mutex<Vec<(f32, u8)>> = std::sync::Mutex::new(Vec::new());
+
+/// Zones: solids from files that mark where the part is made
+/// differently. Each lies where its file says, measured like the part's
+/// own file. Infill in percent (under 0: as everywhere) and walls (0: as
+/// everywhere).
+static ZONES: std::sync::Mutex<Vec<(PathBuf, f32, u8)>> = std::sync::Mutex::new(Vec::new());
+
+pub fn zones() -> Vec<(PathBuf, f32, u8)> {
+    ZONES.lock().map(|z| z.clone()).unwrap_or_default()
+}
+
+/// One more of them; it must be an STL that can be read.
+pub fn add_zone(path: &Path, infill: f32, walls: u8) -> Result<String, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+    let triangles = gc_slice::read_stl(&bytes).map_err(|e| format!("{}: {e} (a zone must be an STL file)", path.display()))?;
+    if triangles.is_empty() {
+        return Err(format!("{} holds no solid", path.display()));
+    }
+    if let Ok(mut zones) = ZONES.lock() {
+        zones.push((path.to_path_buf(), infill, walls));
+    }
+    Ok(format!("Where {} runs through the part, it is made differently", path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())))
+}
 
 /// Those parts.
 pub fn plate() -> Vec<PathBuf> {
@@ -1571,6 +1643,7 @@ pub enum ProfileAction {
     Pick,
     /// Pick an STL file to print on the same bed.
     AddPart,
+    AddZone,
     Forget,
 }
 
@@ -2124,6 +2197,31 @@ pub fn settings_ui(
             }
             if ui.button("Another part on the bed…").on_hover_text("Pick an STL file: it is printed beside this part, in the same print and with the same settings. Klipper can leave out one that came loose while the others go on.").clicked() {
                 action = Some(ProfileAction::AddPart);
+            }
+            // Zones: solids that mark where the part is made differently.
+            let mut gone: Option<usize> = None;
+            if let Ok(mut zones) = ZONES.lock() {
+                for (n, zone) in zones.iter_mut().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("zone {}", zone.0.file_name().map_or_else(|| zone.0.display().to_string(), |name| name.to_string_lossy().into_owned())));
+                        if zone.1 < 0.0 {
+                            zone.1 = 100.0;
+                        }
+                        ui.add(egui::DragValue::new(&mut zone.1).speed(0.5).range(0.0..=100.0).suffix(" %")).on_hover_text("Infill where this solid runs through the part");
+                        let mut walls = zone.2 as i32;
+                        ui.add(egui::DragValue::new(&mut walls).speed(0.1).range(0..=12).suffix(" walls")).on_hover_text("Walls in there, when that is more than everywhere (0: as everywhere)");
+                        zone.2 = walls as u8;
+                        if ui.small_button("×").on_hover_text("Take this zone off").clicked() {
+                            gone = Some(n);
+                        }
+                    });
+                }
+                if let Some(n) = gone {
+                    zones.remove(n);
+                }
+            }
+            if ui.button("A zone made differently…").on_hover_text("Pick an STL file of a solid that lies where the part needs more: where it runs through the part, the infill and walls are as you set here. It lies where its file says, measured like the part's own file, so make it in the same drawing as the part.").clicked() {
+                action = Some(ProfileAction::AddZone);
             }
             if s.copies > 1 || !others.is_empty() {
                 ui.checkbox(&mut s.one_by_one, "One part after the other").on_hover_text(

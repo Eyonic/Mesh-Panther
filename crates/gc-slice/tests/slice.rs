@@ -1441,7 +1441,7 @@ fn a_spot_in_the_part_gets_its_own_infill_shape_and_walls() {
     let plain = slice(&part, &base).unwrap().gcode;
     // A ball of 8 mm at the left, halfway up: 60 % infill in there.
     let spot = Spot { at: [10.0, 20.0, 5.0], radius: 8.0, infill: Some(60.0), pattern: None, walls: None, ..Spot::default() };
-    let dense = slice(&part, &Settings { spots: vec![spot], ..base.clone() }).unwrap().gcode;
+    let dense = slice(&part, &Settings { spots: vec![spot.clone()], ..base.clone() }).unwrap().gcode;
     let (left, right) = (93.0..107.0, 113.0..127.0);
     assert!(long_in(layer_of(&dense, 25), "Internal infill", left.clone()) > long_in(layer_of(&plain, 25), "Internal infill", left.clone()) * 1.8);
     // (By as much as the round of the ball there is bigger than its
@@ -1455,7 +1455,7 @@ fn a_spot_in_the_part_gets_its_own_infill_shape_and_walls() {
     // at -3, so every open layer has some; less of it near its ends.
     assert!(long_in(layer_of(&dense, 8), "Internal infill", left.clone()) < long_in(layer_of(&dense, 25), "Internal infill", left.clone()));
     // Another shape in there: rings, and nothing else changes outside.
-    let rings = slice(&part, &Settings { spots: vec![Spot { infill: None, pattern: Some(Pattern::Concentric), ..spot }], ..base.clone() }).unwrap().gcode;
+    let rings = slice(&part, &Settings { spots: vec![Spot { infill: None, pattern: Some(Pattern::Concentric), ..spot.clone() }], ..base.clone() }).unwrap().gcode;
     assert_ne!(layer_of(&rings, 25), layer_of(&plain, 25));
     // More walls in there: more inner wall on that side only, and the
     // wall that shows untouched.
@@ -1465,7 +1465,7 @@ fn a_spot_in_the_part_gets_its_own_infill_shape_and_walls() {
     assert!((long_in(layer_of(&walled, 25), "Perimeter", far.clone()) - long_in(layer_of(&plain, 25), "Perimeter", far)).abs() < 1.0);
     assert_eq!(printed(layer_of(&walled, 25), "External perimeter"), printed(layer_of(&plain, 25), "External perimeter"));
     // A spot outside the part changes nothing.
-    let away = slice(&part, &Settings { spots: vec![Spot { at: [200.0, 0.0, 5.0], ..spot }], ..base }).unwrap().gcode;
+    let away = slice(&part, &Settings { spots: vec![Spot { at: [200.0, 0.0, 5.0], ..spot.clone() }], ..base }).unwrap().gcode;
     assert_eq!(away, plain);
 }
 
@@ -2387,4 +2387,68 @@ fn four_more_shapes_of_infill() {
     assert_eq!(spiral, lines(Pattern::Spiral, 21));
     let (a, b): (f64, f64) = (spiral.iter().map(long).sum(), plain.iter().map(long).sum());
     assert!((a / b - 1.0).abs() < 0.25, "{a} {b}");
+}
+
+#[test]
+fn what_hangs_over_gets_two_walls_more() {
+    // A block with a wider block on top: the first layer of the wide
+    // one hangs over all round.
+    let mut part = block([10.0, 10.0, 0.0], [30.0, 30.0, 4.0]);
+    part.extend(block([0.0, 0.0, 4.0], [40.0, 40.0, 8.0]));
+    let wall = |text: &str, layer: usize| -> f64 {
+        let (mut on, mut at, mut sum) = (false, [0.0f64; 2], 0.0);
+        for line in layer_of(text, layer).lines() {
+            if let Some(name) = line.strip_prefix(";TYPE:") {
+                on = name == "Perimeter";
+            } else if line.starts_with("G1 X") {
+                let get = |c: char| line.split_whitespace().find_map(|w| w.strip_prefix(c)).and_then(|v| v.parse::<f64>().ok());
+                let to = [get('X').unwrap(), get('Y').unwrap()];
+                if on && line.contains(" E") {
+                    sum += (to[0] - at[0]).hypot(to[1] - at[1]);
+                }
+                at = to;
+            }
+        }
+        sum
+    };
+    let base = Settings { skirt: false, ..Settings::default() };
+    let plain = slice(&part, &base).unwrap().gcode;
+    let more = slice(&part, &Settings { overhang_walls: true, ..base.clone() }).unwrap().gcode;
+    // (Layer 20 is the first of the wide block: two rings of about 150 mm more.)
+    assert!(wall(&more, 20) > wall(&plain, 20) + 200.0, "{} {}", wall(&more, 20), wall(&plain, 20));
+    // Where nothing hangs, nothing changes.
+    assert_eq!(layer_of(&plain, 10), layer_of(&more, 10));
+    assert_eq!(layer_of(&plain, 30), layer_of(&more, 30));
+}
+
+#[test]
+fn a_solid_of_its_own_marks_where_the_part_is_made_differently() {
+    // A block, and a smaller one through its left half: solid in there.
+    let part = block([0.0; 3], [40.0, 20.0, 6.0]);
+    let zone = gc_slice::Spot { infill: Some(100.0), body: block([2.0, 2.0, 1.0], [18.0, 18.0, 5.0]), ..gc_slice::Spot::default() };
+    let base = Settings { skirt: false, infill: 10.0, ..Settings::default() };
+    let plain = slice(&part, &base).unwrap().gcode;
+    let text = slice(&part, &Settings { spots: vec![zone], ..base.clone() }).unwrap().gcode;
+    // The plastic laid as filling left and right of the middle of a layer.
+    let halves = |text: &str, layer: usize| -> [f64; 2] {
+        let (mut on, mut at, mut sum) = (false, [0.0f64; 2], [0.0f64; 2]);
+        let mid = Settings::default().centre[0];
+        for line in layer_of(text, layer).lines() {
+            if let Some(name) = line.strip_prefix(";TYPE:") {
+                on = name.contains("infill");
+            } else if line.starts_with("G1 X") {
+                let get = |c: char| line.split_whitespace().find_map(|w| w.strip_prefix(c)).and_then(|v| v.parse::<f64>().ok());
+                let to = [get('X').unwrap(), get('Y').unwrap()];
+                if let (true, Some(e)) = (on, get('E')) {
+                    sum[((at[0] + to[0]) / 2.0 > mid) as usize] += e;
+                }
+                at = to;
+            }
+        }
+        sum
+    };
+    let (was, now) = (halves(&plain, 15), halves(&text, 15));
+    assert!(now[0] > was[0] * 3.0 && (now[1] - was[1]).abs() < was[1] * 0.2, "{was:?} {now:?}");
+    // Above and below the solid: as everywhere.
+    assert_eq!(halves(&plain, 27), halves(&text, 27));
 }

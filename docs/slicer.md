@@ -206,5 +206,15 @@ Two tools to judge what it makes, both in `crates/gc-slice/examples`:
 Try it from a terminal: `cargo run --release -p gc-slice --example slice
 part.stl part.gcode [infill%] [supports|-] [lines|grid|triangles|gyroid]`.
 
+## A zone made differently
+
+"A zone made differently…" in the settings of its own slicer takes an STL
+file of a solid. Where that solid runs through the part, the infill (and,
+if you set it, the number of walls) is as you set for the zone; the solid
+itself is not printed. It lies where its file says, measured like the
+part's own file, and goes along when the part is turned, mirrored or made
+bigger. It works with one whole part on the bed (no copies, other parts
+or a cut). On the command line: `zone=FILE.stl:40` or `zone=FILE.stl:40:5`.
+
 ---
 [Back to the front page](../README.md)

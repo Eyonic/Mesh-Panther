@@ -33,7 +33,7 @@ pub const NOT_YET: &[&str] = &[
 /// A ball somewhere in the part inside which it is made differently:
 /// more or less infill, another infill shape, more walls. Many of them
 /// side by side are a painted patch.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Spot {
     /// Its middle, measured like the part's triangles, and how big it is.
     pub at: [f64; 3],
@@ -56,11 +56,14 @@ pub struct Spot {
     pub flat: Option<[f64; 2]>,
     /// Such a box only between these two heights above the bed.
     pub between: Option<[f64; 2]>,
+    /// Not a ball or a box but a solid of its own, measured like the
+    /// part's triangles: where it runs through the part.
+    pub body: Vec<Triangle>,
 }
 
 impl Default for Spot {
     fn default() -> Self {
-        Spot { at: [0.0; 3], radius: 0.0, infill: None, pattern: None, walls: None, seam: false, supports: None, rough: false, flat: None, between: None }
+        Spot { at: [0.0; 3], radius: 0.0, infill: None, pattern: None, walls: None, seam: false, supports: None, rough: false, flat: None, between: None, body: Vec::new() }
     }
 }
 
@@ -315,6 +318,10 @@ pub struct Settings {
     pub tree_apart: f64,
     pub tree_tip: f64,
     pub tree_thick: f64,
+    /// Where a layer sticks out over the one below, two walls more:
+    /// rings that each lean on the one before reach further out than
+    /// lines of filling laid across the gap.
+    pub overhang_walls: bool,
     /// Layers of air under a support that stands on the part itself
     /// (0: it stands right on it).
     pub support_air_below: usize,
@@ -544,6 +551,7 @@ impl Default for Settings {
             infill_width: 0.0,
             support_width: 0.0,
             support_air_below: 0,
+            overhang_walls: false,
             tree_angle: 0.0,
             tree_apart: 0.0,
             tree_tip: 0.0,
