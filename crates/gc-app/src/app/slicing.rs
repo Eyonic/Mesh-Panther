@@ -129,6 +129,13 @@ pub struct SliceSettings {
     pub bottom_rings: bool,
     pub walls_reversed: bool,
     pub top_flow: f32,
+    /// One wall more on every other layer; how wide support lines are
+    /// (mm; 0: as the printer settings say); and lifting only between
+    /// two heights (mm; 0: everywhere).
+    pub alternate_wall: bool,
+    pub support_width: f32,
+    pub lift_above: f32,
+    pub lift_below: f32,
     /// A tuning print whose walls keep their speed: not slowed down
     /// for a layer to cool.
     pub tune_fast: bool,
@@ -231,6 +238,10 @@ impl Default for SliceSettings {
             infill_first: false,
             even_walls: false,
             tune_fast: false,
+            alternate_wall: false,
+            support_width: 0.0,
+            lift_above: 0.0,
+            lift_below: 0.0,
             bottom_rings: false,
             walls_reversed: false,
             top_flow: 0.0,
@@ -451,6 +462,10 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         infill_first: false,
         even_walls: false,
         tune_fast: false,
+        alternate_wall: false,
+        support_width: 0.0,
+        lift_above: 0.0,
+        lift_below: 0.0,
         bottom_rings: false,
         walls_reversed: false,
         top_flow: 0.0,
@@ -892,8 +907,8 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         avoid_crossing: s.inside_travel,
         support_bed_only: s.support_from_bed,
         lift: number("retract_lift", 0.0).clamp(0.0, 5.0),
-        lift_above: number("retract_lift_above", 0.0).max(0.0),
-        lift_below: number("retract_lift_below", 0.0).max(0.0),
+        lift_above: if s.lift_above > 0.0 { s.lift_above as f64 } else { number("retract_lift_above", 0.0).max(0.0) },
+        lift_below: if s.lift_below > 0.0 { s.lift_below as f64 } else { number("retract_lift_below", 0.0).max(0.0) },
         lift_slope: if number("travel_ramping_lift", 0.0) > 0.0 { number("travel_slope", 15.0).clamp(1.0, 89.0) } else { 0.0 },
         set_accel: number("default_acceleration", 0.0) > 0.0,
         bridge_accel: number("bridge_acceleration", 0.0).clamp(0.0, 50000.0),
@@ -946,7 +961,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         outer_width: number("external_perimeter_extrusion_width", 0.0).clamp(0.0, 1.2),
         top_width: number("top_infill_extrusion_width", 0.0).clamp(0.0, 1.2),
         infill_width: number("infill_extrusion_width", 0.0).clamp(0.0, 1.2),
-        support_width: number("support_material_extrusion_width", 0.0).clamp(0.0, 1.2),
+        support_width: if s.support_width > 0.0 { s.support_width as f64 } else { number("support_material_extrusion_width", 0.0) }.clamp(0.0, 1.2),
         even_walls: s.even_walls || profile_value(&ini, "wall_generator") == Some("arachne") || profile_value(&ini, "perimeter_generator") == Some("arachne"),
         overhang_walls: s.overhang_walls || number("extra_perimeters_on_overhangs", 0.0) > 0.5,
         walls_reversed: s.walls_reversed || profile_value(&ini, "wall_direction").is_some_and(|v| matches!(v.trim(), "cw" | "clockwise")),
@@ -1047,6 +1062,13 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         top_speed: number("top_solid_infill_speed", base.top_speed).clamp(5.0, 500.0),
         solid_speed: number("solid_infill_speed", 0.0).clamp(0.0, 500.0),
         support_speed: number("support_material_speed", 0.0).clamp(0.0, 500.0),
+        support_face_speed: number("support_material_interface_speed", 0.0).clamp(0.0, 500.0),
+        fan_face: match profile_value(&ini, "support_material_interface_fan_speed").and_then(first_number) {
+            Some(percent) if percent >= 0.0 => (percent as f64 / 100.0).min(1.0),
+            _ => -1.0,
+        },
+        bridge_density: if number("bridge_density", 0.0) > 0.0 { (number("bridge_density", 100.0) / 100.0).clamp(0.4, 1.2) } else { 1.0 },
+        alternate_wall: s.alternate_wall || number("alternate_extra_wall", 0.0) > 0.5,
         thin_speed: number("gap_fill_speed", 0.0).clamp(0.0, 500.0),
         small_speed: number("small_perimeter_speed", 0.0).clamp(0.0, 500.0),
         first_shrink: number("elefant_foot_compensation", 0.0).clamp(0.0, 0.5),
@@ -1142,6 +1164,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         top_speed: (settings.top_speed * pace).clamp(5.0, 500.0),
         solid_speed: settings.solid_speed * pace,
         support_speed: settings.support_speed * pace,
+        support_face_speed: settings.support_face_speed * pace,
         thin_speed: settings.thin_speed * pace,
         small_speed: settings.small_speed * pace,
         ..settings
@@ -1919,7 +1942,7 @@ pub fn settings_ui(
         // What is switched on, in one place: a click switches it off
         // again, without looking for it in the groups below.
         {
-            let switches: [(&mut bool, &str); 32] = [
+            let switches: [(&mut bool, &str); 33] = [
                 (&mut s.scarf, "Slanted seam"),
                 (&mut s.one_top_wall, "One wall on top"),
                 (&mut s.gentle_flow, "Slow down and speed up in steps"),
@@ -1947,6 +1970,7 @@ pub fn settings_ui(
                 (&mut s.curl_slow, "Slower over edges that curl up"),
                 (&mut s.overhang_walls, "More walls where it hangs over"),
                 (&mut s.infill_first, "Infill before the walls"),
+                (&mut s.alternate_wall, "One wall more every other layer"),
                 (&mut s.bottom_rings, "Underside in rings"),
                 (&mut s.walls_reversed, "Walls the other way round"),
                 (&mut s.even_walls, "Even walls where the part is narrow"),
@@ -2101,6 +2125,15 @@ pub fn settings_ui(
                 ).changed() {
                     s.slow_layers = if from <= 2 { 0 } else { (from - 1) as u8 };
                 }
+            });
+            ui.checkbox(&mut s.alternate_wall, "One wall more every other layer").on_hover_text(
+                "Every second layer gets one wall more than asked. The infill then grips the walls better and the part is stronger, for a little more plastic.",
+            );
+            ui.horizontal(|ui| {
+                ui.label("Lift the nozzle only from");
+                ui.add(egui::DragValue::new(&mut s.lift_above).speed(0.1).range(0.0..=500.0).suffix(" mm")).on_hover_text("Lifting the nozzle on moves without printing only above this height. 0: from the bed.");
+                ui.label("to");
+                ui.add(egui::DragValue::new(&mut s.lift_below).speed(0.1).range(0.0..=500.0).suffix(" mm")).on_hover_text("And only below this height. 0: to the top. Useful when only one stretch of a part has fine things that a passing nozzle would knock over.");
             });
             ui.checkbox(&mut s.seam_tuck, "Tuck the seam in").on_hover_text(
                 "When the wall that shows has gone round, the nozzle takes a small step inward before it leaves, so the last drop of plastic lands inside the part and not on the outside. (Wipe on loops.)",
@@ -2454,6 +2487,11 @@ pub fn settings_ui(
                 ui.checkbox(&mut s.support_rings, "Touch in rings").on_hover_text(
                     "Where a support touches the part, its close layer is laid in rings that follow its outline instead of straight lines. Holds the edge of a round overhang better.",
                 );
+                ui.horizontal(|ui| {
+                    ui.label("Lines");
+                    ui.add(egui::DragValue::new(&mut s.support_width).speed(0.01).range(0.0..=1.2).suffix(" mm")).on_hover_text("How wide the lines of a support are. Thinner breaks away easier, wider stands firmer. 0: as my printer settings say.");
+                    ui.label("wide");
+                });
                 ui.checkbox(&mut s.support_from_bed, "Only standing on the bed").on_hover_text(
                     "No supports that would stand on the part itself: those leave marks where they stood. What hangs over another piece of the part is then printed without.",
                 );

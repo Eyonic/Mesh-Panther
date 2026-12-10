@@ -199,6 +199,16 @@ pub struct Settings {
     /// like.
     pub solid_speed: f64,
     pub support_speed: f64,
+    /// Where a support touches the part: its speed (0: as the rest of
+    /// the support) and its fan (0 to 1; under 0: as the layer).
+    pub support_face_speed: f64,
+    pub fan_face: f64,
+    /// How close the lines of a bridge lie (1: side by side; less:
+    /// apart, so air gets between them).
+    pub bridge_density: f64,
+    /// One wall more on every other layer: the infill grips the walls
+    /// better.
+    pub alternate_wall: bool,
     pub thin_speed: f64,
     pub small_speed: f64,
     /// The top that shows, in mm/s.
@@ -535,6 +545,10 @@ impl Default for Settings {
             infill_speed: 60.0,
             solid_speed: 0.0,
             support_speed: 0.0,
+            support_face_speed: 0.0,
+            fan_face: -1.0,
+            bridge_density: 1.0,
+            alternate_wall: false,
             thin_speed: 0.0,
             small_speed: 0.0,
             top_speed: 30.0,
@@ -839,6 +853,8 @@ pub enum Kind {
     /// Over open air, from one side to the other.
     Bridge,
     Support,
+    /// The close layer of a support, where it touches the part.
+    SupportFace,
     /// A wall too thin for a line on each side: one line down its middle.
     Thin,
     /// Smoothing the top.

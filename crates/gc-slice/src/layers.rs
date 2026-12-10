@@ -492,8 +492,12 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         vec![Shapes::new(); outlines.len()]
     };
     let most_walls = if hung.iter().any(|h| !h.is_empty()) { most_walls.max(s.walls + 2) } else { most_walls };
+    let most_walls = if s.alternate_wall { most_walls.max(s.walls + 1) } else { most_walls };
     let in_spots_or_hung = |i: usize, walls: usize| -> Shapes {
         let there = in_spots(heights[i].0, &|spot| spot.walls.is_some_and(|n| n.min(12) >= walls));
+        if s.alternate_wall && i % 2 == 1 && walls == s.walls + 1 {
+            return outlines[i].clone();
+        }
         if walls <= s.walls + 2 && !hung[i].is_empty() { either(&there, &hung[i]) } else { there }
     };
     if most_walls > s.walls && !s.vase {
@@ -799,13 +803,13 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                         break;
                     }
                     for ring in left.iter().flatten().filter(|c| c.len() > 2) {
-                        paths.push(Path { kind: Kind::Support, points: ring.clone(), closed: true, slow: Vec::new(), width: 0.0, lift: Vec::new(), more: Vec::new() });
+                        paths.push(Path { kind: Kind::SupportFace, points: ring.clone(), closed: true, slow: Vec::new(), width: 0.0, lift: Vec::new(), more: Vec::new() });
                     }
                     left = grown(&left, -room);
                 }
             } else {
                 for points in fill::lines(&close, sp + s.support_roof_spacing.max(0.0), std::f64::consts::FRAC_PI_2) {
-                    paths.push(Path { kind: Kind::Support, points, closed: false, slow: Vec::new(), width: 0.0, lift: Vec::new(), more: Vec::new() });
+                    paths.push(Path { kind: Kind::SupportFace, points, closed: false, slow: Vec::new(), width: 0.0, lift: Vec::new(), more: Vec::new() });
                 }
             }
         }
@@ -1046,7 +1050,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                 } else {
                     (0..12).map(|k| (k as f64 * 15.0).to_radians()).max_by(|a, b| resting(*a).total_cmp(&resting(*b))).unwrap_or(0.0)
                 };
-                for points in fill::lines(&bridge, s.nozzle_hole + 0.05, across) {
+                for points in fill::lines(&bridge, (s.nozzle_hole + 0.05) / s.bridge_density.clamp(0.4, 1.2), across) {
                     fills.push(Path { kind: Kind::Bridge, points, closed: false, slow: Vec::new(), width: 0.0, lift: Vec::new(), more: Vec::new() });
                 }
             }

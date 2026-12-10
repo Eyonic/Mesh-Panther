@@ -93,7 +93,8 @@ fn printed(text: &str, kind: &str) -> Vec<([f64; 2], [f64; 2])> {
     let (mut at, mut on, mut out) = ([0.0; 2], false, Vec::new());
     for line in text.lines() {
         if let Some(name) = line.strip_prefix(";TYPE:") {
-            on = name == kind;
+            // (Supports: with the close layer where they touch.)
+            on = name == kind || kind == "Support material" && name == "Support material interface";
         }
         if !line.starts_with("G1 X") {
             continue;
@@ -2253,7 +2254,7 @@ fn supports_that_stand_on_the_part_leave_air_and_touch_in_rings() {
         let mut count = 0;
         for line in layer_of(text, layer).lines() {
             if let Some(name) = line.strip_prefix(";TYPE:") {
-                on = name == "Support material";
+                on = name.starts_with("Support material");
             } else if on && line.starts_with("G1 X") && line.contains(" E") {
                 count += 1;
             }
@@ -2307,7 +2308,7 @@ fn trees_can_be_made_with_more_or_thicker_branches() {
         let mut sum = 0.0;
         for line in layer_of(&text, layer).lines() {
             if let Some(name) = line.strip_prefix(";TYPE:") {
-                on = name == "Support material";
+                on = name.starts_with("Support material");
             } else if on && line.starts_with("G1 X") {
                 sum += line.split_whitespace().find_map(|w| w.strip_prefix('E')).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
             }
@@ -2723,4 +2724,57 @@ fn lines_across_a_narrow_part_share_its_width_evenly() {
         }
     }
     assert!(fewer >= 3 && more_lines >= 3, "{fewer} {more_lines}");
+}
+
+#[test]
+fn where_a_support_touches_has_a_speed_and_fan_of_its_own() {
+    let part = table();
+    let base = Settings { skirt: false, supports: true, bridge_span: 0.0, ..Settings::default() };
+    let text = slice(&part, &Settings { support_face_speed: 17.0, fan_face: 0.4, ..base.clone() }).unwrap().gcode;
+    let at = text.find(";TYPE:Support material interface").expect("a close layer under the top");
+    assert!(text.contains(";TYPE:Support material\n"));
+    let after: Vec<&str> = text[at..].lines().take(8).collect();
+    assert!(after.iter().any(|l| l.trim() == "G1 F1020"), "{after:?}");
+    assert!(text[..at].lines().rev().take(6).chain(after.iter().copied()).any(|l| l.trim() == "M106 S102"), "{after:?}");
+}
+
+#[test]
+fn one_wall_more_every_other_layer_and_bridges_less_close() {
+    let part = block([0.0; 3], [30.0, 30.0, 4.0]);
+    let base = Settings { skirt: false, walls: 2, ..Settings::default() };
+    let walls = |text: &str, layer: usize| -> f64 {
+        let (mut on, mut sum) = (false, 0.0);
+        for line in layer_of(text, layer).lines() {
+            if let Some(name) = line.strip_prefix(";TYPE:") {
+                on = name == "Perimeter" || name == "External perimeter";
+            } else if on && line.starts_with("G1 X") {
+                sum += line.split_whitespace().find_map(|w| w.strip_prefix('E')).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0).max(0.0);
+            }
+        }
+        sum
+    };
+    let plain = slice(&part, &base).unwrap().gcode;
+    let more = slice(&part, &Settings { alternate_wall: true, ..base.clone() }).unwrap().gcode;
+    assert!((walls(&more, 10) / walls(&plain, 10) - 1.0).abs() < 0.02);
+    let grew = walls(&more, 11) / walls(&plain, 11);
+    assert!((1.3..1.6).contains(&grew), "{grew}");
+    // A bridge between two legs, its lines half as close: about half
+    // the plastic in it.
+    let mut table = block([0.0; 3], [4.0, 20.0, 5.0]);
+    table.extend(block([26.0, 0.0, 0.0], [30.0, 20.0, 5.0]));
+    table.extend(block([0.0, 0.0, 5.0], [30.0, 20.0, 6.0]));
+    let bridge = |density: f64| -> f64 {
+        let text = slice(&table, &Settings { bridge_density: density, ..base.clone() }).unwrap().gcode;
+        let (mut on, mut sum) = (false, 0.0);
+        for line in text.lines() {
+            if let Some(name) = line.strip_prefix(";TYPE:") {
+                on = name == "Bridge infill" || name == "Overhang perimeter" || name == "Bridge";
+            } else if on && line.starts_with("G1 X") {
+                sum += line.split_whitespace().find_map(|w| w.strip_prefix('E')).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0).max(0.0);
+            }
+        }
+        sum
+    };
+    let (close, apart) = (bridge(1.0), bridge(0.5));
+    assert!(close > 0.0 && (0.4..0.65).contains(&(apart / close)), "{close} {apart}");
 }

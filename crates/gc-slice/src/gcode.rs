@@ -580,6 +580,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                     Kind::Thin => "Gap fill",
                     Kind::Iron => "Ironing",
                     Kind::Support => "Support material",
+                    Kind::SupportFace => "Support material interface",
                 };
                 let _ = writeln!(g, ";TYPE:{name}\n;WIDTH:{:.3}", s.width);
                 kind_now = Some(kind);
@@ -621,7 +622,8 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                     Kind::Wall | Kind::Skirt => s.wall_speed,
                     Kind::Infill => s.infill_speed,
                     Kind::Solid => if s.solid_speed > 0.0 { s.solid_speed } else { s.infill_speed },
-                    Kind::Support => if s.support_speed > 0.0 { s.support_speed } else { s.infill_speed },
+                    Kind::SupportFace if s.support_face_speed > 0.0 => s.support_face_speed,
+                    Kind::Support | Kind::SupportFace => if s.support_speed > 0.0 { s.support_speed } else { s.infill_speed },
                     Kind::Top => s.top_speed,
                     Kind::Bridge => s.bridge_speed,
                     Kind::Thin => if s.thin_speed > 0.0 { s.thin_speed } else { s.outer_wall_speed },
@@ -647,9 +649,10 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
             let speed = if kind == Kind::Bridge { s.bridge_speed } else { (speed * cool).max(speed.min(s.slowest.max(1.0))) };
             // (A bridge, or a wall that hangs far out: the fan harder
             // while it is laid, and back after.)
-            if kind == Kind::Iron && s.fan_iron >= 0.0 && n >= s.fan_from.max(1) {
-                // (Gone over once more: with a fan of its own.)
-                let fan = s.fan_iron.min(1.0);
+            if (kind == Kind::Iron && s.fan_iron >= 0.0 || kind == Kind::SupportFace && s.fan_face >= 0.0) && n >= s.fan_from.max(1) {
+                // (Gone over once more, or where a support touches: with
+                // a fan of its own.)
+                let fan = if kind == Kind::Iron { s.fan_iron } else { s.fan_face }.min(1.0);
                 if (fan - fan_now).abs() > 0.03 {
                     let _ = writeln!(g, "M106 S{:.0}", fan * 255.0);
                     fan_now = fan;
@@ -667,7 +670,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                 // A trickle: a tenth of a line.
                 Kind::Iron => per_mm * (s.iron_spacing.clamp(0.05, 0.5) / s.width) * s.iron_flow.clamp(0.0, 1.0),
                 _ if path.width > 0.0 => ((path.width - h).max(0.0) * h + std::f64::consts::PI * (h / 2.0).powi(2)) / thread * s.flow,
-                Kind::Support if s.support_width > 0.0 => ((s.support_width.clamp(s.width * 0.6, s.width * 1.6) - h).max(0.0) * h + std::f64::consts::PI * (h / 2.0).powi(2)) / thread * s.flow,
+                Kind::Support | Kind::SupportFace if s.support_width > 0.0 => ((s.support_width.clamp(s.width * 0.6, s.width * 1.6) - h).max(0.0) * h + std::f64::consts::PI * (h / 2.0).powi(2)) / thread * s.flow,
                 Kind::Top if n > 0 && s.top_flow > 0.0 => per_mm * s.top_flow.clamp(0.5, 1.5),
                 _ => per_mm,
             };
