@@ -1341,3 +1341,13 @@ fn a_flat_face_gets_holes_for_pins_at_the_same_places_from_either_side() {
     assert!(holes(&Settings { pin_holes: 1, ..base.clone() }, 10).is_empty());
     assert!(holes(&base, 45).is_empty());
 }
+
+#[test]
+fn pads_under_corners_stay_on_the_bed() {
+    // A part as wide as the bed: its pads are cut off at the edge.
+    let part = block([0.0; 3], [216.0, 30.0, 2.0]);
+    let settings = Settings { skirt: false, ears: 12.0, plate: Some([[0.0, 0.0], [220.0, 220.0]]), ..Settings::default() };
+    let pads = printed(layer_of(&slice(&part, &settings).unwrap().gcode, 0), "Skirt/Brim");
+    assert!(pads.len() > 40);
+    assert!(pads.iter().all(|(a, b)| [a, b].iter().all(|p| (0.2..=219.8).contains(&p[0]))), "over the edge");
+}

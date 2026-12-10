@@ -232,6 +232,9 @@ pub struct Settings {
     /// A skirt as high as the part: keeps the draught off plastic that
     /// warps.
     pub draft_shield: bool,
+    /// The bed, from its lowest corner to its highest (none: not known).
+    /// Pads under corners stay on it.
+    pub plate: Option<[P; 2]>,
     /// Round pads this many mm across under the sharp corners of the
     /// first layer (0: none): they keep corners from lifting, with far
     /// less to cut off than a brim.
@@ -347,6 +350,7 @@ impl Default for Settings {
             fill_angle: 45.0,
             fill_angles: Vec::new(),
             draft_shield: false,
+            plate: None,
             ears: 0.0,
             top_thick: 0.0,
             bottom_thick: 0.0,

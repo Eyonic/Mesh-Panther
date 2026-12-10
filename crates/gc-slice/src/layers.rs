@@ -637,6 +637,11 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                     }
                 }
             }
+            // (Not over the edge of the bed.)
+            if let Some([lo, hi]) = s.plate {
+                let (lo, hi) = ([lo[0] + w, lo[1] + w], [hi[0] - w, hi[1] - w]);
+                pads = both(&pads, &vec![vec![vec![lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]]]]);
+            }
             let mut left = grown(&without(&pads, &grown(&outlines[0], w * 0.45)), -w / 2.0);
             for _ in 0..60 {
                 if left.is_empty() {

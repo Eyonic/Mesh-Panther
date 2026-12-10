@@ -566,6 +566,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         accels: ["external_perimeter_acceleration", "perimeter_acceleration", "infill_acceleration", "solid_infill_acceleration", "top_solid_infill_acceleration", "first_layer_acceleration"]
             .map(|key| number(key, 0.0).clamp(0.0, 50000.0)),
         ears: if s.ears { 12.0 } else { 0.0 },
+        plate: Some([[bed.min[0] as f64, bed.min[1] as f64], [bed.max[0] as f64, bed.max[1] as f64]]),
         sandwich: s.sandwich,
         polyholes: s.polyholes,
         most_flow: match (number("filament_max_volumetric_speed", 0.0), number("max_volumetric_speed", 0.0)) {
