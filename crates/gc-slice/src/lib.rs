@@ -71,6 +71,9 @@ pub struct Settings {
     /// the part), or at the corner nearest to where the nozzle is (less
     /// moving about).
     pub seam_nearest: bool,
+    /// The seam of every layer somewhere else: no line up the part, but
+    /// dots all over it.
+    pub seam_random: bool,
     /// A brim this many mm wide around the first layer (0: none).
     pub brim: f64,
     /// Supports under what hangs in the air.
@@ -187,6 +190,31 @@ pub struct Settings {
     /// The wall that shows is printed before the ones inside it: truer
     /// to size, but worse on overhangs.
     pub outer_first: bool,
+    /// The wall that shows between the ones inside it (inner, outer,
+    /// inner): true to size and still good on overhangs. Needs three
+    /// walls or more.
+    pub sandwich: bool,
+    /// The whole outline this much bigger all round, in mm (smaller when
+    /// negative): for a printer whose parts come out too small or too big.
+    pub xy_grow: f64,
+    /// The way the infill and the closed layers run, in degrees (every
+    /// other layer across it).
+    pub fill_angle: f64,
+    /// A skirt as high as the part: keeps the draught off plastic that
+    /// warps.
+    pub draft_shield: bool,
+    /// Round pads this many mm across under the sharp corners of the
+    /// first layer (0: none): they keep corners from lifting, with far
+    /// less to cut off than a brim.
+    pub ears: f64,
+    /// Roofs and floors at least this thick in mm, in more closed layers
+    /// when the layers are thin (0: just the count).
+    pub top_thick: f64,
+    pub bottom_thick: f64,
+    /// How fast the printer speeds up on each kind of line, in mm/s²
+    /// (0: as `accel`): the wall that shows, the other walls, infill,
+    /// closed layers, the top that shows, the first layer.
+    pub accels: [f64; 6],
     /// A print for tuning the printer: one setting changes step by step
     /// as the print rises.
     pub tune: Option<Tune>,
@@ -218,6 +246,7 @@ impl Default for Settings {
             skirt_layers: 1,
             skirt_min: 0.0,
             seam_nearest: false,
+            seam_random: false,
             brim: 0.0,
             supports: false,
             tree_supports: false,
@@ -269,6 +298,14 @@ impl Default for Settings {
             avoid_crossing: false,
             hole_grow: 0.0,
             outer_first: false,
+            sandwich: false,
+            xy_grow: 0.0,
+            fill_angle: 45.0,
+            draft_shield: false,
+            ears: 0.0,
+            top_thick: 0.0,
+            bottom_thick: 0.0,
+            accels: [0.0; 6],
             tune: None,
             centre: [110.0, 110.0],
             start: String::new(),

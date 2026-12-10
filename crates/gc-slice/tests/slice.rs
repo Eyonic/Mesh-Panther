@@ -984,3 +984,79 @@ fn adaptive_infill_is_all_there_near_every_surface_and_less_deep_inside() {
     let low = |text: &str| printed(layer_of(text, 5), "Internal infill").iter().map(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1])).sum::<f64>();
     assert!((low(&adaptive.gcode) / low(&full.gcode) - 1.0).abs() < 0.05);
 }
+
+#[test]
+fn the_wall_that_shows_can_go_between_the_inner_ones() {
+    let part = block([0.0; 3], [30.0, 30.0, 3.0]);
+    let sliced = slice(&part, &Settings { sandwich: true, skirt: false, ..Settings::default() }).unwrap();
+    let kinds: Vec<&str> = layer_of(&sliced.gcode, 5).lines().filter_map(|l| l.strip_prefix(";TYPE:")).collect();
+    assert_eq!(&kinds[..3], ["Perimeter", "External perimeter", "Perimeter"]);
+}
+
+#[test]
+fn sharp_corners_get_a_pad_on_the_bed_and_a_draft_shield_goes_all_the_way_up() {
+    let part = block([0.0; 3], [30.0, 30.0, 3.0]);
+    let base = Settings { skirt: false, ..Settings::default() };
+    let padded = slice(&part, &Settings { ears: 12.0, ..base.clone() }).unwrap();
+    // Round each of the four corners, on the first layer only, and never
+    // inside the part.
+    let pads = printed(layer_of(&padded.gcode, 0), "Skirt/Brim");
+    for corner in [[95.0, 95.0], [125.0, 95.0], [95.0, 125.0], [125.0, 125.0]] {
+        let near = pads.iter().filter(|(a, _)| (a[0] - corner[0]).hypot(a[1] - corner[1]) < 6.1).count();
+        assert!(near > 40, "{near} lines round {corner:?}");
+    }
+    assert!(pads.iter().all(|(a, b)| [a, b].iter().all(|p| !((95.3..124.7).contains(&p[0]) && (95.3..124.7).contains(&p[1])))));
+    assert!(pads.iter().all(|(a, _)| [[95.0, 95.0], [125.0, 95.0], [95.0, 125.0], [125.0, 125.0f64]].iter().any(|c| (a[0] - c[0]).hypot(a[1] - c[1]) < 6.1)));
+    assert!(!layer_of(&padded.gcode, 1).contains("Skirt"));
+    let shielded = slice(&part, &Settings { draft_shield: true, skirt: true, ..base }).unwrap();
+    assert_eq!(shielded.gcode.matches(";TYPE:Skirt/Brim").count(), 15);
+}
+
+#[test]
+fn the_outline_is_made_bigger_or_smaller_and_the_fill_runs_the_way_asked() {
+    let part = block([0.0; 3], [30.0, 30.0, 3.0]);
+    let base = Settings { skirt: false, ..Settings::default() };
+    let reach = |settings: &Settings| {
+        let sliced = slice(&part, settings).unwrap();
+        printed(layer_of(&sliced.gcode, 5), "External perimeter").iter().map(|(a, _)| a[0]).fold(0.0, f64::max)
+    };
+    assert!((reach(&base) - 124.78).abs() < 0.01);
+    assert!((reach(&Settings { xy_grow: 0.1, ..base.clone() }) - 124.88).abs() < 0.01);
+    assert!((reach(&Settings { xy_grow: -0.1, ..base.clone() }) - 124.68).abs() < 0.01);
+    // The closed first layer along the bed's x when asked: every long
+    // line level.
+    let sliced = slice(&part, &Settings { fill_angle: 0.0, ..base.clone() }).unwrap();
+    let lines = printed(layer_of(&sliced.gcode, 0), "Solid infill");
+    assert!(lines.iter().filter(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]) > 3.0).all(|(a, b)| (a[1] - b[1]).abs() < 1e-6));
+    // Roofs and floors by thickness: thin layers get more of them.
+    let thin = Settings { layer: 0.1, first_layer: 0.1, top: 2, bottom: 2, top_thick: 0.8, bottom_thick: 0.6, infill: 15.0, ..base };
+    let sliced = slice(&block([0.0; 3], [30.0, 30.0, 4.0]), &thin).unwrap();
+    let closed = |layer: usize| !layer_of(&sliced.gcode, layer).contains(";TYPE:Internal infill");
+    assert!(closed(5) && !closed(6) && !closed(31) && closed(32));
+}
+
+#[test]
+fn each_kind_of_line_can_speed_up_its_own_way_and_the_seam_can_wander() {
+    let part = block([0.0; 3], [30.0, 30.0, 3.0]);
+    let base = Settings { skirt: false, ..Settings::default() };
+    let told = slice(&part, &Settings { accel: 1000.0, set_accel: true, accels: [300.0, 600.0, 2000.0, 0.0, 400.0, 200.0], ..base.clone() }).unwrap().gcode;
+    assert!(layer_of(&told, 0).contains("M204 S200") && !layer_of(&told, 0).contains("M204 S600"));
+    let layer = layer_of(&told, 6);
+    let after = |kind: &str| layer.split(&format!(";TYPE:{kind}\n")).nth(1).and_then(|rest| rest.lines().nth(1)).unwrap_or("").to_string();
+    assert_eq!(after("Perimeter"), "M204 S600");
+    assert_eq!(after("External perimeter"), "M204 S300");
+    assert_eq!(after("Internal infill"), "M204 S2000");
+    assert!(layer_of(&told, 14).contains("M204 S400"));
+    // A seam somewhere else on every layer; the same every time.
+    let starts = |settings: &Settings| -> Vec<String> {
+        let text = slice(&part, settings).unwrap().gcode;
+        (1..15).map(|l| layer_of(&text, l).split(";TYPE:External perimeter").nth(1).unwrap().lines().find(|l| l.starts_with("G1 X")).unwrap().to_string()).collect()
+    };
+    let (back, random) = (starts(&base), starts(&Settings { seam_random: true, ..base.clone() }));
+    assert!(back.windows(2).all(|w| w[0] == w[1]));
+    let mut places = random.clone();
+    places.sort();
+    places.dedup();
+    assert!(places.len() >= 3, "{places:?}");
+    assert_eq!(random, starts(&Settings { seam_random: true, ..base }));
+}

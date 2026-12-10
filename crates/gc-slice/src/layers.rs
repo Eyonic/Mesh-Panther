@@ -313,6 +313,14 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
     // (Triangles sorted by where they begin, so a layer only looks at
     // those near it.)
     let mut outlines: Vec<Shapes> = heights.iter().map(|(z, h)| cut(&placed, (z - h / 2.0) as f32)).collect();
+    if s.xy_grow != 0.0 {
+        for outline in &mut outlines {
+            let other = grown(outline, s.xy_grow.clamp(-1.0, 1.0));
+            if !other.is_empty() {
+                *outline = other;
+            }
+        }
+    }
     if s.hole_grow > 0.0 {
         for outline in &mut outlines {
             // (Each hole as a shape of its own, grown, and taken out again.)
@@ -447,6 +455,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
     }
     // A raft lies under the part and its supports, a little wider.
     let foot = if s.raft_layers > 0 { grown(&either(&outlines[0], &supports[0]), 1.5) } else { Shapes::new() };
+    let shield = if s.draft_shield { outlines.iter().chain(&supports).fold(Shapes::new(), |all, o| either(&all, o)) } else { Shapes::new() };
     let mut layers = Vec::with_capacity(n);
     let mut last_at: Option<P> = None;
     let mut open_below = Shapes::new();
@@ -463,8 +472,41 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             layers.push(Layer { z: heights[i].0, height: heights[i].1, paths, spiral: true, inside: Shapes::new(), rooms: Shapes::new() });
             continue;
         }
-        if i < s.skirt_layers.max(1) && s.skirt && s.raft_layers == 0 {
+        if i < s.skirt_layers.max(1) && s.skirt && s.raft_layers == 0 && !s.draft_shield {
             paths.extend(skirt(&either(&outlines[0], &supports[0]), s.skirt_distance + s.width / 2.0 + s.brim, s, i == 0));
+        }
+        if s.draft_shield && s.raft_layers == 0 {
+            // (Round all of the part, however it leans: the same loop on
+            // every layer.)
+            paths.extend(skirt(&shield, s.skirt_distance + s.width / 2.0 + s.brim, s, i == 0));
+        }
+        if i == 0 && s.ears > 0.0 && s.raft_layers == 0 {
+            // A pad under every sharp corner that sticks out: rings from
+            // the outside in, against the part.
+            let mut pads = Shapes::new();
+            for contour in outlines[0].iter().filter_map(|shape| shape.first()) {
+                let count = contour.len();
+                let way = (0..count).map(|a| contour[a][0] * contour[(a + 1) % count][1] - contour[(a + 1) % count][0] * contour[a][1]).sum::<f64>().signum();
+                for a in 0..count {
+                    let (before, at, after) = (contour[(a + count - 1) % count], contour[a], contour[(a + 1) % count]);
+                    let (u, v) = ([at[0] - before[0], at[1] - before[1]], [after[0] - at[0], after[1] - at[1]]);
+                    let turn = (u[0] * v[1] - u[1] * v[0]).atan2(u[0] * v[0] + u[1] * v[1]) * way;
+                    if turn > 1.0 && dist(before, at) > 1.0 && dist(at, after) > 1.0 {
+                        let pad: Vec<P> = (0..24).map(|k| (k as f64 * std::f64::consts::TAU / 24.0).sin_cos()).map(|(sin, cos)| [at[0] + s.ears / 2.0 * cos, at[1] + s.ears / 2.0 * sin]).collect();
+                        pads = either(&pads, &vec![vec![pad]]);
+                    }
+                }
+            }
+            let mut left = grown(&without(&pads, &grown(&outlines[0], w * 0.45)), -w / 2.0);
+            for _ in 0..60 {
+                if left.is_empty() {
+                    break;
+                }
+                for ring in left.iter().flatten().filter(|c| c.len() > 2) {
+                    paths.push(Path { kind: Kind::Skirt, points: ring.clone(), closed: true, slow: Vec::new(), width: 0.0 });
+                }
+                left = grown(&left, -sp);
+            }
         }
         if i == 0 && s.brim > 0.0 && s.raft_layers == 0 {
             // Rings against the outside of the part, the outermost first.
@@ -519,7 +561,14 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             // (On from the back corner of this one: where its walls begin.)
             last_at = island[0][0].iter().copied().max_by(|a, b| (a[1], a[0]).partial_cmp(&(b[1], b[0])).unwrap());
             // Walls, the inner ones first and the one that shows last.
-            let order: Vec<usize> = if s.outer_first { (0..s.walls).collect() } else { (0..s.walls).rev().collect() };
+            let order: Vec<usize> = if s.sandwich && s.walls >= 3 {
+                // (The second wall, the one that shows against it, then the rest.)
+                [1, 0].into_iter().chain(2..s.walls).collect()
+            } else if s.outer_first {
+                (0..s.walls).collect()
+            } else {
+                (0..s.walls).rev().collect()
+            };
             for k in order {
                 let kind = if k == 0 { Kind::OuterWall } else { Kind::Wall };
                 // (Only where there is room for the line on both sides of a strip:
@@ -572,12 +621,15 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         }
         // What has part above and below for enough layers stays open
         // inside; the rest is closed.
-        let angle = if i % 2 == 0 { 45.0f64 } else { 135.0 }.to_radians();
+        let angle = if i % 2 == 0 { s.fill_angle } else { s.fill_angle + 90.0 }.to_radians();
         let mut open = inner[i].clone();
         // (Counted in mm, as so many layers of the usual height: thin
         // layers need more of them for a roof as thick.)
         let (z, slack) = (heights[i].0, 1e-6);
-        let (roof, floor) = (s.top as f64 * s.layer, s.bottom as f64 * s.layer);
+        let (roof, floor) = (
+            if s.top > 0 { (s.top as f64 * s.layer).max(s.top_thick) } else { 0.0 },
+            if s.bottom > 0 { (s.bottom as f64 * s.layer).max(s.bottom_thick) } else { 0.0 },
+        );
         for j in 0..n {
             let near = if j < i { z - heights[j].0 <= floor + slack } else { heights[j].0 - z <= roof + slack };
             if j != i && near {

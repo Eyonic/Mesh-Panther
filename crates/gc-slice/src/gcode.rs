@@ -160,7 +160,14 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                     .iter()
                     .enumerate()
                     .map(|(i, p)| {
-                        let seam = if s.seam_nearest {
+                        let seam = if s.seam_random {
+                            // (Anywhere, but the same every time.)
+                            let mut state = (n as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (p.points.len() as u64).wrapping_mul(0xD1B5_4A32_D192_ED03);
+                            state ^= state >> 29;
+                            state = state.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+                            state ^= state >> 32;
+                            (state % p.points.len().max(1) as u64) as usize
+                        } else if s.seam_nearest {
                             // The nearest corner; a place on a straight or
                             // gently curved stretch only when there is none.
                             let count = p.points.len();
@@ -306,7 +313,22 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                 let _ = writeln!(g, ";TYPE:{name}\n;WIDTH:{:.3}", s.width);
                 kind_now = Some(kind);
                 // (A bridge speeds up and slows down gentler.)
-                let accel = if kind == Kind::Bridge && s.bridge_accel > 0.0 { s.bridge_accel } else { s.accel };
+                let own = match kind {
+                    _ if n == 0 => s.accels[5],
+                    Kind::OuterWall | Kind::Thin => s.accels[0],
+                    Kind::Wall => s.accels[1],
+                    Kind::Infill => s.accels[2],
+                    Kind::Solid => s.accels[3],
+                    Kind::Top => s.accels[4],
+                    _ => 0.0,
+                };
+                let accel = if kind == Kind::Bridge && s.bridge_accel > 0.0 {
+                    s.bridge_accel
+                } else if own > 0.0 {
+                    own
+                } else {
+                    s.accel
+                };
                 if s.set_accel && accel > 0.0 && accel != accel_now {
                     let _ = writeln!(g, "M204 S{accel:.0}");
                     accel_now = accel;
