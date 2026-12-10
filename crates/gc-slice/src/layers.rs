@@ -1119,6 +1119,10 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                     Pattern::Lines => fill::lines(open, room, angle),
                     Pattern::Grid => crossed(open, room * 2.0, &[45.0, 135.0]),
                     Pattern::Triangles => crossed(open, room * 3.0, &[0.0, 60.0, 120.0]),
+                    Pattern::Stars => {
+                        let pieces: Vec<Vec<P>> = [(0.0f64, 0.0), (60.0, 0.0), (120.0, room * 1.5)].iter().flat_map(|(a, aside)| fill::shifted(open, room * 3.0, a.to_radians(), *aside)).collect();
+                        fill::chained(open, pieces, room * 3.0 * 1.5)
+                    }
                     Pattern::Gyroid => fill::gyroid(open, room, heights[i].0),
                     Pattern::Honeycomb => fill::honeycomb(open, room, sp),
                     Pattern::Concentric => {
@@ -1167,7 +1171,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                 let step = heights[i].0 * std::f64::consts::FRAC_1_SQRT_2;
                 let (ways, apart): (&[f64], f64) = match s.pattern {
                     Pattern::Grid => (&[45.0, 135.0], 2.0),
-                    Pattern::Triangles | Pattern::Cubic => (&[0.0, 60.0, 120.0], 3.0),
+                    Pattern::Triangles | Pattern::Cubic | Pattern::Stars => (&[0.0, 60.0, 120.0], 3.0),
                     _ => (&[], 1.0),
                 };
                 let pieces: Vec<Vec<P>> = zones
@@ -1175,6 +1179,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                     .flat_map(|(zone, room)| -> Vec<Vec<P>> {
                         match s.pattern {
                             Pattern::Cubic => ways.iter().flat_map(|a| fill::shifted(zone, room * apart, a.to_radians(), step)).collect(),
+                            Pattern::Stars => ways.iter().flat_map(|a| fill::shifted(zone, room * apart, a.to_radians(), if *a > 100.0 { room * apart / 2.0 } else { 0.0 })).collect(),
                             Pattern::Lines => fill::apart(zone, *room, angle),
                             _ => ways.iter().flat_map(|a| fill::apart(zone, room * apart, a.to_radians())).collect(),
                         }

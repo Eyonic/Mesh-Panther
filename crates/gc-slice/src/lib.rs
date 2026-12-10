@@ -660,6 +660,10 @@ pub enum Pattern {
     Grid,
     /// Three ways in every layer: triangles.
     Triangles,
+    /// Three ways, the third beside where the other two cross: stars of
+    /// six-sided holes with triangles between. No more than two lines
+    /// ever cross at one place, so the nozzle bumps over less.
+    Stars,
     /// Waves that turn as they rise: equally strong every way.
     Gyroid,
     /// Cubes standing on a corner: three ways in every layer, stepping

@@ -26,7 +26,7 @@ left out on purpose.
 | Cornering per kind of line, travel acceleration | not there | small |
 | Speeds: first-layer infill, number of slow layers, where supports touch | not there | small |
 | Pattern of top and bottom, flow of the top, overlap of infill and wall | lines from one side only | small |
-| More infill shapes (about 20) | 7, plus adaptive and the vault | small each |
+| More infill shapes (about 20) | 8 (stars added), plus adaptive and the vault | small each |
 | Rough skin: kinds of noise, on holes, on all walls | one kind, outside or painted | small |
 | Brim: inside only, gap to the part, painted ears | width and automatic ears | small |
 | Vase: smooth spiral, flow at begin and end | plain spiral | small |

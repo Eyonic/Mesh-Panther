@@ -338,7 +338,8 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         own: false,
         pattern: match profile_value(ini, "fill_pattern") {
             Some("grid") => 1,
-            Some("triangles") | Some("stars") => 2,
+            Some("triangles") => 2,
+            Some("stars") => 7,
             Some("cubic") | Some("adaptivecubic") | Some("supportcubic") => 4,
             Some("gyroid") => 3,
             Some("honeycomb") | Some("3dhoneycomb") => 5,
@@ -623,7 +624,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         infill: Some(painted.infill.clamp(0.0, 100.0) as f64),
         pattern: match painted.pattern {
             0 => None,
-            n => Some([gc_slice::Pattern::Lines, gc_slice::Pattern::Grid, gc_slice::Pattern::Triangles, gc_slice::Pattern::Gyroid, gc_slice::Pattern::Cubic, gc_slice::Pattern::Honeycomb, gc_slice::Pattern::Concentric][(n as usize - 1).min(6)]),
+            n => Some([gc_slice::Pattern::Lines, gc_slice::Pattern::Grid, gc_slice::Pattern::Triangles, gc_slice::Pattern::Gyroid, gc_slice::Pattern::Cubic, gc_slice::Pattern::Honeycomb, gc_slice::Pattern::Concentric, gc_slice::Pattern::Stars][(n as usize - 1).min(7)]),
         },
         walls: (painted.walls > 0).then_some(painted.walls as usize),
         ..gc_slice::Spot::default()
@@ -769,8 +770,8 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         adaptive: s.fine,
         solid_below: number("solid_infill_below_area", base.solid_below).clamp(0.0, 1000.0),
         layer_seconds: number("slowdown_below_layer_time", base.layer_seconds).clamp(0.0, 60.0),
-        pattern: [gc_slice::Pattern::Lines, gc_slice::Pattern::Grid, gc_slice::Pattern::Triangles, gc_slice::Pattern::Gyroid, gc_slice::Pattern::Cubic, gc_slice::Pattern::Honeycomb, gc_slice::Pattern::Concentric]
-            [(s.pattern as usize).min(6)],
+        pattern: [gc_slice::Pattern::Lines, gc_slice::Pattern::Grid, gc_slice::Pattern::Triangles, gc_slice::Pattern::Gyroid, gc_slice::Pattern::Cubic, gc_slice::Pattern::Honeycomb, gc_slice::Pattern::Concentric, gc_slice::Pattern::Stars]
+            [(s.pattern as usize).min(7)],
         vase: s.vase,
         avoid_crossing: s.inside_travel,
         support_bed_only: s.support_from_bed,
@@ -1019,6 +1020,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "cubes" => s.pattern = 4,
             "honeycomb" => s.pattern = 5,
             "rings" => s.pattern = 6,
+            "stars" => s.pattern = 7,
             "vase" => s.vase = true,
             "ears" => s.ears = true,
             "polyholes" => s.polyholes = true,
@@ -1724,10 +1726,10 @@ pub fn settings_ui(
             ui.checkbox(&mut s.infill_combine, "Infill every other layer, twice as thick").on_hover_text(
                 "With thin layers (0.16 mm or less on a 0.4 mm nozzle) and squares or triangles as infill shape, the infill is laid only every other layer, with the plastic of two. As strong, and quicker. Thicker layers are left as they are. (Infill combination.)",
             );
-            const NAMES: [&str; 7] = ["Lines", "Squares", "Triangles", "Gyroid waves", "Cubes", "Honeycomb", "Rings"];
+            const NAMES: [&str; 8] = ["Lines", "Squares", "Triangles", "Gyroid waves", "Cubes", "Honeycomb", "Rings", "Stars"];
             ui.horizontal(|ui| {
                 ui.label("Infill shape");
-                egui::ComboBox::from_id_salt("own-infill-shape").selected_text(NAMES[(s.pattern as usize).min(6)]).show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt("own-infill-shape").selected_text(NAMES[(s.pattern as usize).min(7)]).show_ui(ui, |ui| {
                     for (n, name) in NAMES.iter().enumerate() {
                         ui.selectable_value(&mut s.pattern, n as u8, *name);
                     }
@@ -1875,8 +1877,8 @@ pub fn settings_ui(
             });
             ui.horizontal(|ui| {
                 ui.label("Infill shape there");
-                const SHAPES: [&str; 8] = ["As everywhere", "Lines", "Squares", "Triangles", "Gyroid waves", "Cubes", "Honeycomb", "Rings"];
-                egui::ComboBox::from_id_salt("patch-shape").selected_text(SHAPES[patch.pattern.min(7) as usize]).show_ui(ui, |ui| {
+                const SHAPES: [&str; 9] = ["As everywhere", "Lines", "Squares", "Triangles", "Gyroid waves", "Cubes", "Honeycomb", "Rings", "Stars"];
+                egui::ComboBox::from_id_salt("patch-shape").selected_text(SHAPES[patch.pattern.min(8) as usize]).show_ui(ui, |ui| {
                     for (n, name) in SHAPES.iter().enumerate() {
                         ui.selectable_value(&mut patch.pattern, n as u8, *name);
                     }

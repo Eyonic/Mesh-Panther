@@ -1894,3 +1894,53 @@ fn a_slice_of_the_part_between_two_heights_can_have_more_infill() {
         assert!((infill(&banded, layer) - infill(&plain, layer)).abs() < 0.01);
     }
 }
+
+#[test]
+fn stars_use_as_much_plastic_as_triangles_but_never_cross_three_at_a_place() {
+    let part = block([0.0; 3], [40.0, 40.0, 6.0]);
+    let lines = |pattern: gc_slice::Pattern| -> Vec<[[f64; 2]; 2]> {
+        let text = slice(&part, &Settings { pattern, infill: 20.0, ..Settings::default() }).unwrap().gcode;
+        let (mut on, mut at, mut out) = (false, [0.0f64; 2], Vec::new());
+        for line in layer_of(&text, 15).lines() {
+            if let Some(name) = line.strip_prefix(";TYPE:") {
+                on = name == "Internal infill";
+            } else if line.starts_with("G1 X") {
+                let value = |c: char| line.split_whitespace().find_map(|w| w.strip_prefix(c)).and_then(|v| v.parse::<f64>().ok()).unwrap();
+                let to = [value('X'), value('Y')];
+                if on && line.contains(" E") && (to[0] - at[0]).hypot(to[1] - at[1]) > 5.0 {
+                    out.push([at, to]);
+                }
+                at = to;
+            }
+        }
+        out
+    };
+    let long = |l: &[[[f64; 2]; 2]]| l.iter().map(|[a, b]| (b[0] - a[0]).hypot(b[1] - a[1])).sum::<f64>();
+    let (triangles, stars) = (lines(gc_slice::Pattern::Triangles), lines(gc_slice::Pattern::Stars));
+    assert!((long(&triangles) / long(&stars) - 1.0).abs() < 0.12, "{} {}", long(&triangles), long(&stars));
+    // Where two long lines cross, how many others pass within 0.3 mm.
+    let crowded = |l: &[[[f64; 2]; 2]]| -> usize {
+        let mut most = 0;
+        for i in 0..l.len() {
+            for j in i + 1..l.len() {
+                let (p, r) = (l[i][0], [l[i][1][0] - l[i][0][0], l[i][1][1] - l[i][0][1]]);
+                let (q, t) = (l[j][0], [l[j][1][0] - l[j][0][0], l[j][1][1] - l[j][0][1]]);
+                let d = r[0] * t[1] - r[1] * t[0];
+                if d.abs() < 1e-6 { continue; }
+                let u = ((q[0] - p[0]) * t[1] - (q[1] - p[1]) * t[0]) / d;
+                let v = ((q[0] - p[0]) * r[1] - (q[1] - p[1]) * r[0]) / d;
+                if !(0.05..=0.95).contains(&u) || !(0.05..=0.95).contains(&v) { continue; }
+                let x = [p[0] + r[0] * u, p[1] + r[1] * u];
+                let through = l.iter().filter(|[a, b]| {
+                    let (w, len) = ([b[0] - a[0], b[1] - a[1]], (b[0] - a[0]).hypot(b[1] - a[1]));
+                    let along = ((x[0] - a[0]) * w[0] + (x[1] - a[1]) * w[1]) / (len * len);
+                    (0.0..=1.0).contains(&along) && ((x[0] - a[0]) * w[1] - (x[1] - a[1]) * w[0]).abs() / len < 0.3
+                }).count();
+                most = most.max(through);
+            }
+        }
+        most
+    };
+    assert_eq!(crowded(&triangles), 3);
+    assert_eq!(crowded(&stars), 2);
+}
