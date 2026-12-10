@@ -294,6 +294,41 @@ pub fn gyroid(shapes: &Shapes, room: f64, z: f64) -> Vec<Vec<P>> {
     joined(cut).into_iter().filter(|run| run.len() >= 2).collect()
 }
 
+/// A honeycomb: six-sided cells, as much plastic as straight lines `room`
+/// mm apart. Wavy lines side by side, each two touching over half their
+/// length (`sp` apart there), so the walls between the cells are two
+/// lines thick where they stand in line. The same in every layer.
+pub fn honeycomb(shapes: &Shapes, room: f64, sp: f64) -> Vec<Vec<P>> {
+    if shapes.is_empty() || room <= 0.0 {
+        return Vec::new();
+    }
+    let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+    for p in shapes.iter().flatten().flatten() {
+        for a in 0..2 {
+            lo[a] = lo[a].min(p[a]);
+            hi[a] = hi[a].max(p[a]);
+        }
+    }
+    const SLANT: f64 = 0.866_025_403_784;
+    // (A side of a cell; per wavy line two sides for every one and a half
+    // it rises.)
+    let side = ((room * 4.0 / 3.0 - sp) / SLANT).max(sp * 2.0);
+    let (pitch, swing, rise) = (SLANT * side + sp, SLANT * side, 1.5 * side);
+    let (i0, i1) = ((lo[0] / pitch).floor() as i64 - 1, (hi[0] / pitch).ceil() as i64 + 1);
+    let (j0, j1) = ((lo[1] / rise).floor() as i64 - 1, (hi[1] / rise).ceil() as i64 + 1);
+    let waves: Vec<Vec<P>> = (i0..=i1)
+        .map(|i| {
+            (j0..=j1)
+                .flat_map(|j| {
+                    let x = i as f64 * pitch + if (i + j).rem_euclid(2) == 0 { swing } else { 0.0 };
+                    [[x, j as f64 * rise], [x, j as f64 * rise + side]]
+                })
+                .collect()
+        })
+        .collect();
+    chained(shapes, clipped(waves, shapes), pitch * 1.5)
+}
+
 /// What of these lines lies inside a shape, in whole runs.
 pub fn clipped(lines: Vec<Vec<P>>, shapes: &Shapes) -> Vec<Vec<P>> {
     use i_overlay::core::fill_rule::FillRule;

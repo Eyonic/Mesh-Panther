@@ -235,9 +235,10 @@ fn a_wall_that_hangs_out_is_printed_slowly() {
         out
     };
     assert_eq!(speeds(10), vec![1800.0]);
-    // The first layer of the plate: its outer wall partly over air.
+    // The first layer of the plate: its outer wall partly over air, and
+    // there well under the speed of a bridge.
     let first = speeds(20);
-    assert!(first.contains(&1500.0) && first.contains(&1800.0), "{first:?}");
+    assert!(first.contains(&900.0) && first.contains(&1800.0), "{first:?}");
     assert_eq!(speeds(22), vec![1800.0]);
 }
 
@@ -582,4 +583,109 @@ fn tree_supports_hold_the_plate_up_with_less_plastic_and_keep_off_the_legs() {
             assert!(near < 1.5, "layer {layer}: nothing under {a:?} ({near:.1} mm off)");
         }
     }
+}
+
+#[test]
+fn a_honeycomb_has_six_sided_cells_and_about_the_plastic_of_lines() {
+    let part = block([0.0; 3], [40.0, 40.0, 6.0]);
+    let of = |pattern| slice(&part, &Settings { pattern, infill: 20.0, skirt: false, ..Settings::default() }).unwrap();
+    let (lines, comb) = (of(Pattern::Lines), of(Pattern::Honeycomb));
+    assert!((comb.filament_mm / lines.filament_mm - 1.0).abs() < 0.05, "{} against {}", comb.filament_mm, lines.filament_mm);
+    // Its lines run three ways only: straight up, and slanting 30 degrees
+    // off level to either side (away from the walls, where they are cut).
+    let infill = printed(layer_of(&comb.gcode, 12), "Internal infill");
+    assert!(infill.len() > 40, "{} lines", infill.len());
+    let mut ways = [0usize; 3];
+    for (a, b) in &infill {
+        let long = (a[0] - b[0]).hypot(a[1] - b[1]);
+        if long < 1.0 {
+            continue;
+        }
+        let angle = ((b[1] - a[1]).atan2(b[0] - a[0]).to_degrees() + 360.0) % 180.0;
+        match [90.0f64, 30.0, 150.0].iter().position(|w| (angle - w).abs() < 1.0) {
+            Some(way) => ways[way] += 1,
+            // (Along a wall, from one wave to the next.)
+            None => assert!([a, b].iter().all(|p| [p[0], p[1]].iter().any(|v| (v - 91.0).abs() < 1.5 || (v - 129.0).abs() < 1.5)), "{a:?} to {b:?} at {angle}"),
+        }
+    }
+    assert!(ways.iter().all(|&n| n > 8), "{ways:?}");
+}
+
+#[test]
+fn deep_inside_the_infill_thins_out_and_stays_over_itself() {
+    let part = block([0.0; 3], [40.0, 40.0, 40.0]);
+    let base = Settings { infill: 20.0, skirt: false, ..Settings::default() };
+    let (full, thin) = (slice(&part, &base).unwrap(), slice(&part, &Settings { infill_thins: true, ..base.clone() }).unwrap());
+    assert!(thin.filament_mm < full.filament_mm * 0.85, "{} against {}", thin.filament_mm, full.filament_mm);
+    let long = |text: &str, layer: usize| printed(layer_of(text, layer), "Internal infill").iter().map(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1])).sum::<f64>();
+    // Right under the roof all of it; far below a quarter (and the joins
+    // along the walls).
+    assert!((long(&thin.gcode, 190) / long(&full.gcode, 190) - 1.0).abs() < 0.02);
+    let deep = long(&thin.gcode, 50) / long(&full.gcode, 50);
+    assert!((0.2..0.4).contains(&deep), "{deep}");
+    // Every line that stays lies where one lay in the full infill.
+    let (kept, all) = (printed(layer_of(&thin.gcode, 50), "Internal infill"), printed(layer_of(&full.gcode, 50), "Internal infill"));
+    for (a, b) in kept.iter().filter(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]) > 10.0) {
+        let mid = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+        let on = all.iter().any(|(p, q)| {
+            let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
+            let t = (((mid[0] - p[0]) * dx + (mid[1] - p[1]) * dy) / (dx * dx + dy * dy).max(1e-12)).clamp(0.0, 1.0);
+            (mid[0] - p[0] - t * dx).hypot(mid[1] - p[1] - t * dy) < 0.01
+        });
+        assert!(on, "{a:?} to {b:?} lies over nothing");
+    }
+}
+
+#[test]
+fn a_slanted_seam_rises_into_the_layer_and_takes_no_more_plastic() {
+    let part = block([0.0; 3], [30.0, 30.0, 4.0]);
+    let base = Settings { skirt: false, ..Settings::default() };
+    let (plain, slanted) = (slice(&part, &base).unwrap(), slice(&part, &Settings { scarf: true, ..base.clone() }).unwrap());
+    assert!((slanted.filament_mm / plain.filament_mm - 1.0).abs() < 0.001, "{} against {}", slanted.filament_mm, plain.filament_mm);
+    // The outer wall of a layer begins under it, rises to it, and never
+    // goes above it; the first layer has none of that.
+    assert!(!layer_of(&slanted.gcode, 0).lines().any(|l| l.starts_with("G1 X") && l.contains(" Z")));
+    let layer = layer_of(&slanted.gcode, 10);
+    let heights: Vec<f64> = layer
+        .lines()
+        .filter(|l| l.starts_with("G1 X"))
+        .filter_map(|l| l.split_whitespace().find_map(|w| w.strip_prefix('Z')).and_then(|z| z.parse().ok()))
+        .collect();
+    assert!(heights.len() >= 6, "{heights:?}");
+    assert!(heights.windows(2).all(|h| h[1] >= h[0]) && heights[0] < 2.1 && (heights[heights.len() - 1] - 2.2).abs() < 1e-6, "{heights:?}");
+    assert!(!plain.gcode.lines().any(|l| l.starts_with("G1 X") && l.contains(" Z")));
+}
+
+#[test]
+fn speeding_up_and_slowing_down_makes_the_print_take_longer() {
+    let part = block([0.0; 3], [30.0, 30.0, 4.0]);
+    let base = Settings { skirt: false, ..Settings::default() };
+    let at = |accel: f64| slice(&part, &Settings { accel, ..base.clone() }).unwrap().seconds;
+    let (plain, slow, quick) = (at(0.0), at(500.0), at(20000.0));
+    assert!(slow > plain * 1.05 && slow < plain * 2.0, "{slow} against {plain}");
+    assert!(quick > plain && quick < slow && quick < plain * 1.08, "{quick} against {plain}");
+    // One straight line of 100 mm at 50 mm/s from standing to standing:
+    // 2 s and the 0.1 s it takes to get up to speed.
+    let text = slice(&part, &Settings { accel: 500.0, progress: true, ..base }).unwrap().gcode;
+    assert!(text.contains("speeding up and slowing down counted"));
+}
+
+#[test]
+fn the_further_a_wall_hangs_out_the_slower_it_goes() {
+    // A plate that sticks out a little past its foot on one side, and far
+    // on the other.
+    let mut part = block([0.0, 0.0, 0.0], [20.0, 20.0, 4.0]);
+    part.extend(block([-0.3, 0.0, 4.0], [30.0, 20.0, 8.0]));
+    let sliced = slice(&part, &Settings { bridge_speed: 15.0, ..Settings::default() }).unwrap();
+    let (mut on, mut speeds) = (false, Vec::new());
+    for line in layer_of(&sliced.gcode, 20).lines() {
+        if let Some(name) = line.strip_prefix(";TYPE:") {
+            on = name == "External perimeter";
+        } else if let (true, Some(f)) = (on, line.strip_prefix("G1 F")) {
+            speeds.push(f.parse::<f64>().unwrap());
+        }
+    }
+    // Wholly in the air 9 mm/s; hanging out by a good half 15; on the
+    // layer below 30.
+    assert!(speeds.contains(&540.0) && speeds.contains(&900.0) && speeds.contains(&1800.0), "{speeds:?}");
 }

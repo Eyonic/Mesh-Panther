@@ -32,15 +32,18 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
 
     let thread = std::f64::consts::PI * (s.filament / 2.0).powi(2);
     let mut at: Option<P> = None;
-    let (mut filament, mut seconds, mut travel) = (0.0f64, 0.0f64, 0.0f64);
+    let (mut filament, mut travel) = (0.0f64, 0.0f64);
     let mut pulled_back = false;
-    // Where each layer begins in the text, and how long the print has
-    // taken by then: for telling the printer how far it is.
-    let mut marks: Vec<(usize, f64)> = Vec::new();
+    // Every move the nozzle makes, for working out how long it all takes.
+    let mut moves: Vec<Move> = Vec::new();
+    // Where each layer begins in the text, and at which move: for telling
+    // the printer how far it is.
+    let mut marks: Vec<(usize, usize)> = Vec::new();
     for (n, layer) in layers.iter().enumerate() {
         let _ = writeln!(g, ";LAYER_CHANGE\n;Z:{:.3}\n;HEIGHT:{:.3}", layer.z, layer.height);
-        marks.push((g.len(), seconds));
+        marks.push((g.len(), moves.len()));
         let _ = writeln!(g, "G1 Z{:.3} F600", layer.z);
+        moves.push(Move::still(layer.height / 10.0));
         if n == 1 {
             g.push_str("M106 S255\n");
         }
@@ -157,16 +160,18 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
             if gap > 1e-6 {
                 if gap > 2.0 && !pulled_back && s.retract > 0.0 {
                     let _ = writeln!(g, "G1 E-{:.3} F{:.0}", s.retract, s.retract_speed * 60.0);
+                    moves.push(Move::still(s.retract / s.retract_speed.max(1.0)));
                     pulled_back = true;
                 }
                 let _ = writeln!(g, "G1 X{:.3} Y{:.3} F{:.0}", points[0][0], points[0][1], s.travel_speed * 60.0);
-                if gap < f64::MAX {
-                    seconds += gap / s.travel_speed;
+                if let Some(here) = at {
+                    moves.push(Move::line(here, points[0], s.travel_speed));
                     travel += gap;
                 }
             }
             if pulled_back {
                 let _ = writeln!(g, "G1 E{:.3} F{:.0}", s.retract, s.retract_speed * 60.0);
+                moves.push(Move::still(s.retract / s.retract_speed.max(1.0)));
                 pulled_back = false;
             }
             if kind_now != Some(kind) {
@@ -219,14 +224,71 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
             };
             // (Never more plastic a second than the hot end can melt.)
             let speed = if s.most_flow > 0.0 && per_mm > 0.0 { speed.min(s.most_flow / (per_mm * thread)) } else { speed };
+            // A slanted seam: the wall that shows begins low and thin and
+            // rises to its full height over a stretch; once round, it goes
+            // over that stretch again, thinning out, so the two ends lie
+            // over each other as two wedges.
+            let round: f64 = points.windows(2).map(|w| away(w[0], w[1])).sum();
+            if s.scarf && n > 0 && kind == Kind::OuterWall && path.closed && round > 12.0 && slow.iter().all(|&k| k == 0) {
+                const LOW: f64 = 0.2;
+                let ramp = 12.0f64.min(round / 3.0);
+                // The stretch in short steps, each with how far along it is.
+                let (mut steps, mut gone, mut rest) = (vec![(points[0], 0.0)], 0.0, Vec::new());
+                for pair in points.windows(2) {
+                    let long = away(pair[0], pair[1]);
+                    if !rest.is_empty() {
+                        rest.push(pair[1]);
+                    } else if long > 1e-6 {
+                        let count = (long / 1.5).ceil() as usize;
+                        for c in 1..=count {
+                            let d = (long * c as f64 / count as f64).min(ramp - gone);
+                            steps.push(([pair[0][0] + (pair[1][0] - pair[0][0]) * d / long, pair[0][1] + (pair[1][1] - pair[0][1]) * d / long], gone + d));
+                            if gone + d >= ramp - 1e-9 {
+                                rest = vec![steps[steps.len() - 1].0, pair[1]];
+                                break;
+                            }
+                        }
+                        gone += long;
+                    }
+                }
+                let part = |d: f64| LOW + (1.0 - LOW) * d / ramp;
+                let _ = writeln!(g, "G1 Z{:.3} F600\nG1 F{:.0}", layer.z - h * (1.0 - LOW), speed * 60.0);
+                for pair in steps.windows(2) {
+                    let e = (pair[1].1 - pair[0].1) * per_mm * (part(pair[0].1) + part(pair[1].1)) / 2.0;
+                    let _ = writeln!(g, "G1 X{:.3} Y{:.3} Z{:.3} E{:.5}", pair[1].0[0], pair[1].0[1], layer.z - h * (1.0 - part(pair[1].1)), e);
+                    filament += e;
+                    moves.push(Move::line(pair[0].0, pair[1].0, speed));
+                }
+                for pair in rest.windows(2) {
+                    let e = away(pair[0], pair[1]) * per_mm;
+                    let _ = writeln!(g, "G1 X{:.3} Y{:.3} E{:.5}", pair[1][0], pair[1][1], e);
+                    filament += e;
+                    moves.push(Move::line(pair[0], pair[1], speed));
+                }
+                for pair in steps.windows(2) {
+                    let e = (pair[1].1 - pair[0].1) * per_mm * (1.0 - (part(pair[0].1) + part(pair[1].1)) / 2.0);
+                    let _ = writeln!(g, "G1 X{:.3} Y{:.3} E{:.5}", pair[1].0[0], pair[1].0[1], e);
+                    filament += e;
+                    moves.push(Move::line(pair[0].0, pair[1].0, speed));
+                }
+                at = steps.last().map(|step| step.0);
+                continue;
+            }
             let mut speed_now = 0.0;
             for (k, pair) in points.windows(2).enumerate() {
                 let long = away(pair[0], pair[1]);
                 if long < 1e-6 {
                     continue;
                 }
-                // (A line in the air: at the speed of a bridge.)
-                let speed = if slow.get(k) == Some(&true) && n > 0 { speed.min(s.bridge_speed) } else { speed };
+                // (A line that hangs out over the layer below: slower the
+                // further it hangs, down to well under the speed of a bridge
+                // where it lies in the air altogether.)
+                let speed = match slow.get(k) {
+                    Some(1) if n > 0 => speed.min(s.bridge_speed * 1.5),
+                    Some(2) if n > 0 => speed.min(s.bridge_speed),
+                    Some(3) if n > 0 => speed.min(s.bridge_speed * 0.6),
+                    _ => speed,
+                };
                 if speed != speed_now {
                     let _ = writeln!(g, "G1 F{:.0}", speed * 60.0);
                     speed_now = speed;
@@ -234,7 +296,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                 let e = long * per_mm;
                 let _ = writeln!(g, "G1 X{:.3} Y{:.3} E{:.5}", pair[1][0], pair[1][1], e);
                 filament += e;
-                seconds += long / speed;
+                moves.push(Move::line(pair[0], pair[1], speed));
             }
             at = points.last().copied();
         }
@@ -242,12 +304,15 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
     if s.retract > 0.0 {
         let _ = writeln!(g, "G1 E-{:.3} F{:.0}", s.retract, s.retract_speed * 60.0);
     }
+    let so_far = took(&moves, s.accel);
+    let seconds = so_far.last().copied().unwrap_or(0.0);
     if s.progress && seconds > 0.0 {
         // (Now the whole time is known: how far, and how many minutes to
         // go, written in at every layer.)
         let mut told = String::with_capacity(g.len() + marks.len() * 16 + 16);
         let mut from = 0;
-        for (at, so_far) in &marks {
+        for (at, move_then) in &marks {
+            let so_far = so_far[*move_then];
             told.push_str(&g[from..*at]);
             let _ = writeln!(told, "M73 P{:.0} R{:.0}", (so_far / seconds * 100.0).floor(), ((seconds - so_far) / 60.0).ceil());
             from = *at;
@@ -265,5 +330,84 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
     }
     let _ = writeln!(g, "; filament used [mm] = {filament:.1}");
     let _ = writeln!(g, "; estimated printing time (moves only) = {:.0}s", seconds);
+    if s.accel > 0.0 {
+        let _ = writeln!(g, "; (speeding up and slowing down counted, at {:.0} mm/s2)", s.accel);
+    }
     Sliced { gcode: g, layers: layers.len(), filament_mm: filament, seconds, travel_mm: travel }
+}
+
+/// One move of the nozzle: how far, which way, how fast; or a wait.
+struct Move {
+    long: f64,
+    way: P,
+    speed: f64,
+    wait: f64,
+}
+
+impl Move {
+    fn line(a: P, b: P, speed: f64) -> Move {
+        let long = away(a, b);
+        let way = if long > 1e-9 { [(b[0] - a[0]) / long, (b[1] - a[1]) / long] } else { [0.0, 0.0] };
+        Move { long, way, speed: speed.max(0.1), wait: 0.0 }
+    }
+
+    /// Standing still for so many seconds (pulling back plastic, going up).
+    fn still(wait: f64) -> Move {
+        Move { long: 0.0, way: [0.0, 0.0], speed: 0.0, wait }
+    }
+}
+
+/// How long the print has taken before each move, and after the last, in
+/// seconds. With `accel` (mm/s²) the nozzle has to speed up and slow
+/// down: it goes round a corner only as fast as the turn allows, the way
+/// Klipper works it out, and a short line never reaches its speed.
+fn took(moves: &[Move], accel: f64) -> Vec<f64> {
+    let n = moves.len();
+    let mut at = Vec::with_capacity(n + 1);
+    let mut t = 0.0;
+    if accel <= 0.0 {
+        for m in moves {
+            at.push(t);
+            t += m.wait + if m.long > 0.0 { m.long / m.speed } else { 0.0 };
+        }
+        at.push(t);
+        return at;
+    }
+    // The speed (squared) at which each move may begin.
+    let deviation = 25.0 * (std::f64::consts::SQRT_2 - 1.0) / accel;
+    let mut begin = vec![0.0f64; n + 1];
+    for i in 1..n {
+        let (a, b) = (&moves[i - 1], &moves[i]);
+        if a.long <= 0.0 || b.long <= 0.0 {
+            continue;
+        }
+        let cos = -(a.way[0] * b.way[0] + a.way[1] * b.way[1]);
+        let most = a.speed.min(b.speed).powi(2);
+        begin[i] = if cos > 0.999999 {
+            0.0
+        } else {
+            let half = (0.5 * (1.0 - cos)).max(0.0).sqrt();
+            if half > 0.999999 { most } else { most.min(deviation * half / (1.0 - half) * accel) }
+        };
+    }
+    for i in (0..n).rev() {
+        begin[i] = begin[i].min(begin[i + 1] + 2.0 * accel * moves[i].long);
+    }
+    for i in 0..n {
+        begin[i + 1] = begin[i + 1].min(begin[i] + 2.0 * accel * moves[i].long);
+    }
+    for (i, m) in moves.iter().enumerate() {
+        at.push(t);
+        t += m.wait;
+        if m.long <= 0.0 {
+            continue;
+        }
+        let (v0, v1) = (begin[i].sqrt(), begin[i + 1].sqrt());
+        let top = m.speed.powi(2).min((2.0 * accel * m.long + begin[i] + begin[i + 1]) / 2.0).max(begin[i]).max(begin[i + 1]);
+        let peak = top.sqrt();
+        let ramps = (2.0 * top - begin[i] - begin[i + 1]) / (2.0 * accel);
+        t += (peak - v0) / accel + (peak - v1) / accel + (m.long - ramps).max(0.0) / peak.max(0.1);
+    }
+    at.push(t);
+    at
 }

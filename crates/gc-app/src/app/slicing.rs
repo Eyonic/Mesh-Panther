@@ -19,7 +19,7 @@ pub struct SliceSettings {
     /// Sliced by gcode-cad's own slicer, not by PrusaSlicer.
     pub own: bool,
     /// The infill of its own slicer: 0 lines, 1 squares, 2 triangles,
-    /// 3 gyroid waves, 4 cubes.
+    /// 3 gyroid waves, 4 cubes, 5 honeycomb.
     pub pattern: u8,
     /// Its own slicer smooths the top.
     pub iron: bool,
@@ -31,6 +31,10 @@ pub struct SliceSettings {
     pub best_side: bool,
     /// Its own slicer makes the supports as trees.
     pub trees: bool,
+    /// Its own slicer puts less infill deep inside the part.
+    pub under_roofs: bool,
+    /// Its own slicer makes the seam a slanted overlap.
+    pub scarf: bool,
 }
 
 impl Default for SliceSettings {
@@ -48,6 +52,8 @@ impl Default for SliceSettings {
             raft: false,
             best_side: false,
             trees: false,
+            under_roofs: false,
+            scarf: false,
         }
     }
 }
@@ -188,6 +194,7 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
             Some("triangles") | Some("stars") => 2,
             Some("cubic") | Some("adaptivecubic") | Some("supportcubic") => 4,
             Some("gyroid") => 3,
+            Some("honeycomb") | Some("3dhoneycomb") => 5,
             _ => 0,
         },
         iron: false,
@@ -195,6 +202,8 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         raft: false,
         best_side: false,
         trees: matches!(profile_value(ini, "support_material_style"), Some("organic") | Some("tree")),
+        under_roofs: matches!(profile_value(ini, "fill_pattern"), Some("supportcubic") | Some("lightning")),
+        scarf: false,
     }
 }
 
@@ -323,8 +332,15 @@ pub fn slice_own(stl: &[u8], out: &Path, s: SliceSettings, bed: Bed, tail: &str)
         adaptive: s.fine,
         solid_below: number("solid_infill_below_area", base.solid_below).clamp(0.0, 1000.0),
         layer_seconds: number("slowdown_below_layer_time", base.layer_seconds).clamp(0.0, 60.0),
-        pattern: [gc_slice::Pattern::Lines, gc_slice::Pattern::Grid, gc_slice::Pattern::Triangles, gc_slice::Pattern::Gyroid, gc_slice::Pattern::Cubic]
-            [(s.pattern as usize).min(4)],
+        pattern: [gc_slice::Pattern::Lines, gc_slice::Pattern::Grid, gc_slice::Pattern::Triangles, gc_slice::Pattern::Gyroid, gc_slice::Pattern::Cubic, gc_slice::Pattern::Honeycomb]
+            [(s.pattern as usize).min(5)],
+        infill_thins: s.under_roofs,
+        scarf: s.scarf,
+        accel: match number("default_acceleration", 0.0) {
+            a if a > 0.0 => a,
+            _ => number("machine_max_acceleration_extruding", 0.0),
+        }
+        .clamp(0.0, 50000.0),
         nozzle_hole: number("nozzle_diameter", base.nozzle_hole).clamp(0.1, 1.5),
         bridge_speed: number("bridge_speed", base.bridge_speed).clamp(5.0, 200.0),
         brim: number("brim_width", 0.0).clamp(0.0, 30.0),
@@ -410,9 +426,12 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "triangles" => s.pattern = 2,
             "gyroid" => s.pattern = 3,
             "cubes" => s.pattern = 4,
+            "honeycomb" => s.pattern = 5,
+            "light-inside" => s.under_roofs = true,
+            "slanted-seam" => s.scarf = true,
             other => match other.strip_suffix('%').and_then(|n| n.parse::<f32>().ok()) {
                 Some(infill) => s.infill = infill.clamp(0.0, 100.0),
-                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, or an infill like 20%")),
+                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, light-inside, slanted-seam, or an infill like 20%")),
             },
         }
     }
@@ -568,15 +587,21 @@ pub fn settings_ui(
         "Slices inside gcode-cad, without PrusaSlicer. New and not yet proven on a real print: walls (also thin ones), closed top and bottom, infill, bridges, supports, a skirt or brim. It uses the start and end G-code of your printer profile.",
     );
     if s.own {
-        const NAMES: [&str; 5] = ["Lines", "Squares", "Triangles", "Gyroid waves", "Cubes"];
+        const NAMES: [&str; 6] = ["Lines", "Squares", "Triangles", "Gyroid waves", "Cubes", "Honeycomb"];
         ui.horizontal(|ui| {
             ui.label("Infill shape");
-            egui::ComboBox::from_id_salt("own-infill-shape").selected_text(NAMES[(s.pattern as usize).min(4)]).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("own-infill-shape").selected_text(NAMES[(s.pattern as usize).min(5)]).show_ui(ui, |ui| {
                 for (n, name) in NAMES.iter().enumerate() {
                     ui.selectable_value(&mut s.pattern, n as u8, *name);
                 }
             });
         });
+        ui.checkbox(&mut s.under_roofs, "Less infill deep inside").on_hover_text(
+            "All of the infill only in the few mm under a top, where the top rests on it. Under that half of it, and deeper down a quarter. Saves plastic and time in tall parts; they are a little less stiff inside. Works with lines, squares, triangles and cubes.",
+        );
+        ui.checkbox(&mut s.scarf, "Slanted seam").on_hover_text(
+            "The outer wall of every layer begins thin and low and ends thinning out over its own beginning, so the seam is a long overlap and no bump or groove. New and not yet proven on a real print.",
+        );
         ui.checkbox(&mut s.iron, "Smooth the top").on_hover_text(
             "The nozzle goes over the top of the part once more with a trickle of plastic (ironing). Takes extra time.",
         );

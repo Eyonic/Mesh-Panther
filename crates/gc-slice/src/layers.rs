@@ -281,6 +281,36 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         .map(|(o, (_, h))| grown(o, -(w / 2.0 + (s.walls as f64 - 0.55) * room_of(*h))))
         .collect();
     let n = outlines.len();
+    // Less infill deep down: all of it only in the few mm under a roof,
+    // where the roof rests on it; under that every other line, and deeper
+    // still one in four. The lines that stay lie right under the ones
+    // above, so nothing is printed on air.
+    let mut under_roof: Vec<(Shapes, Shapes)> = Vec::new();
+    if s.infill_thins && s.infill > 0.5 {
+        let pitch = room_of(s.layer) / (s.infill / 100.0).min(1.0);
+        let near = (((2.0f64.max(pitch)) / s.layer).ceil() as usize).next_power_of_two();
+        let far = ((((2.0f64.max(pitch)) + 3.0 * pitch) / s.layer).ceil() as usize).next_power_of_two().max(near * 2);
+        // What has a roof right on it, a little wider; then what has one
+        // within so many layers above: twice as many at every step.
+        let mut within: Vec<Shapes> = (0..n)
+            .map(|i| match covers.get(i + 1) {
+                Some(above) => grown(&opened(&without(&inner[i], above), 0.05), w * 2.0),
+                None => grown(&inner[i], w * 2.0),
+            })
+            .collect();
+        let (mut span, mut dense) = (1, Vec::new());
+        while span < far {
+            if span == near {
+                dense = within.clone();
+            }
+            within = (0..n).map(|i| if i + span < n { either(&within[i], &within[i + span]) } else { within[i].clone() }).collect();
+            span *= 2;
+        }
+        if dense.is_empty() {
+            dense = within.clone();
+        }
+        under_roof = dense.into_iter().zip(within).collect();
+    }
     // Supports, from the top down: under what hangs out further than the
     // layer below can carry, all the way to the bed or to the part, with a
     // layer of air above them and some room beside the part.
@@ -392,17 +422,22 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                 // two lines on top of each other are worse than none.)
                 for contour in grown_sharp(&grown(&island, -(w * 0.95 + k as f64 * sp)), w * 0.45).into_iter().flatten() {
                     if contour.len() >= 3 {
-                        // Where more than half the line has nothing under it,
-                        // it is printed slowly.
-                        let mut slow = Vec::new();
+                        // Where the line hangs out over the layer below, it is
+                        // printed slower: by how much of its width has nothing
+                        // under it (its middle and a quarter to each side).
+                        let mut slow: Vec<u8> = Vec::new();
                         if i > 0 {
+                            let below = &outlines[i - 1];
                             slow = (0..contour.len())
                                 .map(|a| {
                                     let (p, q) = (contour[a], contour[(a + 1) % contour.len()]);
-                                    !fill::inside(&outlines[i - 1], [(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0])
+                                    let long = dist(p, q).max(1e-9);
+                                    let (m, side) = ([(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0], [(q[1] - p[1]) / long * w * 0.2, (p[0] - q[0]) / long * w * 0.2]);
+                                    let out = |at: P| u8::from(!fill::inside(below, at));
+                                    out(m) + out([m[0] + side[0], m[1] + side[1]]) + out([m[0] - side[0], m[1] - side[1]])
                                 })
                                 .collect();
-                            if !slow.contains(&true) {
+                            if slow.iter().all(|&k| k == 0) {
                                 slow.clear();
                             }
                         }
@@ -587,22 +622,35 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         }
         if s.infill > 0.5 {
             let room = sp / (s.infill / 100.0).min(1.0);
-            let runs: Vec<Vec<P>> = match s.pattern {
-                Pattern::Lines => fill::lines(&open, room, angle),
-                Pattern::Grid => crossed(&open, room * 2.0, &[45.0, 135.0]),
-                Pattern::Triangles => crossed(&open, room * 3.0, &[0.0, 60.0, 120.0]),
-                Pattern::Gyroid => fill::gyroid(&open, room, heights[i].0),
-                Pattern::Cubic => {
-                    // (The faces of the cubes lean 35 degrees off upright:
-                    // each of the three ways steps aside as it rises.)
-                    let step = heights[i].0 * std::f64::consts::FRAC_1_SQRT_2;
-                    let pieces: Vec<Vec<P>> =
-                        [0.0f64, 60.0, 120.0].iter().flat_map(|a| fill::shifted(&open, room * 3.0, a.to_radians(), step)).collect();
-                    fill::chained(&open, pieces, room * 3.0 * 1.5)
+            let pattern = |open: &Shapes, room: f64| -> Vec<Vec<P>> {
+                match s.pattern {
+                    Pattern::Lines => fill::lines(open, room, angle),
+                    Pattern::Grid => crossed(open, room * 2.0, &[45.0, 135.0]),
+                    Pattern::Triangles => crossed(open, room * 3.0, &[0.0, 60.0, 120.0]),
+                    Pattern::Gyroid => fill::gyroid(open, room, heights[i].0),
+                    Pattern::Honeycomb => fill::honeycomb(open, room, sp),
+                    Pattern::Cubic => {
+                        // (The faces of the cubes lean 35 degrees off upright:
+                        // each of the three ways steps aside as it rises.)
+                        let step = heights[i].0 * std::f64::consts::FRAC_1_SQRT_2;
+                        let pieces: Vec<Vec<P>> =
+                            [0.0f64, 60.0, 120.0].iter().flat_map(|a| fill::shifted(open, room * 3.0, a.to_radians(), step)).collect();
+                        fill::chained(open, pieces, room * 3.0 * 1.5)
+                    }
                 }
             };
-            for points in runs {
-                fills.push(Path { kind: Kind::Infill, points, closed: false, slow: Vec::new(), width: 0.0 });
+            // (Waves and honeycomb do not lie over themselves at half as
+            // many: those stay as they are.)
+            let zones: Vec<(Shapes, f64)> = match under_roof.get(i) {
+                Some((dense, half)) if !matches!(s.pattern, Pattern::Gyroid | Pattern::Honeycomb) => {
+                    vec![(both(&open, dense), room), (without(&both(&open, half), dense), room * 2.0), (without(&open, half), room * 4.0)]
+                }
+                _ => vec![(open.clone(), room)],
+            };
+            for (zone, room) in zones {
+                for points in pattern(&zone, room) {
+                    fills.push(Path { kind: Kind::Infill, points, closed: false, slow: Vec::new(), width: 0.0 });
+                }
             }
         }
         // Of each island its walls, then what fills it, before the next.

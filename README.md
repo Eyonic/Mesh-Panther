@@ -603,8 +603,21 @@ What it does:
 - closed layers on top and below, and the top smoothed once more on
   request (ironing);
 - small layers printed slower, so they have time to cool;
-- infill as lines, squares, triangles, gyroid waves or cubes (cubes
-  standing on a corner: strong every way, also upward);
+- infill as lines, squares, triangles, gyroid waves, cubes (standing on
+  a corner: strong every way, also upward) or a honeycomb (six-sided
+  cells with walls two lines thick);
+- "Less infill deep inside": all of the infill only in the few mm under
+  a top, half of it under that and a quarter deeper down, each line
+  that stays right over one below; a quarter less plastic and time on a
+  tall part;
+- "Slanted seam": the outer wall of a layer begins low and thin, rises
+  to its height over 12 mm and ends thinning out over its own
+  beginning, so the seam is a long overlap and no bump;
+- a wall that hangs out over the layer below goes slower the further it
+  hangs: in three steps, down to well under the speed of a bridge;
+- how long the print takes is worked out with the speeding up and
+  slowing down of your profile counted (within a few percent of what
+  PrusaSlicer says for the same part);
 - the top that shows is filled from one side to the other, never from
   two sides at once, so it shines evenly without ridges, and at the
   speed for tops in your profile;
@@ -639,7 +652,7 @@ What it does not do yet: more than one material, short ways round instead of acr
 been proven on a real print yet, so PrusaSlicer stays the standard.
 
 From a terminal, with your printer profile: `gcode-cad --slice part.stl
-part.gcode [20%] [supports|trees] [raft] [best-side] [smooth] [fine] [lines|squares|triangles|gyroid|cubes]`.
+part.gcode [20%] [supports|trees] [raft] [best-side] [smooth] [fine] [lines|squares|triangles|gyroid|cubes|honeycomb] [light-inside] [slanted-seam]`.
 
 Two tools to judge what it makes, both in `crates/gc-slice/examples`:
 

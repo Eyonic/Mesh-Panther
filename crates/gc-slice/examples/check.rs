@@ -25,6 +25,7 @@ fn main() {
     let (mut kind, mut layer_no) = (String::new(), 0usize);
     let (mut in_air, mut walls_and_closed, mut worst_air) = (0.0f64, 0.0f64, (0.0f64, 0usize));
     let mut air_here = 0.0f64;
+    let mut layer_high = 0.0f64;
     for line in text.lines() {
         if line.starts_with(";LAYER_CHANGE") {
             started = true;
@@ -34,6 +35,9 @@ fn main() {
             air_here = 0.0;
             layer_no += 1;
             below = std::mem::take(&mut here);
+        }
+        if let Some(h) = line.strip_prefix(";HEIGHT:").and_then(|h| h.trim().parse::<f64>().ok()) {
+            layer_high = h;
         }
         if let Some(k) = line.strip_prefix(";TYPE:") {
             kind = k.to_lowercase();
@@ -106,7 +110,9 @@ fn main() {
                         if per > 0.4 {
                             fat += 1;
                         }
-                        if to[2] < last_layer_z - 1e-6 {
+                        // (A slanted seam begins a little under its layer:
+                        // by less than the layer is high.)
+                        if to[2] < last_layer_z - 1e-6 && !(kind.contains("external perimeter") && last_layer_z - to[2] < layer_high * 0.9) {
                             z_drops += 1;
                         }
                         last_layer_z = last_layer_z.max(to[2]);

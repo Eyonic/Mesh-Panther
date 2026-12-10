@@ -47,6 +47,13 @@ pub struct Settings {
     /// A room of infill smaller than this many mm² is closed instead.
     pub solid_below: f64,
     pub pattern: Pattern,
+    /// All of the infill only in the few mm under a roof; half of it
+    /// under that, and a quarter deeper down. Saves plastic and time in
+    /// tall parts.
+    pub infill_thins: bool,
+    /// The wall that shows begins and ends on a slope, so its seam is a
+    /// long thin overlap and no bump.
+    pub scarf: bool,
     pub skirt: bool,
     /// How far the skirt lies from the part, in mm.
     pub skirt_distance: f64,
@@ -113,6 +120,9 @@ pub struct Settings {
     /// is squashed onto the bed and would stand out otherwise.
     pub first_shrink: f64,
     pub travel_speed: f64,
+    /// How fast the printer speeds up and slows down, in mm/s² (0: not
+    /// counted): only for working out how long the print takes.
+    pub accel: f64,
     /// The most plastic the hot end melts, in mm³ a second (0: no
     /// limit): lines that would take more are printed slower.
     pub most_flow: f64,
@@ -149,6 +159,8 @@ impl Default for Settings {
             infill: 15.0,
             solid_below: 70.0,
             pattern: Pattern::Lines,
+            infill_thins: false,
+            scarf: false,
             skirt: true,
             skirt_distance: 6.0,
             skirt_layers: 1,
@@ -180,6 +192,7 @@ impl Default for Settings {
             first_speed: 20.0,
             first_shrink: 0.0,
             travel_speed: 150.0,
+            accel: 0.0,
             most_flow: 0.0,
             retract: 5.0,
             retract_speed: 60.0,
@@ -209,6 +222,8 @@ pub enum Pattern {
     /// Cubes standing on a corner: three ways in every layer, stepping
     /// aside as they rise. Strong every way, also upward.
     Cubic,
+    /// Six-sided cells with walls two lines thick: stiff for its weight.
+    Honeycomb,
 }
 
 /// What a line is part of.
@@ -239,8 +254,9 @@ pub struct Path {
     pub closed: bool,
     /// Of each line from point to point (after the last: back to the
     /// first, when closed), whether it hangs in the air and is printed
-    /// slowly. Empty: none does.
-    pub slow: Vec<bool>,
+    /// slowly: 0 not at all, 1 a quarter of its width and more, 2 half
+    /// and more, 3 nearly all of it. Empty: none does.
+    pub slow: Vec<u8>,
     /// As wide as this in mm (0: as wide as every line).
     pub width: f64,
 }
@@ -249,8 +265,8 @@ pub struct Path {
 pub struct Sliced {
     pub gcode: String,
     pub layers: usize,
-    /// Filament used in mm, and the time the moves take in seconds (no
-    /// speeding up or slowing down counted).
+    /// Filament used in mm, and the time the moves take in seconds
+    /// (speeding up and slowing down counted when `accel` is set).
     pub filament_mm: f64,
     pub seconds: f64,
     /// How far the nozzle goes without printing, in mm.
