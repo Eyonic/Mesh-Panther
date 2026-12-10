@@ -159,6 +159,22 @@ pub struct Settings {
     pub picture: bool,
     /// How far the print is, told to the printer at every layer (M73).
     pub progress: bool,
+    /// The speeding up of `accel` is also told to the printer (M204),
+    /// and a slower one for bridges (0: the same).
+    pub set_accel: bool,
+    pub bridge_accel: f64,
+    /// The nozzle is lifted this many mm while it goes somewhere with the
+    /// plastic pulled back (0: not).
+    pub lift: f64,
+    /// Supports only where they can stand on the bed, never on the part.
+    pub support_bed_only: bool,
+    /// A vase: after the closed bottom, one wall that climbs round and
+    /// round without ever stopping, so it has no seam.
+    pub vase: bool,
+    /// Where going straight to the next line would leave the part and
+    /// come back in, the nozzle goes along the inside of the wall: no
+    /// threads and scars across the outside.
+    pub avoid_crossing: bool,
     /// Holes (and every other opening inside the part) are made this
     /// much wider all round, in mm: printed holes come out a little
     /// small, and a screw or a shaft has to fit.
@@ -239,6 +255,12 @@ impl Default for Settings {
             flow: 1.0,
             picture: false,
             progress: false,
+            set_accel: false,
+            bridge_accel: 0.0,
+            lift: 0.0,
+            support_bed_only: false,
+            vase: false,
+            avoid_crossing: false,
             hole_grow: 0.0,
             outer_first: false,
             tune: None,
@@ -327,6 +349,9 @@ pub enum Pattern {
     Cubic,
     /// Six-sided cells with walls two lines thick: stiff for its weight.
     Honeycomb,
+    /// Rings that follow the walls inward: bends evenly every way, good
+    /// for soft plastic.
+    Concentric,
 }
 
 /// What a line is part of.

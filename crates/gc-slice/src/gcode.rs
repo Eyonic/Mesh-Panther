@@ -45,11 +45,17 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
         g.push('\n');
     }
     g.push_str("G21\nG90\nM83\n");
+    if s.set_accel && s.accel > 0.0 {
+        let _ = writeln!(g, "M204 S{:.0}", s.accel);
+    }
+    let mut accel_now = s.accel;
+    let mut spiral_before = false;
 
     let thread = std::f64::consts::PI * (s.filament / 2.0).powi(2);
     let mut at: Option<P> = None;
     let (mut filament, mut travel) = (0.0f64, 0.0f64);
     let mut pulled_back = false;
+    let mut lifted = false;
     // The line just printed, from where the nozzle is: wiped along.
     let mut trail: Vec<P> = Vec::new();
     // Every move the nozzle makes, for working out how long it all takes.
@@ -60,8 +66,10 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
     for (n, layer) in layers.iter().enumerate() {
         let _ = writeln!(g, ";LAYER_CHANGE\n;Z:{:.3}\n;HEIGHT:{:.3}", layer.z, layer.height);
         marks.push((g.len(), moves.len()));
-        let _ = writeln!(g, "G1 Z{:.3} F600", layer.z);
-        moves.push(Move::still(layer.height / 10.0));
+        if !layer.spiral {
+            let _ = writeln!(g, "G1 Z{:.3} F600", layer.z);
+            moves.push(Move::still(layer.height / 10.0));
+        }
         if n == s.fan_from && s.fan > 0.0 {
             let _ = writeln!(g, "M106 S{:.0}", s.fan.min(1.0) * 255.0);
         }
@@ -142,6 +150,10 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                 // (The top that shows keeps the order and the way it was
                 // laid out in.)
                 _ if kind == Kind::Top => (0, 0),
+                // (A vase goes on from where it is.)
+                Some(here) if layer.spiral => {
+                    (0, (0..left[0].points.len()).min_by(|&a, &b| away(here, left[0].points[a]).total_cmp(&away(here, left[0].points[b]))).unwrap_or(0))
+                }
                 // A wall begins at its seam: the corner furthest to the
                 // back, so the seams of all layers lie in one line there.
                 Some(here) if walls => left[..same]
@@ -238,11 +250,31 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                         moves.push(Move::still(left / s.retract_speed.max(1.0)));
                     }
                     pulled_back = true;
+                    if s.lift > 0.0 {
+                        let _ = writeln!(g, "G1 Z{:.3} F600", layer.z + s.lift);
+                        moves.push(Move::still(s.lift / 10.0));
+                        lifted = true;
+                    }
                 }
-                let _ = writeln!(g, "G1 X{:.3} Y{:.3} F{:.0}", points[0][0], points[0][1], s.travel_speed * 60.0);
-                if let Some(here) = at {
-                    moves.push(Move::line(here, points[0], s.travel_speed));
-                    travel += gap;
+                // (Round along the inside of the wall where straight on
+                // would leave the part.)
+                let round = match at {
+                    Some(here) if !layer.inside.is_empty() && gap > 2.0 => inside_way(&layer.inside, here, points[0]).unwrap_or_default(),
+                    _ => Vec::new(),
+                };
+                let mut here = at;
+                for to in round.into_iter().chain([points[0]]) {
+                    let _ = writeln!(g, "G1 X{:.3} Y{:.3} F{:.0}", to[0], to[1], s.travel_speed * 60.0);
+                    if let Some(here) = here {
+                        moves.push(Move::line(here, to, s.travel_speed));
+                        travel += away(here, to);
+                    }
+                    here = Some(to);
+                }
+                if lifted {
+                    let _ = writeln!(g, "G1 Z{:.3} F600", layer.z);
+                    moves.push(Move::still(s.lift / 10.0));
+                    lifted = false;
                 }
             }
             if pulled_back {
@@ -267,6 +299,12 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                 };
                 let _ = writeln!(g, ";TYPE:{name}\n;WIDTH:{:.3}", s.width);
                 kind_now = Some(kind);
+                // (A bridge speeds up and slows down gentler.)
+                let accel = if kind == Kind::Bridge && s.bridge_accel > 0.0 { s.bridge_accel } else { s.accel };
+                if s.set_accel && accel > 0.0 && accel != accel_now {
+                    let _ = writeln!(g, "M204 S{accel:.0}");
+                    accel_now = accel;
+                }
             }
             let speed = if n == 0 {
                 s.first_speed
@@ -302,6 +340,29 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
             };
             // (Never more plastic a second than the hot end can melt.)
             let speed = if s.most_flow > 0.0 && per_mm > 0.0 { speed.min(s.most_flow / (per_mm * thread)) } else { speed };
+            // A vase: the one wall climbs through its layer as it goes
+            // round, so it never stops and has no seam. (The first time
+            // round it also swells from nothing, on the closed bottom.)
+            if layer.spiral && kind == Kind::OuterWall && path.closed {
+                let round: f64 = points.windows(2).map(|w| away(w[0], w[1])).sum();
+                let _ = writeln!(g, "G1 F{:.0}", speed * 60.0);
+                let mut gone = 0.0;
+                for pair in points.windows(2) {
+                    let long = away(pair[0], pair[1]);
+                    if long < 1e-6 {
+                        continue;
+                    }
+                    let part = (gone + long / 2.0) / round.max(1e-9);
+                    gone += long;
+                    let e = long * per_mm * if spiral_before { 1.0 } else { part };
+                    let _ = writeln!(g, "G1 X{:.3} Y{:.3} Z{:.3} E{:.5}", pair[1][0], pair[1][1], layer.z - h + h * gone / round.max(1e-9), e);
+                    filament += e;
+                    moves.push(Move::line(pair[0], pair[1], speed));
+                }
+                at = points.last().copied();
+                trail.clear();
+                continue;
+            }
             // A slanted seam: the wall that shows begins low and thin and
             // rises to its full height over a stretch; once round, it goes
             // over that stretch again, thinning out, so the two ends lie
@@ -385,6 +446,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                 trail.reverse();
             }
         }
+        spiral_before = layer.spiral;
     }
     if retract > 0.0 {
         let _ = writeln!(g, "G1 E-{:.3} F{:.0}", retract, s.retract_speed * 60.0);
@@ -495,4 +557,79 @@ fn took(moves: &[Move], accel: f64) -> Vec<f64> {
     }
     at.push(t);
     at
+}
+
+/// A way from `a` to `b` that stays in the part: where the straight line
+/// leaves it and comes back in through the same edge, along that edge the
+/// short way round. Nothing when the straight line stays inside anyway,
+/// when either end is outside, or when going round is far longer.
+fn inside_way(shapes: &crate::Shapes, a: P, b: P) -> Option<Vec<P>> {
+    if !crate::fill::inside(shapes, a) || !crate::fill::inside(shapes, b) {
+        return None;
+    }
+    let contours: Vec<&Vec<P>> = shapes.iter().flatten().filter(|c| c.len() >= 3).collect();
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    // Where the line crosses an edge: how far along it, which outline,
+    // which edge.
+    let mut hits: Vec<(f64, usize, usize)> = Vec::new();
+    for (c, contour) in contours.iter().enumerate() {
+        for e in 0..contour.len() {
+            let (p, q) = (contour[e], contour[(e + 1) % contour.len()]);
+            let (ex, ey) = (q[0] - p[0], q[1] - p[1]);
+            let cross = dx * ey - dy * ex;
+            if cross.abs() < 1e-12 {
+                continue;
+            }
+            let t = ((p[0] - a[0]) * ey - (p[1] - a[1]) * ex) / cross;
+            let u = ((p[0] - a[0]) * dy - (p[1] - a[1]) * dx) / cross;
+            if t > 0.0 && t < 1.0 && (0.0..1.0).contains(&u) {
+                hits.push((t, c, e));
+            }
+        }
+    }
+    if hits.is_empty() || hits.len() % 2 != 0 {
+        return None;
+    }
+    hits.sort_by(|x, y| x.0.total_cmp(&y.0));
+    let at = |t: f64| [a[0] + dx * t, a[1] + dy * t];
+    let long = |way: &[P]| way.windows(2).map(|w| away(w[0], w[1])).sum::<f64>();
+    let mut way = Vec::new();
+    for pair in hits.chunks_exact(2) {
+        let ((t1, c, e1), (t2, c2, e2)) = (pair[0], pair[1]);
+        if c != c2 {
+            return None;
+        }
+        let (contour, count) = (contours[c], contours[c].len());
+        let (out, back) = (at(t1), at(t2));
+        // On round the outline, or back round it: whichever is shorter.
+        let mut on = vec![out];
+        let mut k = (e1 + 1) % count;
+        while e1 != e2 {
+            on.push(contour[k]);
+            if k == e2 {
+                break;
+            }
+            k = (k + 1) % count;
+        }
+        on.push(back);
+        let mut other = vec![out];
+        let mut k = e1;
+        while e1 != e2 {
+            other.push(contour[k]);
+            if k == (e2 + 1) % count {
+                break;
+            }
+            k = (k + count - 1) % count;
+        }
+        other.push(back);
+        way.extend(if long(&on) <= long(&other) { on } else { other });
+    }
+    let straight = away(a, b);
+    let mut all = vec![a];
+    all.extend(way.iter().copied());
+    all.push(b);
+    if long(&all) > straight * 4.0 + 20.0 {
+        return None;
+    }
+    Some(way)
 }

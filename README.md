@@ -627,6 +627,14 @@ What it does:
   wider all round, so a screw or a shaft fits; the outside stays;
 - the underside on the bed is filled from one side to the other like
   the top, and the outer wall goes first when your profile says so;
+- "Vase": after the closed bottom one single wall that climbs round and
+  round without stopping, so there is no seam;
+- "Travel inside the part": where going straight to the next line would
+  leave the part and come back in, the nozzle goes along the inside of
+  the wall;
+- infill as rings that follow the walls;
+- from your profile too: how fast the printer speeds up (M204, gentler
+  on bridges), lifting the nozzle on a hop, supports only from the bed;
 - the same part gives the very same file every time;
 - how long the print takes is worked out with the speeding up and
   slowing down of your profile counted (within a few percent of what
@@ -671,11 +679,11 @@ pulled back. The file lists the value of every step, and the screen of
 the printer shows it while printing. Nothing is sent to the printer
 until you send it yourself.
 
-What it does not do yet: more than one material, short ways round instead of across the part. It has not
+What it does not do yet: more than one material. It has not
 been proven on a real print yet, so PrusaSlicer stays the standard.
 
 From a terminal, with your printer profile: `gcode-cad --slice part.stl
-part.gcode [20%] [supports|trees] [raft] [best-side] [smooth] [fine] [lines|squares|triangles|gyroid|cubes|honeycomb] [light-inside] [slanted-seam] [rough] [x3] [holes+0.1]`.
+part.gcode [20%] [supports|trees] [raft] [best-side] [smooth] [fine] [lines|squares|triangles|gyroid|cubes|honeycomb|rings] [vase] [inside-travel] [light-inside] [slanted-seam] [rough] [x3] [holes+0.1]`.
 
 Two tools to judge what it makes, both in `crates/gc-slice/examples`:
 

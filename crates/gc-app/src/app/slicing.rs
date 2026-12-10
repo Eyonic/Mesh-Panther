@@ -19,7 +19,7 @@ pub struct SliceSettings {
     /// Sliced by gcode-cad's own slicer, not by PrusaSlicer.
     pub own: bool,
     /// The infill of its own slicer: 0 lines, 1 squares, 2 triangles,
-    /// 3 gyroid waves, 4 cubes, 5 honeycomb.
+    /// 3 gyroid waves, 4 cubes, 5 honeycomb, 6 rings.
     pub pattern: u8,
     /// Its own slicer smooths the top.
     pub iron: bool,
@@ -41,6 +41,10 @@ pub struct SliceSettings {
     pub hole_grow: f32,
     /// Its own slicer prints this many of the part side by side.
     pub copies: u32,
+    /// Its own slicer makes a vase: one wall spiralling up.
+    pub vase: bool,
+    /// Its own slicer goes round inside the part and not across it.
+    pub inside_travel: bool,
 }
 
 impl Default for SliceSettings {
@@ -63,6 +67,8 @@ impl Default for SliceSettings {
             fuzzy: false,
             hole_grow: 0.0,
             copies: 1,
+            vase: false,
+            inside_travel: false,
         }
     }
 }
@@ -204,6 +210,7 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
             Some("cubic") | Some("adaptivecubic") | Some("supportcubic") => 4,
             Some("gyroid") => 3,
             Some("honeycomb") | Some("3dhoneycomb") => 5,
+            Some("concentric") => 6,
             _ => 0,
         },
         iron: false,
@@ -216,6 +223,8 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         fuzzy: matches!(profile_value(ini, "fuzzy_skin"), Some("external") | Some("all")),
         hole_grow: 0.0,
         copies: 1,
+        vase: profile_value(ini, "spiral_vase") == Some("1"),
+        inside_travel: profile_value(ini, "avoid_crossing_perimeters") == Some("1"),
     }
 }
 
@@ -350,8 +359,14 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         adaptive: s.fine,
         solid_below: number("solid_infill_below_area", base.solid_below).clamp(0.0, 1000.0),
         layer_seconds: number("slowdown_below_layer_time", base.layer_seconds).clamp(0.0, 60.0),
-        pattern: [gc_slice::Pattern::Lines, gc_slice::Pattern::Grid, gc_slice::Pattern::Triangles, gc_slice::Pattern::Gyroid, gc_slice::Pattern::Cubic, gc_slice::Pattern::Honeycomb]
-            [(s.pattern as usize).min(5)],
+        pattern: [gc_slice::Pattern::Lines, gc_slice::Pattern::Grid, gc_slice::Pattern::Triangles, gc_slice::Pattern::Gyroid, gc_slice::Pattern::Cubic, gc_slice::Pattern::Honeycomb, gc_slice::Pattern::Concentric]
+            [(s.pattern as usize).min(6)],
+        vase: s.vase,
+        avoid_crossing: s.inside_travel,
+        support_bed_only: profile_value(&ini, "support_material_buildplate_only") == Some("1"),
+        lift: number("retract_lift", 0.0).clamp(0.0, 5.0),
+        set_accel: number("default_acceleration", 0.0) > 0.0,
+        bridge_accel: number("bridge_acceleration", 0.0).clamp(0.0, 50000.0),
         infill_thins: s.under_roofs,
         scarf: s.scarf,
         hole_grow: s.hole_grow.clamp(0.0, 1.0) as f64,
@@ -427,6 +442,8 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         tune,
         ..base
     };
+    // (A vase is one wall on a closed bottom.)
+    let settings = if s.vase { gc_slice::Settings { infill: 0.0, top: 0, walls: 1, supports: false, scarf: false, iron: false, ..settings } } else { settings };
     // (A tuning print is a hollow tower: two walls and a floor.)
     let settings = if tune.is_some() { gc_slice::Settings { infill: 0.0, top: 0, walls: 2, supports: false, raft_layers: 0, scarf: false, fuzzy: 0.0, ..settings } } else { settings };
     // The start and end G-code of the profile, filled in for this print.
@@ -467,6 +484,9 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "gyroid" => s.pattern = 3,
             "cubes" => s.pattern = 4,
             "honeycomb" => s.pattern = 5,
+            "rings" => s.pattern = 6,
+            "vase" => s.vase = true,
+            "inside-travel" => s.inside_travel = true,
             "light-inside" => s.under_roofs = true,
             "slanted-seam" => s.scarf = true,
             "rough" => s.fuzzy = true,
@@ -476,7 +496,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             }
             other => match other.strip_suffix('%').and_then(|n| n.parse::<f32>().ok()) {
                 Some(infill) => s.infill = infill.clamp(0.0, 100.0),
-                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, light-inside, slanted-seam, rough, x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
+                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, vase, inside-travel, light-inside, slanted-seam, rough, x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
             },
         }
     }
@@ -706,10 +726,10 @@ pub fn settings_ui(
         "Slices inside gcode-cad, without PrusaSlicer. New and not yet proven on a real print: walls (also thin ones), closed top and bottom, infill, bridges, supports, a skirt or brim. It uses the start and end G-code of your printer profile.",
     );
     if s.own {
-        const NAMES: [&str; 6] = ["Lines", "Squares", "Triangles", "Gyroid waves", "Cubes", "Honeycomb"];
+        const NAMES: [&str; 7] = ["Lines", "Squares", "Triangles", "Gyroid waves", "Cubes", "Honeycomb", "Rings"];
         ui.horizontal(|ui| {
             ui.label("Infill shape");
-            egui::ComboBox::from_id_salt("own-infill-shape").selected_text(NAMES[(s.pattern as usize).min(5)]).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("own-infill-shape").selected_text(NAMES[(s.pattern as usize).min(6)]).show_ui(ui, |ui| {
                 for (n, name) in NAMES.iter().enumerate() {
                     ui.selectable_value(&mut s.pattern, n as u8, *name);
                 }
@@ -729,6 +749,12 @@ pub fn settings_ui(
                 "Printed holes come out a little smaller than drawn. This makes every hole and opening inside the part that much wider all round, so a screw or a shaft fits. 0.1 mm is a usual value; a tuning print with a hole tells you yours.",
             );
         });
+        ui.checkbox(&mut s.vase, "Vase (one wall, spiralling up)").on_hover_text(
+            "After the closed bottom the part is one single wall that climbs round and round without stopping: no seam, no top, nothing inside. For vases, lampshades and pots; only the outside of the part counts.",
+        );
+        ui.checkbox(&mut s.inside_travel, "Travel inside the part").on_hover_text(
+            "Where going straight to the next line would leave the part and come back in, the nozzle goes along the inside of the wall. Fewer threads and scars across the outside; a little more moving about.",
+        );
         ui.checkbox(&mut s.fuzzy, "Rough skin").on_hover_text(
             "The outside wall wobbles in and out a little (fuzzy skin): it hides the layer lines and gives grip. Holes and the first layer stay smooth, so the part still fits and sticks.",
         );

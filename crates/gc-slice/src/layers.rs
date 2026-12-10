@@ -16,6 +16,11 @@ pub struct Layer {
     pub z: f64,
     pub height: f64,
     pub paths: Vec<Path>,
+    /// One wall that climbs through the layer as it goes round (a vase).
+    pub spiral: bool,
+    /// Where the nozzle may go without leaving the part: for going round
+    /// instead of across. Empty: not looked at.
+    pub inside: Shapes,
 }
 
 /// The outline of the solid where a level plane at `z` cuts it.
@@ -416,6 +421,13 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         }
         if s.tree_supports {
             (supports, stems) = crate::tree::grow(&hang_at, &outlines, &heights, s);
+        } else if s.support_bed_only {
+            // (From the bed up: only what stands on a support below.)
+            let mut standing = supports[0].clone();
+            for support in supports.iter_mut().skip(1) {
+                standing = opened(&both(support, &standing), w * 0.5);
+                *support = standing.clone();
+            }
         }
     }
     // A raft lies under the part and its supports, a little wider.
@@ -426,6 +438,16 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
     for i in 0..n {
         let mut paths = Vec::new();
         let sp = room_of(heights[i].1);
+        if s.vase && i >= s.bottom.max(1) {
+            // Only the outside of the biggest piece, as one wall.
+            let biggest = outlines[i].iter().max_by(|a, b| area(&vec![(*a).clone()]).total_cmp(&area(&vec![(*b).clone()])));
+            let wall = biggest.and_then(|shape| grown_sharp(&grown(&vec![vec![shape[0].clone()]], -w * 0.95), w * 0.45).into_iter().next()).and_then(|shape| shape.into_iter().next());
+            if let Some(points) = wall.filter(|c| c.len() >= 3) {
+                paths.push(Path { kind: Kind::OuterWall, points, closed: true, slow: Vec::new(), width: 0.0 });
+            }
+            layers.push(Layer { z: heights[i].0, height: heights[i].1, paths, spiral: true, inside: Shapes::new() });
+            continue;
+        }
         if i < s.skirt_layers.max(1) && s.skirt && s.raft_layers == 0 {
             paths.extend(skirt(&either(&outlines[0], &supports[0]), s.skirt_distance + s.width / 2.0 + s.brim, s, i == 0));
         }
@@ -701,6 +723,17 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                     Pattern::Triangles => crossed(open, room * 3.0, &[0.0, 60.0, 120.0]),
                     Pattern::Gyroid => fill::gyroid(open, room, heights[i].0),
                     Pattern::Honeycomb => fill::honeycomb(open, room, sp),
+                    Pattern::Concentric => {
+                        let (mut rings, mut left) = (Vec::new(), grown(open, -room / 2.0));
+                        for _ in 0..400 {
+                            if left.is_empty() {
+                                break;
+                            }
+                            rings.extend(left.iter().flatten().filter(|c| c.len() > 2).map(|c| c.iter().copied().chain([c[0]]).collect::<Vec<P>>()));
+                            left = grown(&left, -room);
+                        }
+                        rings
+                    }
                     Pattern::Cubic => {
                         // (The faces of the cubes lean 35 degrees off upright:
                         // each of the three ways steps aside as it rises.)
@@ -714,7 +747,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             // (Waves and honeycomb do not lie over themselves at half as
             // many: those stay as they are.)
             let zones: Vec<(Shapes, f64)> = match under_roof.get(i) {
-                Some((dense, half)) if !matches!(s.pattern, Pattern::Gyroid | Pattern::Honeycomb) => {
+                Some((dense, half)) if !matches!(s.pattern, Pattern::Gyroid | Pattern::Honeycomb | Pattern::Concentric) => {
                     vec![(both(&open, dense), room), (without(&both(&open, half), dense), room * 2.0), (without(&open, half), room * 4.0)]
                 }
                 _ => vec![(open.clone(), room)],
@@ -749,7 +782,8 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                 paths.push(Path { kind: Kind::Iron, points, closed: false, slow: Vec::new(), width: 0.0 });
             }
         }
-        layers.push(Layer { z: heights[i].0, height: heights[i].1, paths });
+        let inside = if s.avoid_crossing { grown(&outlines[i], -w * 0.3) } else { Shapes::new() };
+        layers.push(Layer { z: heights[i].0, height: heights[i].1, paths, spiral: false, inside });
     }
     if s.raft_layers > 0 && !foot.is_empty() {
         // The raft: a close first layer that sticks, open layers on it,
@@ -777,7 +811,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             for points in fill::lines(&grown(&here, -(w / 2.0 + sp * 0.75)), pitch, angle) {
                 paths.push(Path { kind: Kind::Support, points, closed: false, slow: Vec::new(), width: 0.0 });
             }
-            raft.push(Layer { z, height: h, paths });
+            raft.push(Layer { z, height: h, paths, spiral: false, inside: Shapes::new() });
         }
         let up = z + 0.1;
         for layer in &mut layers {

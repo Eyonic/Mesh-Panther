@@ -841,3 +841,110 @@ fn the_wall_that_shows_goes_first_on_request_and_the_underside_is_filled_in_turn
     assert!(lines.len() > 50, "{} lines", lines.len());
     assert!(lines.windows(2).all(|w| w[1] > w[0]) || lines.windows(2).all(|w| w[1] < w[0]), "not in turn");
 }
+
+#[test]
+fn a_vase_is_one_wall_that_climbs_without_stopping() {
+    let part = block([0.0; 3], [30.0, 30.0, 10.0]);
+    let sliced = slice(&part, &Settings { vase: true, walls: 1, top: 0, infill: 0.0, skirt: false, ..Settings::default() }).unwrap();
+    // The bottom is closed as ever; above it only the wall that shows.
+    assert!(layer_of(&sliced.gcode, 3).contains(";TYPE:Solid infill"));
+    let above: String = sliced.gcode.split(";LAYER_CHANGE").skip(5).collect();
+    assert!(!above.contains("infill") && !above.contains(";TYPE:Perimeter"));
+    // It rises a little with every line, never stops to go up, and is
+    // never pulled back on the way.
+    let heights: Vec<f64> = above.lines().filter(|l| l.starts_with("G1 X")).filter_map(|l| l.split_whitespace().find_map(|w| w.strip_prefix('Z'))?.parse().ok()).collect();
+    assert!(heights.len() > 180, "{} lines", heights.len());
+    assert!(heights.windows(2).all(|h| h[1] > h[0] && h[1] - h[0] < 0.06), "not a steady climb");
+    assert!((heights[heights.len() - 1] - 10.0).abs() < 1e-6);
+    let print_part = above.rsplit_once("G1 E-").unwrap().0;
+    assert!(!print_part.lines().any(|l| l.starts_with("G1 Z")) && !print_part.contains("E-"));
+    // The first time round it swells from nothing: half the plastic.
+    let plastic = |layer: usize| printed_plastic(layer_of(&sliced.gcode, layer));
+    assert!((plastic(4) / plastic(5) - 0.5).abs() < 0.02, "{} against {}", plastic(4), plastic(5));
+}
+
+fn printed_plastic(text: &str) -> f64 {
+    text.lines().filter(|l| l.starts_with("G1 X")).filter_map(|l| l.split_whitespace().find_map(|w| w.strip_prefix('E'))?.parse::<f64>().ok()).filter(|e| *e > 0.0).sum()
+}
+
+#[test]
+fn the_nozzle_goes_round_inside_the_part_and_not_across_the_gap() {
+    // A horseshoe: from the one arm to the other the straight way crosses
+    // the open middle.
+    let mut part = block([0.0, 0.0, 0.0], [10.0, 40.0, 3.0]);
+    part.extend(block([30.0, 0.0, 0.0], [40.0, 40.0, 3.0]));
+    part.extend(block([0.0, 30.0, 0.0], [40.0, 40.0, 3.0]));
+    let base = Settings { skirt: false, infill: 30.0, ..Settings::default() };
+    // How much of the moving without printing lies over the open middle
+    // (x 100.5..119.5, y under 119.5 on the bed).
+    let over_gap = |settings: &Settings| {
+        let sliced = slice(&part, settings).unwrap();
+        let (mut at, mut over) = ([0.0f64; 2], 0.0);
+        for line in sliced.gcode.split(";LAYER_CHANGE").skip(2).flat_map(|l| l.lines()).filter(|l| l.starts_with("G1 X")) {
+            let num = |tag: char| line.split_whitespace().find_map(|w| w.strip_prefix(tag)).and_then(|n| n.parse::<f64>().ok());
+            let to = [num('X').unwrap(), num('Y').unwrap()];
+            if num('E').is_none() {
+                for k in 1..20 {
+                    let p = [at[0] + (to[0] - at[0]) * k as f64 / 20.0, at[1] + (to[1] - at[1]) * k as f64 / 20.0];
+                    if (100.5..119.5).contains(&p[0]) && p[1] < 119.5 {
+                        over += (to[0] - at[0]).hypot(to[1] - at[1]) / 20.0;
+                    }
+                }
+            }
+            at = to;
+        }
+        (over, sliced.travel_mm)
+    };
+    let (across, round) = (over_gap(&base), over_gap(&Settings { avoid_crossing: true, ..base.clone() }));
+    assert!(across.0 > 100.0, "{across:?}");
+    assert!(round.0 < 1.0 && round.1 > across.1, "{round:?} against {across:?}");
+}
+
+#[test]
+fn rings_follow_the_walls_and_take_the_plastic_of_lines() {
+    let part = block([0.0; 3], [40.0, 40.0, 6.0]);
+    let of = |pattern| slice(&part, &Settings { pattern, infill: 20.0, skirt: false, ..Settings::default() }).unwrap();
+    let (lines, rings) = (of(Pattern::Lines), of(Pattern::Concentric));
+    assert!((rings.filament_mm / lines.filament_mm - 1.0).abs() < 0.05, "{} against {}", rings.filament_mm, lines.filament_mm);
+    let infill = printed(layer_of(&rings.gcode, 12), "Internal infill");
+    assert!(infill.len() >= 20 && infill.iter().all(|(a, b)| (a[0] - b[0]).abs() < 1e-6 || (a[1] - b[1]).abs() < 1e-6), "{} lines", infill.len());
+}
+
+#[test]
+fn the_printer_is_told_how_fast_to_speed_up_and_the_nozzle_is_lifted_on_request() {
+    let mut part = block([0.0, 0.0, 0.0], [10.0, 20.0, 5.0]);
+    part.extend(block([30.0, 0.0, 0.0], [40.0, 20.0, 5.0]));
+    part.extend(block([0.0, 0.0, 5.0], [40.0, 20.0, 7.0]));
+    let base = Settings { skirt: false, ..Settings::default() };
+    let plain = slice(&part, &base).unwrap().gcode;
+    assert!(!plain.contains("M204"));
+    let told = slice(&part, &Settings { accel: 500.0, set_accel: true, bridge_accel: 250.0, lift: 0.4, ..base }).unwrap().gcode;
+    assert!(told.contains("M83\nM204 S500"));
+    // The bridge under the plate gentler, and back afterwards.
+    let bridge = layer_of(&told, 25);
+    let (slow, fast) = (bridge.find("M204 S250").unwrap(), bridge.rfind("M204 S500").or(layer_of(&told, 26).find("M204 S500").map(|_| usize::MAX)).unwrap());
+    assert!(bridge.find(";TYPE:Bridge infill").unwrap() < slow && slow < fast);
+    // Between the legs: up before the hop, down after it.
+    let hop: Vec<&str> = layer_of(&told, 10).lines().collect();
+    let up = hop.iter().position(|l| *l == "G1 Z2.600 F600").unwrap();
+    assert!(hop[up - 1].starts_with("G1 E-") && hop[up + 1].starts_with("G1 X") && hop[up + 2] == "G1 Z2.200 F600" && hop[up + 3].starts_with("G1 E"), "{:?}", &hop[up - 1..up + 4]);
+}
+
+#[test]
+fn supports_only_from_the_bed_stay_off_the_part() {
+    // A step with a plate over it: the plate hangs partly over the bed
+    // and partly over the step.
+    let mut part = block([0.0, 0.0, 0.0], [10.0, 20.0, 10.0]);
+    part.extend(block([10.0, 0.0, 0.0], [25.0, 20.0, 4.0]));
+    part.extend(block([0.0, 0.0, 10.0], [45.0, 20.0, 12.0]));
+    let base = Settings { supports: true, skirt: false, bridge_span: 0.0, ..Settings::default() };
+    let on_step = |settings: &Settings| {
+        let sliced = slice(&part, settings).unwrap();
+        let support = printed(layer_of(&sliced.gcode, 35), "Support material");
+        // (The step lies from 97.5 to 112.5 on the bed; beyond it is open.)
+        (support.iter().filter(|(a, b)| a[0].max(b[0]) < 112.0).count(), support.iter().filter(|(a, b)| a[0].min(b[0]) > 114.0).count())
+    };
+    let (all, bed_only) = (on_step(&base), on_step(&Settings { support_bed_only: true, ..base.clone() }));
+    assert!(all.0 > 3 && all.1 > 3, "{all:?}");
+    assert!(bed_only.0 == 0 && bed_only.1 > 3, "{bed_only:?}");
+}
