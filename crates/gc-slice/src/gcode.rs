@@ -28,6 +28,43 @@ fn put(g: &mut String, moves: &mut Vec<Move>, held: &mut Held) {
     }
 }
 
+/// Of a few lines (each from its first end to its second): which to lay
+/// first from `here`, and whether from its second end, so that the moves
+/// between all of them together are the shortest.
+fn shortest_round(here: P, ends: &[(P, P)]) -> (usize, bool) {
+    fn go(at: P, ends: &[(P, P)], used: &mut Vec<bool>, so_far: f64, best: &mut f64) {
+        if so_far >= *best {
+            return;
+        }
+        if used.iter().all(|u| *u) {
+            *best = so_far;
+            return;
+        }
+        for i in 0..ends.len() {
+            if !used[i] {
+                used[i] = true;
+                go(ends[i].1, ends, used, so_far + away(at, ends[i].0), best);
+                go(ends[i].0, ends, used, so_far + away(at, ends[i].1), best);
+                used[i] = false;
+            }
+        }
+    }
+    let mut found = (0, false, f64::MAX);
+    for i in 0..ends.len() {
+        for turned in [false, true] {
+            let (from, to) = if turned { (ends[i].1, ends[i].0) } else { ends[i] };
+            let mut used = vec![false; ends.len()];
+            used[i] = true;
+            let mut best = found.2;
+            go(to, ends, &mut used, away(here, from), &mut best);
+            if best < found.2 {
+                found = (i, turned, best);
+            }
+        }
+    }
+    (found.0, found.1)
+}
+
 fn away(a: P, b: P) -> f64 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
 }
@@ -368,6 +405,13 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                     })
                     .min_by(|a, b| a.2.total_cmp(&b.2))
                     .map_or((0, 0), |b| (b.0, b.1)),
+                // (A few pieces of filling: the order and the ways round
+                // with the least moving in all, not just the nearest first.)
+                Some(here) if class(kind) == Kind::Solid && (2..=7).contains(&same) && left[..same].iter().all(|p| !p.closed && p.points.len() >= 2) => {
+                    let ends: Vec<(P, P)> = left[..same].iter().map(|p| (p.points[0], p.points[p.points.len() - 1])).collect();
+                    let (i, turned) = shortest_round(here, &ends);
+                    (i, if turned { left[i].points.len() - 1 } else { 0 })
+                }
                 Some(here) => left[..same]
                     .iter()
                     .enumerate()

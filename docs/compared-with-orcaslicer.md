@@ -15,7 +15,7 @@ left out on purpose.
 | Pull-back details: speed of pushing back, extra on restart, least travel | and lifting only between two heights (`retract_lift_above`, `retract_lift_below`) **done** (from the profile); not: on layer change | |
 | Seam: gap, inner seams staggered, wipe along the loop, slanted seam only where it helps | gap (`seam_gap` in the profile) and a step inward at the end ("Tuck the seam in") **done**; the rest not | small to medium |
 | Bridges: thick bridges, density, a second bridge layer over infill, counterbore holes | round thick lines, flow, speed, acceleration, and tops over infill laid as bridges; not: density, counterbore holes | small |
-| Overhangs: slow for curled walls, extra walls, every other layer reversed | slowing in steps, slower over an edge that curls, and two walls more where a layer hangs over (`extra_perimeters_on_overhangs` in the profile) **done**; every other layer reversed not | medium |
+| Overhangs: slow for curled walls, extra walls, every other layer reversed | slowing in steps, slower over an edge that curls, and two walls more where a layer hangs over ("More walls where it hangs over", or `extra_perimeters_on_overhangs` in the profile) **done**; every other layer reversed not | medium |
 | Ironing: pattern, flow, spacing, inset, speed | flow, spacing and speed **done** (from the profile) | |
 | G-code of your own at every layer and at a filament change; scripts afterwards; name of the file | at every layer **done** (`before_layer_gcode`, `layer_gcode` with the layer's number and height); the rest not | small |
 | Layer heights set by hand | automatic, or a height of its own between two levels ("Different between two heights") **done**; no curve drawn by hand | medium |
@@ -33,7 +33,7 @@ left out on purpose.
 | Fan for where supports touch and for ironing, kick-start | not there | small |
 | Raft: gap and how much wider | gap **done** (`raft_contact_distance` in the profile) | small |
 | Bed mesh only under the print | not there (little gain) | small |
-| Exact Z height, one extra wall every other layer, infill first, direction of the walls, timelapse | infill first (`infill_first`) and the direction of the walls (`wall_direction = cw`) **done**, from the profile; the rest not | small each |
+| Exact Z height, one extra wall every other layer, infill first, direction of the walls, timelapse | infill first ("Infill before the walls", or `infill_first`) and the direction of the walls (`wall_direction = cw`) **done**, from the profile; the rest not | small each |
 | Arcs (G2/G3), pull-back by the firmware | not there (little gain on Klipper) | small |
 
 ## Measured against PrusaSlicer (2026-12-10)
@@ -48,7 +48,12 @@ beginning beside the coming seam) changed next to nothing and was taken
 out again. Looked at layer by layer on the table: the walls follow each
 other without a move; the extra is two or three moves of about 30 mm a
 layer from the end of one piece of sparse infill to the beginning of the
-next. Joining those pieces along the wall is the thing to try next.
+next.
+
+Done about it since: up to seven pieces of filling in a row are laid in
+the order, and each the way round, that takes the least moving in all
+(before: always the nearest next). On the worst models that took 1 to 18 %
+off the moving; the table hardly gained, its pieces simply end far apart.
 
 Nothing of all this, done or not, has been proven on a real print yet.
 

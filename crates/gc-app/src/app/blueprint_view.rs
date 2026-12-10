@@ -6805,13 +6805,13 @@ impl App {
                         }
                         if !session.bp.with.is_empty() {
                             let mut all = !session.hide_others;
-                            if ui.toggle_value(&mut all, "all").on_hover_text("Show the other objects with the one you are drawing, or only that one").changed() {
+                            if ui.toggle_value(&mut all, "show all").on_hover_text("Show the other objects with the one you are drawing, or only that one").changed() {
                                 session.hide_others = !all;
                                 session.built = None;
                                 session.refit_wanted = true;
                             }
                         }
-                        if session.bp.objects.len() > 0 && ui.small_button("move").on_hover_text("Opens \"Fits with\": where every other object is, turned or upside down, and whether it runs into this one.").clicked() {
+                        if session.bp.objects.len() > 0 && ui.small_button("places…").on_hover_text("Opens \"Fits with\": where every other object is, turned or upside down, and whether it runs into this one.").clicked() {
                             session.fit_open = true;
                         }
                         if let Some(name) = go {

@@ -114,6 +114,10 @@ pub struct SliceSettings {
     pub support_loose: bool,
     /// Its own slicer slows the wall above an edge that hung out.
     pub curl_slow: bool,
+    /// Two walls more where a layer hangs over the one below.
+    pub overhang_walls: bool,
+    /// The sparse infill of a layer before its walls.
+    pub infill_first: bool,
     /// Its own slicer steps inward when the outer wall has gone round.
     pub seam_tuck: bool,
     /// Its own slicer climbs to full speed over this many layers.
@@ -197,6 +201,8 @@ impl Default for SliceSettings {
             infill_combine: false,
             support_loose: false,
             curl_slow: false,
+            overhang_walls: false,
+            infill_first: false,
             seam_tuck: false,
             slow_layers: 0,
             band: false,
@@ -403,6 +409,8 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         infill_combine: false,
         support_loose: false,
         curl_slow: false,
+        overhang_walls: false,
+        infill_first: false,
         seam_tuck: false,
         slow_layers: 0,
         band: false,
@@ -883,7 +891,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         top_width: number("top_infill_extrusion_width", 0.0).clamp(0.0, 1.2),
         infill_width: number("infill_extrusion_width", 0.0).clamp(0.0, 1.2),
         support_width: number("support_material_extrusion_width", 0.0).clamp(0.0, 1.2),
-        overhang_walls: number("extra_perimeters_on_overhangs", 0.0) > 0.5,
+        overhang_walls: s.overhang_walls || number("extra_perimeters_on_overhangs", 0.0) > 0.5,
         walls_reversed: profile_value(&ini, "wall_direction").is_some_and(|v| matches!(v.trim(), "cw" | "clockwise")),
         tree_angle: number("support_tree_angle", number("tree_support_branch_angle", 0.0)).clamp(0.0, 60.0),
         tree_apart: number("support_tree_branch_distance", number("tree_support_branch_distance", 0.0)).clamp(0.0, 20.0),
@@ -900,7 +908,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
             v => v / number("extrusion_width", base.width).max(0.2),
         }
         .clamp(0.0, 0.5),
-        infill_first: number("infill_first", 0.0) > 0.5,
+        infill_first: s.infill_first || number("infill_first", 0.0) > 0.5,
         travel_accel: number("travel_acceleration", 0.0).clamp(0.0, 50000.0),
         corner_outer: number("outer_wall_jerk", 0.0).clamp(0.0, 50.0),
         corner: number("default_jerk", 0.0).clamp(0.0, 50.0),
@@ -1145,6 +1153,8 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "thick-infill" => s.infill_combine = true,
             "loose-supports" => s.support_loose = true,
             "mind-curl" => s.curl_slow = true,
+            "overhang-walls" => s.overhang_walls = true,
+            "infill-first" => s.infill_first = true,
             "tuck-seam" => s.seam_tuck = true,
             _ if word.starts_with("band@") => {
                 // band@FROM-TO:INFILL[:WALLS[:LAYER]], like band@4-8:80:4:0.1
@@ -1792,7 +1802,7 @@ pub fn settings_ui(
         // What is switched on, in one place: a click switches it off
         // again, without looking for it in the groups below.
         {
-            let switches: [(&mut bool, &str); 25] = [
+            let switches: [(&mut bool, &str); 27] = [
                 (&mut s.scarf, "Slanted seam"),
                 (&mut s.one_top_wall, "One wall on top"),
                 (&mut s.gentle_flow, "Slow down and speed up in steps"),
@@ -1816,6 +1826,8 @@ pub fn settings_ui(
                 (&mut s.support_from_bed, "Supports only standing on the bed"),
                 (&mut s.support_loose, "Supports come off easier"),
                 (&mut s.curl_slow, "Slower over edges that curl up"),
+                (&mut s.overhang_walls, "More walls where it hangs over"),
+                (&mut s.infill_first, "Infill before the walls"),
                 (&mut s.seam_tuck, "Seam tucked in"),
                 (&mut s.band, "Different between two heights"),
             ];
@@ -1831,7 +1843,7 @@ pub fn settings_ui(
             }
         }
         // Only the few plain choices above, until more is asked for.
-        if ui.selectable_label(s.all_settings, if s.all_settings { "▾ All settings" } else { "▸ All settings" }).on_hover_text("Everything its own slicer can do, in groups. Not needed for an ordinary print: the choices above set what matters.").clicked() {
+        if ui.selectable_label(s.all_settings, if s.all_settings { "Fewer settings" } else { "All settings…" }).on_hover_text("Everything its own slicer can do, in groups. Not needed for an ordinary print: the choices above set what matters.").clicked() {
             s.all_settings = !s.all_settings;
         }
         if s.all_settings || shown {
@@ -1956,6 +1968,12 @@ pub fn settings_ui(
             });
             ui.checkbox(&mut s.seam_tuck, "Tuck the seam in").on_hover_text(
                 "When the wall that shows has gone round, the nozzle takes a small step inward before it leaves, so the last drop of plastic lands inside the part and not on the outside. (Wipe on loops.)",
+            );
+            ui.checkbox(&mut s.overhang_walls, "More walls where it hangs over").on_hover_text(
+                "Where a layer sticks out over the one below, it gets two walls more there. Each ring leans on the one before it, so a steep overhang comes out cleaner than with lines of filling laid across the gap. (Extra walls on overhangs in other slicers.)",
+            );
+            ui.checkbox(&mut s.infill_first, "Infill before the walls").on_hover_text(
+                "The sparse infill of a layer is laid first, then its walls: the walls lean on the infill, which helps steep overhangs. The lines of the infill may show a little through a thin wall.",
             );
             ui.checkbox(&mut s.curl_slow, "Slower over edges that curl up").on_hover_text(
                 "An edge that hangs out tends to curl upward as it cools. The wall of the next layer, right above it, is then printed slower too, so the nozzle does not knock into the curled edge. (Slow down for curled perimeters.)",
