@@ -3314,3 +3314,64 @@ fn a_narrow_hole_on_a_wide_one_can_be_bridged_and_stay_open() {
     assert_eq!(layer_of(&plain, 10), layer_of(&bridged, 10));
     assert_eq!(layer_of(&plain, 20).lines().filter(|l| l.starts_with("G1 X")).count(), layer_of(&bridged, 20).lines().filter(|l| l.starts_with("G1 X")).count());
 }
+
+#[test]
+fn pyramids_cells_and_leaning_lines() {
+    let part = block([0.0; 3], [60.0, 60.0, 12.0]);
+    // (The shapes themselves: without the joins along the wall.)
+    let base = Settings { skirt: false, infill: 20.0, infill_link: 0.0, ..Settings::default() };
+    let infill = |pattern: Pattern| -> Vec<Vec<([f64; 2], [f64; 2])>> {
+        let text = slice(&part, &Settings { pattern, ..base.clone() }).unwrap().gcode;
+        (16..46).map(|n| printed(layer_of(&text, n), "Internal infill")).collect()
+    };
+    let long = |lines: &[([f64; 2], [f64; 2])]| lines.iter().map(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1])).sum::<f64>();
+    // How much of a layer's infill runs within 10 degrees of a way.
+    let part_along = |lines: &[([f64; 2], [f64; 2])], way: f64| -> f64 {
+        let near = |a: &[f64; 2], b: &[f64; 2]| ((b[1] - a[1]).atan2(b[0] - a[0]).to_degrees() - way).rem_euclid(180.0);
+        lines.iter().filter(|(a, b)| near(a, b) < 10.0 || near(a, b) > 170.0).map(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1])).sum::<f64>() / long(lines).max(1e-9)
+    };
+    let usual = infill(Pattern::Lines).iter().map(|l| long(l)).sum::<f64>();
+    for pattern in [Pattern::Pyramids, Pattern::Cells, Pattern::Leaning, Pattern::LeaningSkin] {
+        let layers = infill(pattern);
+        // As much plastic as plain lines (a little more where two zones meet).
+        let part = layers.iter().map(|l| long(l)).sum::<f64>() / usual;
+        assert!((part - 1.0).abs() < if pattern == Pattern::LeaningSkin { 0.15 } else { 0.05 }, "{pattern:?}: {part:.3} of the plastic of lines");
+        for (a, b) in layers.iter().flatten() {
+            for p in [a, b] {
+                assert!((p[0] - base.centre[0]).abs() < 29.0 && (p[1] - base.centre[1]).abs() < 29.0, "{pattern:?} {p:?}");
+            }
+        }
+        match pattern {
+            // Both ways in every layer, about as much of each.
+            Pattern::Pyramids => assert!(layers.iter().all(|l| part_along(l, 45.0) > 0.3 && part_along(l, 135.0) > 0.3)),
+            // One way for some layers, then across; never both at once.
+            Pattern::Cells => {
+                let ways: Vec<bool> = layers.iter().map(|l| part_along(l, 0.0) > part_along(l, 90.0)).collect();
+                assert!(ways.iter().any(|w| *w) && ways.iter().any(|w| !*w), "{ways:?}");
+                assert!(ways.windows(2).filter(|w| w[0] != w[1]).count() <= 4, "{ways:?}");
+            }
+            // One way in every layer; two layers up the lines have moved
+            // aside, and the layers between went the other way.
+            _ => {
+                assert!(layers.iter().all(|l| part_along(l, 45.0) > 0.7), "{pattern:?}");
+                // (Where the first long line of a layer cuts the level of
+                // the middle of the block.)
+                let cut = |l: &[([f64; 2], [f64; 2])]| -> f64 {
+                    let (a, b) = l.iter().filter(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]) > 5.0 && part_along(&[(*a, *b)], 45.0) > 0.5).map(|(a, b)| (a[0] - a[1], b[0] - b[1])).fold((f64::MAX, 0.0), |m, (a, b)| if a.abs() < m.0.abs() { (a, b) } else { m });
+                    (a + b) / 2.0
+                };
+                if pattern == Pattern::Leaning {
+                    let (a, b, c) = (cut(&layers[0]), cut(&layers[1]), cut(&layers[2]));
+                    assert!((a - c).abs() > 0.2 && (a - b).abs() > 1e-3, "{a} {b} {c}");
+                }
+            }
+        }
+    }
+    // Three shapes that lost all their infill where the density differs
+    // by zone: they keep it.
+    for pattern in [Pattern::Aligned, Pattern::CrossHatch, Pattern::Lattice] {
+        let text = slice(&part, &Settings { pattern, infill_adaptive: true, ..base.clone() }).unwrap().gcode;
+        let (dense, light) = (long(&printed(layer_of(&text, 20), "Internal infill")), long(&printed(layer_of(&text, 30), "Internal infill")));
+        assert!(dense > 100.0 && light > 100.0, "{pattern:?}: {dense:.0} mm and {light:.0} mm of infill");
+    }
+}

@@ -22,6 +22,75 @@ pub fn shifted(shapes: &Shapes, room: f64, angle: f64, shift: f64) -> Vec<Vec<P>
     laid(shapes, room, angle, 0.0, false, shift.rem_euclid(room))
 }
 
+/// Lines joined at their ends as `lines` lays them, moved aside by `shift`.
+pub fn slid(shapes: &Shapes, room: f64, angle: f64, shift: f64) -> Vec<Vec<P>> {
+    laid(shapes, room, angle, room * 2.0, false, shift.rem_euclid(room))
+}
+
+/// A layer of cells that fill the room without a gap, each with eight
+/// six-sided and six square faces (truncated octahedra): lines one way
+/// for half a cell of height, then across, each swaying from side to side
+/// by as much as the height asks. `room` apart on average.
+///
+/// After Fill3DHoneycomb.cpp of OrcaSlicer and PrusaSlicer (AGPL-3.0),
+/// by David Eccles (gringer); one line per wall, without the closed tops.
+pub fn cells(shapes: &Shapes, room: f64, z: f64) -> Vec<Vec<P>> {
+    if shapes.is_empty() || room <= 0.0 {
+        return Vec::new();
+    }
+    let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+    for p in shapes.iter().flatten().flatten() {
+        for a in 0..2 {
+            lo[a] = lo[a].min(p[a]);
+            hi[a] = hi[a].max(p[a]);
+        }
+    }
+    // A sawtooth from -grid/2 to grid/2, two grids long, nought at nought.
+    let saw = |at: f64, grid: f64| {
+        let t = (at / (grid * 2.0) + 0.25).rem_euclid(1.0);
+        (1.0 - (t * 8.0 - 4.0).abs()) * (grid / 4.0) + grid / 4.0
+    };
+    // (The lines are longer than straight ones by their swaying.)
+    let grid = room * (std::f64::consts::SQRT_2 + 1.0) / 2.0 * 0.895;
+    // (Height stretched so the cells come out as tall as wide.)
+    let high = z * std::f64::consts::SQRT_2 + grid / 2.0;
+    let upright = ((high + grid / 2.0).rem_euclid(grid * 2.0)) / (grid * 2.0) < 0.5;
+    let sway = saw(high, grid) / 2.0;
+    let wave = |at: f64| {
+        let y = saw(at, grid);
+        if y.abs() > sway.abs() { y.signum() * sway } else { y * sway.signum() }
+    };
+    let part = sway.abs() / grid;
+    let bends = [grid * part, grid * (1.0 - part), grid * (1.0 + part), grid * (2.0 - part)];
+    // (u: the way the lines run; v: across them.)
+    let (u, v) = if upright { (1, 0) } else { (0, 1) };
+    let first = |from: f64| (from / (grid * 2.0)).floor() * grid * 2.0 - grid * 2.0;
+    let (u0, v0) = (first(lo[u]), first(lo[v]));
+    let mut lines = Vec::new();
+    let mut k = 0;
+    while v0 + k as f64 * grid <= hi[v] + grid {
+        let (across, side) = (v0 + k as f64 * grid, if k % 2 == 0 { -1.0 } else { 1.0 });
+        let mut line: Vec<P> = Vec::new();
+        let mut put = |along: f64, aside: f64| {
+            let mut p = [0.0; 2];
+            (p[u], p[v]) = (along, across + aside);
+            line.push(p);
+        };
+        put(u0, 0.0);
+        let mut n = 0;
+        while u0 + n as f64 * grid <= hi[u] + grid * 2.0 {
+            let from = if n % 2 == 0 { 0 } else { 2 };
+            for bend in &bends[from..from + 2] {
+                put(u0 + n as f64 * grid - from as f64 * grid / 2.0 + bend, wave(*bend) * side);
+            }
+            n += 1;
+        }
+        lines.push(line);
+        k += 1;
+    }
+    clipped(lines, shapes)
+}
+
 /// The same lines, each on its own: for lines far apart that cross
 /// others, where the joins along the wall would be plastic for nothing.
 pub fn apart(shapes: &Shapes, room: f64, angle: f64) -> Vec<Vec<P>> {

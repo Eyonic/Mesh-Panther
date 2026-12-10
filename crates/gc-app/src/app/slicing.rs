@@ -443,9 +443,13 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
             Some("octagramspiral") => 13,
             Some("tpmsd") | Some("tpms-d") => 14,
             Some("tpmsfk") | Some("tpms-fk") => 15,
+            Some("quartercubic") => 16,
+            Some("3dhoneycomb") => 17,
+            Some("crosszag") => 18,
+            Some("lockedzag") => 19,
             Some("cubic") | Some("adaptivecubic") | Some("supportcubic") => 4,
             Some("gyroid") => 3,
-            Some("honeycomb") | Some("3dhoneycomb") => 5,
+            Some("honeycomb") => 5,
             Some("concentric") => 6,
             _ => 0,
         },
@@ -880,7 +884,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         infill: Some(painted.infill.clamp(0.0, 100.0) as f64),
         pattern: match painted.pattern {
             0 => None,
-            n => Some([gc_slice::Pattern::Lines, gc_slice::Pattern::Grid, gc_slice::Pattern::Triangles, gc_slice::Pattern::Gyroid, gc_slice::Pattern::Cubic, gc_slice::Pattern::Honeycomb, gc_slice::Pattern::Concentric, gc_slice::Pattern::Stars, gc_slice::Pattern::Aligned, gc_slice::Pattern::Spiral, gc_slice::Pattern::CrossHatch, gc_slice::Pattern::Lattice, gc_slice::Pattern::Maze, gc_slice::Pattern::StarSpiral, gc_slice::Pattern::Diamond, gc_slice::Pattern::Twisted][(n as usize - 1).min(15)]),
+            n => Some([gc_slice::Pattern::Lines, gc_slice::Pattern::Grid, gc_slice::Pattern::Triangles, gc_slice::Pattern::Gyroid, gc_slice::Pattern::Cubic, gc_slice::Pattern::Honeycomb, gc_slice::Pattern::Concentric, gc_slice::Pattern::Stars, gc_slice::Pattern::Aligned, gc_slice::Pattern::Spiral, gc_slice::Pattern::CrossHatch, gc_slice::Pattern::Lattice, gc_slice::Pattern::Maze, gc_slice::Pattern::StarSpiral, gc_slice::Pattern::Diamond, gc_slice::Pattern::Twisted, gc_slice::Pattern::Pyramids, gc_slice::Pattern::Cells, gc_slice::Pattern::Leaning, gc_slice::Pattern::LeaningSkin][(n as usize - 1).min(19)]),
         },
         walls: (painted.walls > 0).then_some(painted.walls as usize),
         ..gc_slice::Spot::default()
@@ -1049,8 +1053,8 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         adaptive: s.fine,
         solid_below: number("solid_infill_below_area", base.solid_below).clamp(0.0, 1000.0),
         layer_seconds: number("slowdown_below_layer_time", base.layer_seconds).clamp(0.0, 60.0),
-        pattern: [gc_slice::Pattern::Lines, gc_slice::Pattern::Grid, gc_slice::Pattern::Triangles, gc_slice::Pattern::Gyroid, gc_slice::Pattern::Cubic, gc_slice::Pattern::Honeycomb, gc_slice::Pattern::Concentric, gc_slice::Pattern::Stars, gc_slice::Pattern::Aligned, gc_slice::Pattern::Spiral, gc_slice::Pattern::CrossHatch, gc_slice::Pattern::Lattice, gc_slice::Pattern::Maze, gc_slice::Pattern::StarSpiral, gc_slice::Pattern::Diamond, gc_slice::Pattern::Twisted]
-            [(s.pattern as usize).min(15)],
+        pattern: [gc_slice::Pattern::Lines, gc_slice::Pattern::Grid, gc_slice::Pattern::Triangles, gc_slice::Pattern::Gyroid, gc_slice::Pattern::Cubic, gc_slice::Pattern::Honeycomb, gc_slice::Pattern::Concentric, gc_slice::Pattern::Stars, gc_slice::Pattern::Aligned, gc_slice::Pattern::Spiral, gc_slice::Pattern::CrossHatch, gc_slice::Pattern::Lattice, gc_slice::Pattern::Maze, gc_slice::Pattern::StarSpiral, gc_slice::Pattern::Diamond, gc_slice::Pattern::Twisted, gc_slice::Pattern::Pyramids, gc_slice::Pattern::Cells, gc_slice::Pattern::Leaning, gc_slice::Pattern::LeaningSkin]
+            [(s.pattern as usize).min(19)],
         vase: s.vase,
         avoid_crossing: s.inside_travel,
         support_bed_only: s.support_from_bed,
@@ -1430,6 +1434,10 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "star-spiral" => s.pattern = 13,
             "diamond" => s.pattern = 14,
             "twisted" => s.pattern = 15,
+            "pyramids" => s.pattern = 16,
+            "cells" => s.pattern = 17,
+            "leaning" => s.pattern = 18,
+            "leaning-skin" => s.pattern = 19,
             "vase" => s.vase = true,
             "ears" => s.ears = true,
             "polyholes" => s.polyholes = true,
@@ -1634,7 +1642,7 @@ impl Patch {
             painting: false,
             brush: how[0].clamp(1.0, 50.0),
             infill: how[1].clamp(0.0, 100.0),
-            pattern: (how[2] as u8).min(16),
+            pattern: (how[2] as u8).min(20),
             walls: (how[3] as u8).min(12),
         })
     }
@@ -2130,6 +2138,8 @@ pub fn settings_ui(
             }
             sought.trim().to_lowercase()
         };
+        // (What is drawn from here on is looked through for the word.)
+        let marked_from = ui.ctx().graphics(|drawn| drawn.get(ui.layer_id()).map_or(0, |list| list.next_idx().0));
         let found = |name: &str, words: &str| -> Option<bool> {
             if sought.len() < 2 {
                 return None;
@@ -2277,14 +2287,37 @@ pub fn settings_ui(
             ui.checkbox(&mut s.infill_combine, "Infill every other layer, twice as thick").on_hover_text(
                 "With thin layers (0.16 mm or less on a 0.4 mm nozzle) and squares or triangles as infill shape, the infill is laid only every other layer, with the plastic of two. As strong, and quicker. Thicker layers are left as they are. (Infill combination.)",
             );
-            const NAMES: [&str; 16] = ["Lines", "Squares", "Triangles", "Gyroid waves", "Cubes", "Honeycomb", "Rings", "Stars", "Lines all one way", "Spiral", "Cross hatch", "Lattice", "Maze", "Star spiral", "Diamond waves", "Twisted waves"];
+            const NAMES: [&str; 20] = ["Lines", "Squares", "Triangles", "Gyroid waves", "Cubes", "Honeycomb", "Rings", "Stars", "Lines all one way", "Spiral", "Cross hatch", "Lattice", "Maze", "Star spiral", "Diamond waves", "Twisted waves", "Pyramids", "Cells every way", "Leaning lines", "Leaning by the walls"];
             ui.horizontal(|ui| {
                 ui.label("Infill shape");
-                egui::ComboBox::from_id_salt("own-infill-shape").selected_text(NAMES[(s.pattern as usize).min(15)]).show_ui(ui, |ui| {
+                // What each is good for, in the order of the names.
+                const WHY: [&str; 20] = [
+                    "Straight lines, each layer across the one below. Quick and good enough for most parts.",
+                    "Both ways in every layer. Stiff, and a good all-round choice.",
+                    "Three ways in every layer. Stiff every way across the part.",
+                    "Waves that turn as they rise. Equally strong every way, and no line ever crosses another.",
+                    "Cubes standing on a corner. Strong every way, also upward.",
+                    "Six-sided cells with walls two lines thick. Stiff for its weight; slower to print.",
+                    "Rings that follow the walls inward. Bends evenly every way: for soft plastic.",
+                    "Three ways, but never more than two lines crossing at one place: the nozzle bumps over less than with triangles.",
+                    "Straight lines the same way in every layer. Bends easily across them: for parts that must flex one way.",
+                    "One long spiral from the middle of the bed. No crossings and hardly a stop: quiet and quick.",
+                    "Lines one way for a few mm of height, then the other way. Stiff both ways with far fewer crossings than squares.",
+                    "Two ways in every layer, both leaning as they rise. Strong upward too.",
+                    "One line winding like a maze, the same in every layer. No crossings; bends every way.",
+                    "Eight-pointed stars from the middle of the bed outward. For show, under a see-through top.",
+                    "Waves like the gyroid with straighter runs. Strong every way.",
+                    "Waves with more twists than the gyroid. Stiff every way and damps shaking.",
+                    "Pairs of lines that come together and part again as they rise: pyramids on their sides. Strong every way. (Quarter cubic.)",
+                    "Wavy lines one way for some layers, then across: closed cells stacked without a gap. Strong every way, also upward. (3D honeycomb.)",
+                    "Lines one way that step aside as they rise, to the left in one layer and to the right in the next: walls leaning both ways. Made for large, fast printers; every line lies partly on air, so it prints rougher than the others. (Cross zag.)",
+                    "Leaning lines within 15 mm of the walls, upright lines deeper inside, the two gripping into each other. Made for large parts on fast printers. (Locked zag.)",
+                ];
+                egui::ComboBox::from_id_salt("own-infill-shape").selected_text(NAMES[(s.pattern as usize).min(19)]).height(420.0).show_ui(ui, |ui| {
                     for (n, name) in NAMES.iter().enumerate() {
-                        ui.selectable_value(&mut s.pattern, n as u8, *name);
+                        ui.selectable_value(&mut s.pattern, n as u8, *name).on_hover_text(WHY[n]);
                     }
-                });
+                }).response.on_hover_text(WHY[(s.pattern as usize).min(19)]);
             });
             ui.horizontal(|ui| {
                 ui.label("Infill density");
@@ -2318,6 +2351,7 @@ pub fn settings_ui(
             });
         });
         egui::CollapsingHeader::new("How it looks").default_open(shown).open(found("How it looks", "variable layer heights by hand curve thick thin pause stop wait colour color change filament m600 height insert nut magnet contouring nonplanar non-planar slope slopes steps follow seam scarf slanted back front random nearest aligned one wall top ironing iron smooth fuzzy rough skin fine adaptive layers variable layer height sandwich inner outer order travel inside avoid crossing vase spiral extrusion rate smoothing pressure small area flow compensation tidy corners steps overhang")).show(ui, |ui| {
+            ui.strong("The seam");
             ui.horizontal(|ui| {
                 ui.label("Seam");
                 const SEAMS: [&str; 7] = ["As my printer settings say", "At the back", "At the front", "On the left", "On the right", "The nearest corner", "Scattered"];
@@ -2334,9 +2368,75 @@ pub fn settings_ui(
             ui.checkbox(&mut s.scarf, "Slanted seam").on_hover_text(
                 "The outer wall of every layer begins thin and low and ends thinning out over its own beginning, so the seam is a long overlap and no bump or groove. New and not yet proven on a real print.",
             );
+            ui.checkbox(&mut s.seam_tuck, "Tuck the seam in").on_hover_text(
+                "When the wall that shows has gone round, the nozzle takes a small step inward before it leaves, so the last drop of plastic lands inside the part and not on the outside. (Wipe on loops.)",
+            );
+            ui.checkbox(&mut s.seam_stagger, "Inner seams not in one line").on_hover_text(
+                "Each inner wall begins a little further along than the wall before it. The seams then do not lie behind each other through the wall: stronger, and tighter against water.",
+            );
+            ui.add_space(6.0);
+            ui.strong("The walls");
             ui.checkbox(&mut s.one_top_wall, "One wall on top").on_hover_text(
                 "Where a layer is the top of the part, only the outer wall is printed and the lines of the top run right up to it. The top then shows no rings of inner walls, and lettering and logos on it come out cleaner.",
             );
+            ui.checkbox(&mut s.alternate_wall, "One wall more every other layer").on_hover_text(
+                "Every second layer gets one wall more than asked. The infill then grips the walls better and the part is stronger, for a little more plastic.",
+            );
+            ui.checkbox(&mut s.walls_reversed, "Walls the other way round").on_hover_text(
+                "The walls are laid clockwise round the part instead of against the clock. Can help when a part cooling fan blows from one side, or to move where ringing shows.",
+            );
+            ui.checkbox(&mut s.even_walls, "Even walls where the part is narrow").on_hover_text(
+                "Where the part is too narrow for all its walls, the lines that do fit share the width evenly: one line more or fewer than asked, each a little wider or thinner, instead of full walls with a hair-thin or fat line between them. Stronger thin walls and a cleaner look. (On by itself when your printer settings ask for Arachne walls.)",
+            );
+            ui.checkbox(&mut s.overhang_walls, "More walls where it hangs over").on_hover_text(
+                "Where a layer sticks out over the one below, it gets two walls more there. Each ring leans on the one before it, so a steep overhang comes out cleaner than with lines of filling laid across the gap. (Extra walls on overhangs in other slicers.)",
+            );
+            ui.checkbox(&mut s.sandwich, "Outer wall between the inner ones").on_hover_text(
+                "The walls are printed inner, outer, inner (sandwich): the wall that shows is truer to size and smoother, and still rests on a wall that is already there on overhangs. Needs three walls or more.",
+            );
+            ui.checkbox(&mut s.infill_first, "Infill before the walls").on_hover_text(
+                "The sparse infill of a layer is laid first, then its walls: the walls lean on the infill, which helps steep overhangs. The lines of the infill may show a little through a thin wall.",
+            );
+            ui.add_space(6.0);
+            ui.strong("Top and underside");
+            ui.horizontal(|ui| {
+                ui.label("Plastic for the top");
+                ui.add(egui::DragValue::new(&mut s.top_flow).speed(0.5).range(0.0..=150.0).suffix(" %")).on_hover_text(
+                    "How much plastic the top that shows gets, against other lines. A little less (95 to 98 %) leaves no ridges on a top that comes out rough. 0: as my printer settings say.",
+                );
+            });
+            ui.checkbox(&mut s.iron, "Smooth the top").on_hover_text(
+                "The nozzle goes over the top of the part once more with a trickle of plastic (ironing). Takes extra time.",
+            );
+            ui.checkbox(&mut s.contour_tops, "Sloping tops without steps").on_hover_text(
+                "Where the top of the part slopes gently or bulges, the nozzle rises and falls along each line to follow the true shape, by at most half a layer, instead of leaving steps. Printed slowly. Not together with smoothing the top. New and not yet tried on a real printer. (Z contouring, non-planar top.)",
+            );
+            ui.checkbox(&mut s.small_flow, "Tidy narrow corners of a top").on_hover_text(
+                "The very short lines of a closed layer, in a narrow corner or a thin strip, get a little less plastic. Without this they bulge, because the nozzle is still pushing out what the line before left. (Small area flow compensation.)",
+            );
+            ui.checkbox(&mut s.bottom_rings, "Underside in rings").on_hover_text(
+                "The layer on the bed is filled with rings that follow the outline instead of straight lines: a pattern that shows on the underside of the part.",
+            );
+            ui.add_space(6.0);
+            ui.strong("Layers");
+            ui.checkbox(&mut s.fine, "Finer layers on slopes").on_hover_text(
+                "Where the outside of the part slopes or curves, the layers are made thinner so the steps show less. Straight walls keep the usual layer height.",
+            );
+            if ui
+                .checkbox(&mut s.curve, "Layer heights by hand")
+                .on_hover_text("Say yourself how thick the layers are at which height: thin where the part must look good, thick where it does not show, changing evenly in between. Drag the points in the graph, or type the numbers under it. (Variable layer height.)")
+                .changed()
+                && s.curve
+                && s.curve_points == 0
+            {
+                // (To begin with: as it is, at the bed and at the top.)
+                (s.curve_points, s.curve_at[0], s.curve_at[1]) = (2, (0.0, s.layer), (size[2].max(1.0), s.layer));
+            }
+            if s.curve {
+                layer_curve(ui, s, size[2].max(1.0));
+            }
+            ui.add_space(6.0);
+            ui.strong("Moving and speed");
             ui.horizontal(|ui| {
                 ui.label("Full speed from layer");
                 let mut from = s.slow_layers.max(1) as u32 + 1;
@@ -2346,44 +2446,14 @@ pub fn settings_ui(
                     s.slow_layers = if from <= 2 { 0 } else { (from - 1) as u8 };
                 }
             });
-            ui.checkbox(&mut s.alternate_wall, "One wall more every other layer").on_hover_text(
-                "Every second layer gets one wall more than asked. The infill then grips the walls better and the part is stronger, for a little more plastic.",
-            );
             ui.horizontal(|ui| {
                 ui.label("Lift the nozzle only from");
                 ui.add(egui::DragValue::new(&mut s.lift_above).speed(0.1).range(0.0..=500.0).suffix(" mm")).on_hover_text("Lifting the nozzle on moves without printing only above this height. 0: from the bed.");
                 ui.label("to");
                 ui.add(egui::DragValue::new(&mut s.lift_below).speed(0.1).range(0.0..=500.0).suffix(" mm")).on_hover_text("And only below this height. 0: to the top. Useful when only one stretch of a part has fine things that a passing nozzle would knock over.");
             });
-            ui.checkbox(&mut s.seam_stagger, "Inner seams not in one line").on_hover_text(
-                "Each inner wall begins a little further along than the wall before it. The seams then do not lie behind each other through the wall: stronger, and tighter against water.",
-            );
-            ui.checkbox(&mut s.timelapse, "A photo at every layer").on_hover_text(
-                "Asks the printer for a photo after every layer (TIMELAPSE_TAKE_FRAME), for a film of the print. Works only when the timelapse add-on is set up on the printer (Klipper with Moonraker); otherwise leave it off, or the printer stops on a command it does not know.",
-            );
-            ui.checkbox(&mut s.seam_tuck, "Tuck the seam in").on_hover_text(
-                "When the wall that shows has gone round, the nozzle takes a small step inward before it leaves, so the last drop of plastic lands inside the part and not on the outside. (Wipe on loops.)",
-            );
-            ui.checkbox(&mut s.bottom_rings, "Underside in rings").on_hover_text(
-                "The layer on the bed is filled with rings that follow the outline instead of straight lines: a pattern that shows on the underside of the part.",
-            );
-            ui.checkbox(&mut s.walls_reversed, "Walls the other way round").on_hover_text(
-                "The walls are laid clockwise round the part instead of against the clock. Can help when a part cooling fan blows from one side, or to move where ringing shows.",
-            );
-            ui.horizontal(|ui| {
-                ui.label("Plastic for the top");
-                ui.add(egui::DragValue::new(&mut s.top_flow).speed(0.5).range(0.0..=150.0).suffix(" %")).on_hover_text(
-                    "How much plastic the top that shows gets, against other lines. A little less (95 to 98 %) leaves no ridges on a top that comes out rough. 0: as my printer settings say.",
-                );
-            });
-            ui.checkbox(&mut s.even_walls, "Even walls where the part is narrow").on_hover_text(
-                "Where the part is too narrow for all its walls, the lines that do fit share the width evenly: one line more or fewer than asked, each a little wider or thinner, instead of full walls with a hair-thin or fat line between them. Stronger thin walls and a cleaner look. (On by itself when your printer settings ask for Arachne walls.)",
-            );
-            ui.checkbox(&mut s.overhang_walls, "More walls where it hangs over").on_hover_text(
-                "Where a layer sticks out over the one below, it gets two walls more there. Each ring leans on the one before it, so a steep overhang comes out cleaner than with lines of filling laid across the gap. (Extra walls on overhangs in other slicers.)",
-            );
-            ui.checkbox(&mut s.infill_first, "Infill before the walls").on_hover_text(
-                "The sparse infill of a layer is laid first, then its walls: the walls lean on the infill, which helps steep overhangs. The lines of the infill may show a little through a thin wall.",
+            ui.checkbox(&mut s.inside_travel, "Travel inside the part").on_hover_text(
+                "Where going straight to the next line would leave the part and come back in, the nozzle goes along the inside of the wall. Fewer threads and scars across the outside; a little more moving about.",
             );
             ui.checkbox(&mut s.curl_slow, "Slower over edges that curl up").on_hover_text(
                 "An edge that hangs out tends to curl upward as it cools. The wall of the next layer, right above it, is then printed slower too, so the nozzle does not knock into the curled edge. (Slow down for curled perimeters.)",
@@ -2391,32 +2461,8 @@ pub fn settings_ui(
             ui.checkbox(&mut s.gentle_flow, "Slow down and speed up in steps").on_hover_text(
                 "Where a wall slows for an overhang and speeds up again after it, it does so over a few short steps instead of all at once. The pressure in the nozzle cannot change at once, and without this it leaves a thicker or thinner spot on the wall. (Extrusion rate smoothing.)",
             );
-            ui.horizontal(|ui| {
-                let mut on = s.pause_at > 0.0;
-                if ui.checkbox(&mut on, "Stop at a height").on_hover_text(
-                    "The print stops before the first layer above this height. For another colour from there on (the printer is asked to change the filament, M600), or just to wait so you can lay a nut or a magnet in the part (PAUSE). Your printer must know these commands: Klipper needs [pause_resume], and a macro named M600 for the change.",
-                ).changed() {
-                    s.pause_at = if on { (size[2] / 2.0).max(0.4) } else { 0.0 };
-                }
-                if on {
-                    ui.add(egui::DragValue::new(&mut s.pause_at).speed(0.1).range(0.1..=size[2].max(0.2)).suffix(" mm"));
-                    egui::ComboBox::from_id_salt("pause kind")
-                        .selected_text(if s.pause_change { "for another filament" } else { "and wait" })
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut s.pause_change, true, "for another filament");
-                            ui.selectable_value(&mut s.pause_change, false, "and wait");
-                        });
-                }
-            });
-            ui.checkbox(&mut s.contour_tops, "Sloping tops without steps").on_hover_text(
-                "Where the top of the part slopes gently or bulges, the nozzle rises and falls along each line to follow the true shape, by at most half a layer, instead of leaving steps. Printed slowly. Not together with smoothing the top. New and not yet tried on a real printer. (Z contouring, non-planar top.)",
-            );
-            ui.checkbox(&mut s.small_flow, "Tidy narrow corners of a top").on_hover_text(
-                "The very short lines of a closed layer, in a narrow corner or a thin strip, get a little less plastic. Without this they bulge, because the nozzle is still pushing out what the line before left. (Small area flow compensation.)",
-            );
-            ui.checkbox(&mut s.sandwich, "Outer wall between the inner ones").on_hover_text(
-                "The walls are printed inner, outer, inner (sandwich): the wall that shows is truer to size and smoother, and still rests on a wall that is already there on overhangs. Needs three walls or more.",
-            );
+            ui.add_space(6.0);
+            ui.strong("Special");
             ui.horizontal(|ui| {
                 ui.checkbox(&mut s.fuzzy, "Rough skin").on_hover_text(
                     "The outside wall wobbles in and out a little (fuzzy skin): it hides the layer lines and gives grip. Holes and the first layer stay smooth, so the part still fits and sticks.",
@@ -2436,31 +2482,29 @@ pub fn settings_ui(
                     });
                 }
             });
-            ui.checkbox(&mut s.iron, "Smooth the top").on_hover_text(
-                "The nozzle goes over the top of the part once more with a trickle of plastic (ironing). Takes extra time.",
-            );
-            ui.checkbox(&mut s.fine, "Finer layers on slopes").on_hover_text(
-                "Where the outside of the part slopes or curves, the layers are made thinner so the steps show less. Straight walls keep the usual layer height.",
-            );
-            if ui
-                .checkbox(&mut s.curve, "Layer heights by hand")
-                .on_hover_text("Say yourself how thick the layers are at which height: thin where the part must look good, thick where it does not show, changing evenly in between. Drag the points in the graph, or type the numbers under it. (Variable layer height.)")
-                .changed()
-                && s.curve
-                && s.curve_points == 0
-            {
-                // (To begin with: as it is, at the bed and at the top.)
-                (s.curve_points, s.curve_at[0], s.curve_at[1]) = (2, (0.0, s.layer), (size[2].max(1.0), s.layer));
-            }
-            if s.curve {
-                layer_curve(ui, s, size[2].max(1.0));
-            }
-            ui.checkbox(&mut s.inside_travel, "Travel inside the part").on_hover_text(
-                "Where going straight to the next line would leave the part and come back in, the nozzle goes along the inside of the wall. Fewer threads and scars across the outside; a little more moving about.",
-            );
             ui.checkbox(&mut s.vase, "Vase (one wall, spiralling up)").on_hover_text(
                 "After the closed bottom the part is one single wall that climbs round and round without stopping: no seam, no top, nothing inside. For vases, lampshades and pots; only the outside of the part counts.",
             );
+            ui.checkbox(&mut s.timelapse, "A photo at every layer").on_hover_text(
+                "Asks the printer for a photo after every layer (TIMELAPSE_TAKE_FRAME), for a film of the print. Works only when the timelapse add-on is set up on the printer (Klipper with Moonraker); otherwise leave it off, or the printer stops on a command it does not know.",
+            );
+            ui.horizontal(|ui| {
+                let mut on = s.pause_at > 0.0;
+                if ui.checkbox(&mut on, "Stop at a height").on_hover_text(
+                    "The print stops before the first layer above this height. For another colour from there on (the printer is asked to change the filament, M600), or just to wait so you can lay a nut or a magnet in the part (PAUSE). Your printer must know these commands: Klipper needs [pause_resume], and a macro named M600 for the change.",
+                ).changed() {
+                    s.pause_at = if on { (size[2] / 2.0).max(0.4) } else { 0.0 };
+                }
+                if on {
+                    ui.add(egui::DragValue::new(&mut s.pause_at).speed(0.1).range(0.1..=size[2].max(0.2)).suffix(" mm"));
+                    egui::ComboBox::from_id_salt("pause kind")
+                        .selected_text(if s.pause_change { "for another filament" } else { "and wait" })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut s.pause_change, true, "for another filament");
+                            ui.selectable_value(&mut s.pause_change, false, "and wait");
+                        });
+                }
+            });
         });
         egui::CollapsingHeader::new("How it fits").default_open(shown).open(found("How it fits", "holes hole wider compensation xy size polyholes precise wall exact outside tolerance fit true to size height tall z layers arc arcs g2 g3 fitting welder curves sunk counterbore screw head skin sacrificial bridge")).show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -2530,8 +2574,8 @@ pub fn settings_ui(
             });
             ui.horizontal(|ui| {
                 ui.label("Infill shape there");
-                const SHAPES: [&str; 17] = ["As everywhere", "Lines", "Squares", "Triangles", "Gyroid waves", "Cubes", "Honeycomb", "Rings", "Stars", "Lines all one way", "Spiral", "Cross hatch", "Lattice", "Maze", "Star spiral", "Diamond waves", "Twisted waves"];
-                egui::ComboBox::from_id_salt("patch-shape").selected_text(SHAPES[patch.pattern.min(16) as usize]).show_ui(ui, |ui| {
+                const SHAPES: [&str; 21] = ["As everywhere", "Lines", "Squares", "Triangles", "Gyroid waves", "Cubes", "Honeycomb", "Rings", "Stars", "Lines all one way", "Spiral", "Cross hatch", "Lattice", "Maze", "Star spiral", "Diamond waves", "Twisted waves", "Pyramids", "Cells every way", "Leaning lines", "Leaning by the walls"];
+                egui::ComboBox::from_id_salt("patch-shape").selected_text(SHAPES[patch.pattern.min(20) as usize]).show_ui(ui, |ui| {
                     for (n, name) in SHAPES.iter().enumerate() {
                         ui.selectable_value(&mut patch.pattern, n as u8, *name);
                     }
@@ -2786,6 +2830,35 @@ pub fn settings_ui(
                 });
             });
         }
+        }
+        // Every name on the panel that holds a word looked for gets a
+        // line under it, and the first one is scrolled into view once.
+        if sought.len() >= 2 {
+            fn texts(shape: &egui::Shape, out: &mut Vec<(egui::Rect, String)>) {
+                match shape {
+                    egui::Shape::Text(text) => out.push((text.galley.rect.translate(text.pos.to_vec2()), text.galley.text().to_lowercase())),
+                    egui::Shape::Vec(more) => more.iter().for_each(|shape| texts(shape, out)),
+                    _ => {}
+                }
+            }
+            let mut drawn: Vec<(egui::Rect, String)> = Vec::new();
+            ui.ctx().graphics(|all| {
+                if let Some(list) = all.get(ui.layer_id()) {
+                    list.all_entries().skip(marked_from).for_each(|entry| texts(&entry.shape, &mut drawn));
+                }
+            });
+            let hits: Vec<egui::Rect> = drawn.iter().filter(|(_, text)| sought.split_whitespace().any(|word| text.contains(word))).map(|(rect, _)| *rect).collect();
+            let colour = ui.visuals().selection.bg_fill;
+            for rect in &hits {
+                ui.painter().hline(rect.x_range(), rect.bottom() + 1.0, egui::Stroke::new(2.0, colour));
+            }
+            static SHOWN: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+            if let (Some(first), Ok(mut shown_for)) = (hits.first(), SHOWN.lock()) {
+                if *shown_for != sought {
+                    shown_for.clone_from(&sought);
+                    ui.scroll_to_rect(first.expand2(egui::vec2(0.0, 60.0)), None);
+                }
+            }
         }
     }
     // What may go wrong with this part as it is set now, each with what

@@ -1491,6 +1491,30 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                         })
                     }
                     Pattern::Honeycomb => fill::honeycomb(open, room, sp),
+                    // (After FillQuarterCubic of OrcaSlicer, which has it from Cura.)
+                    Pattern::Pyramids => {
+                        let period = room * 4.0;
+                        let aside = |phase: f64| {
+                            let shift = ((heights[i].0 + phase * period * 2.0) * std::f64::consts::FRAC_1_SQRT_2).rem_euclid(period);
+                            // (The same to either side; and never two lines on top of each other.)
+                            shift.min(period - shift).min(period / 2.0 - infill_wide / 2.0).max(infill_wide / 2.0)
+                        };
+                        let (a, b) = (aside(0.0), aside(0.5));
+                        let pieces: Vec<Vec<P>> = [(45.0f64, a), (45.0, -a), (135.0, b), (135.0, -b)].iter().flat_map(|(way, aside)| fill::shifted(open, period, way.to_radians(), *aside)).collect();
+                        fill::chained(open, fill::linked(open, pieces, room * 3.0), room * 3.0)
+                    }
+                    Pattern::Cells => fill::cells(open, room, heights[i].0),
+                    // (As OrcaSlicer's cross zag with its step of 0.4 mm on layers of 0.2:
+                    // one layer aside to the left, the next to the right, as far as it is high.)
+                    Pattern::Leaning => fill::slid(open, room, std::f64::consts::FRAC_PI_4, if i % 2 == 0 { -heights[i].0 } else { heights[i].0 }),
+                    // (As its locked zag: leaning within 15 mm of the walls, upright
+                    // deeper in, and the upright ones a mm into the leaning.)
+                    Pattern::LeaningSkin => {
+                        let deep = grown(open, -15.0);
+                        let mut runs = fill::slid(&without(open, &deep), room, std::f64::consts::FRAC_PI_4, if i % 2 == 0 { -heights[i].0 } else { heights[i].0 });
+                        runs.extend(fill::lines(&both(&grown(&deep, 1.0), open), room, std::f64::consts::FRAC_PI_4));
+                        runs
+                    }
                     Pattern::Aligned => fill::lines(open, room, std::f64::consts::FRAC_PI_4),
                     Pattern::CrossHatch => {
                         let turn = if ((heights[i].0 / 2.0).floor() as i64) % 2 == 0 { 1.0 } else { 3.0 };
@@ -1540,7 +1564,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             // (Waves and honeycomb do not lie over themselves at half as
             // many: those stay as they are.)
             let zones: Vec<(Shapes, f64)> = match under_roof.get(i) {
-                Some((dense, half)) if !matches!(s.pattern, Pattern::Gyroid | Pattern::Honeycomb | Pattern::Concentric | Pattern::Spiral | Pattern::Maze | Pattern::StarSpiral | Pattern::Diamond | Pattern::Twisted) => {
+                Some((dense, half)) if !matches!(s.pattern, Pattern::Gyroid | Pattern::Honeycomb | Pattern::Concentric | Pattern::Spiral | Pattern::Maze | Pattern::StarSpiral | Pattern::Diamond | Pattern::Twisted | Pattern::Pyramids | Pattern::Cells | Pattern::Leaning | Pattern::LeaningSkin) => {
                     let (mut dense, mut half) = (both(&open, dense), both(&open, half));
                     if s.infill_adaptive {
                         // (And a band along the walls: all of it close to
@@ -1563,6 +1587,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                 let (ways, apart): (&[f64], f64) = match s.pattern {
                     Pattern::Grid => (&[45.0, 135.0], 2.0),
                     Pattern::Triangles | Pattern::Cubic | Pattern::Stars => (&[0.0, 60.0, 120.0], 3.0),
+                    Pattern::Lattice => (&[45.0, 135.0], 2.0),
                     _ => (&[], 1.0),
                 };
                 let pieces: Vec<Vec<P>> = zones
@@ -1572,6 +1597,9 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                             Pattern::Cubic => ways.iter().flat_map(|a| fill::shifted(zone, room * apart, a.to_radians(), step)).collect(),
                             Pattern::Stars => ways.iter().flat_map(|a| fill::shifted(zone, room * apart, a.to_radians(), if *a > 100.0 { room * apart / 2.0 } else { 0.0 })).collect(),
                             Pattern::Lines => fill::apart(zone, *room, angle),
+                            Pattern::Aligned => fill::apart(zone, *room, std::f64::consts::FRAC_PI_4),
+                            Pattern::CrossHatch => fill::apart(zone, *room, if ((heights[i].0 / 2.0).floor() as i64) % 2 == 0 { 1.0 } else { 3.0 } * std::f64::consts::FRAC_PI_4),
+                            Pattern::Lattice => ways.iter().flat_map(|a| fill::shifted(zone, room * apart, a.to_radians(), heights[i].0 * if *a < 90.0 { 0.7 } else { -0.7 })).collect(),
                             _ => ways.iter().flat_map(|a| fill::apart(zone, room * apart, a.to_radians())).collect(),
                         }
                     })

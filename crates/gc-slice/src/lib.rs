@@ -956,6 +956,21 @@ pub enum Pattern {
     /// Waves with more twists than the gyroid: stiff every way, and
     /// they damp shaking well (Fischer and Koch's S surface).
     Twisted,
+    /// Two ways in every layer, in pairs of lines that come together and
+    /// part again as they rise: pyramids on their sides, half as large
+    /// one way up as the other. Strong every way (quarter cubic).
+    Pyramids,
+    /// Wavy lines one way for some layers, then across: cells of eight
+    /// six-sided and six square faces, stacked without a gap. Strong
+    /// every way, also upward (3D honeycomb).
+    Cells,
+    /// Lines the same way in every layer, stepping aside as they rise,
+    /// one layer to the left and the next to the right: walls that lean
+    /// both ways and cross (cross zag).
+    Leaning,
+    /// Such leaning lines near the walls and upright ones deeper inside,
+    /// the two gripping into each other (locked zag).
+    LeaningSkin,
 }
 
 /// What a line is part of.

@@ -3,13 +3,20 @@
 Under the print settings, "Use gcode-cad's own slicer" slices inside
 gcode-cad, without PrusaSlicer. It is written in Rust for gcode-cad
 (`crates/gc-slice`), with OrcaSlicer as the measure of what a slicer
-should be able to do; none of OrcaSlicer's code is in it.
+should be able to do. A few parts of it are OrcaSlicer's code translated
+to Rust (the Arachne walls and some infill shapes; each file says so),
+which is why the program is under the same licence, the AGPL-3.0.
 
 At first only a few plain choices are in view: **Make it Quick, Everyday,
 Good-looking or Strong**. "All settings" opens the rest in groups, with a
 box to find a setting by a word (the trade's words too: scarf, ironing,
-brim), a row that shows what is switched on, and warnings that come with
-a button that does what helps.
+brim): the groups with a hit open, the names that hold the word get a
+line under them and the first one is scrolled into view. The longest
+group, "How it looks", is in six parts with a heading each (the seam,
+the walls, top and underside, layers, moving and speed, special). There
+is a row that shows what is switched on, and warnings come with a button
+that does what helps. The wide buttons at the bottom say in words what
+they do.
 
 **Painting on the part.** With the brush ("Paint on the part") you drag
 over the part in the 3D view. Six kinds of paint: stronger (more infill,
@@ -53,7 +60,12 @@ What it does:
 - more infill shapes: rings, stars, lines all one way, a spiral, cross
   hatch, a lattice, a maze (one line winding through the room, the same
   in every layer), a star spiral, and two more kinds of waves that turn
-  as they rise ("Diamond waves" and "Twisted waves");
+  as they rise ("Diamond waves" and "Twisted waves"); "Pyramids"
+  (pairs of lines that meet and part as they rise), "Cells every way"
+  (closed cells stacked without a gap), "Leaning lines" and "Leaning by
+  the walls" (lines that step aside as they rise, one layer left and the
+  next right). Hover over a shape in the list to read what it is good
+  for;
 - "Less infill deep inside": all of the infill only in the few mm under
   a top, half of it under that and a quarter deeper down, each line
   that stays right over one below; a quarter less plastic and time on a
@@ -221,7 +233,7 @@ What it does not do yet: more than one material. It has not
 been proven on a real print yet, so PrusaSlicer stays the standard.
 
 From a terminal, with your printer profile: `gcode-cad --slice part.stl
-part.gcode [quick|good-looking|strong] [20%] [supports|trees] [supports-from-bed] [supports-under30] [raft] [best-side] [smooth] [fine] [lines|squares|triangles|gyroid|cubes|honeycomb|rings|stars|aligned|spiral|cross-hatch|lattice|maze|star-spiral|diamond|twisted] [vase] [ears] [polyholes] [one-top-wall] [tidy-corners] [exact-outside] [gentle-flow] [thick-infill] [change@MM|pause@MM] [seam-back|seam-front|seam-left|seam-right|seam-nearest|seam-scattered] [sandwich] [inside-travel] [light-inside|adaptive|roof-only] [slanted-seam] [rough] [three-ways|four-ways] [x3] [holes+0.1] [size150] [turn90] [mirror] [below20|above20] [pins] [also=OTHER.stl] [one-by-one] [walls3] [top5] [bottom4] [brim5] [speed80] [on-front|on-back|on-left|on-right|upside-down|on-flat1]`.
+part.gcode [quick|good-looking|strong] [20%] [supports|trees] [supports-from-bed] [supports-under30] [raft] [best-side] [smooth] [fine] [lines|squares|triangles|gyroid|cubes|honeycomb|rings|stars|aligned|spiral|cross-hatch|lattice|maze|star-spiral|diamond|twisted|pyramids|cells|leaning|leaning-skin] [vase] [ears] [polyholes] [one-top-wall] [tidy-corners] [exact-outside] [gentle-flow] [thick-infill] [change@MM|pause@MM] [seam-back|seam-front|seam-left|seam-right|seam-nearest|seam-scattered] [sandwich] [inside-travel] [light-inside|adaptive|roof-only] [slanted-seam] [rough] [three-ways|four-ways] [x3] [holes+0.1] [size150] [turn90] [mirror] [below20|above20] [pins] [also=OTHER.stl] [one-by-one] [walls3] [top5] [bottom4] [brim5] [speed80] [on-front|on-back|on-left|on-right|upside-down|on-flat1]`.
 
 Two tools to judge what it makes, both in `crates/gc-slice/examples`:
 
