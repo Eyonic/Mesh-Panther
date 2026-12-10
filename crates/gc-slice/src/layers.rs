@@ -321,7 +321,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
     // (those that `pick` says yes to): a round of each ball.
     let in_spots = |z: f64, pick: &dyn Fn(&crate::Spot) -> bool| -> Shapes {
         let mut all = Shapes::new();
-        for spot in s.spots.iter().filter(|spot| pick(spot)) {
+        for spot in s.spots.iter().filter(|spot| !spot.away && pick(spot)) {
             if !spot.body.is_empty() {
                 let there: Vec<Triangle> = spot.body.iter().map(|t| t.map(|p| [p[0] + shift[0], p[1] + shift[1], p[2] + shift[2]])).collect();
                 all = either(&all, &cut(&there, z as f32));
@@ -349,6 +349,16 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
     // (Triangles sorted by where they begin, so a layer only looks at
     // those near it.)
     let mut outlines: Vec<Shapes> = heights.iter().map(|(z, h)| cut(&placed, (z - h / 2.0) as f32)).collect();
+    // (Solids that are taken out of the part.)
+    for spot in s.spots.iter().filter(|spot| spot.away && !spot.body.is_empty()) {
+        let there: Vec<Triangle> = spot.body.iter().map(|t| t.map(|p| [p[0] + shift[0], p[1] + shift[1], p[2] + shift[2]])).collect();
+        for (outline, (z, h)) in outlines.iter_mut().zip(&heights) {
+            let hole = cut(&there, (z - h / 2.0) as f32);
+            if !hole.is_empty() {
+                *outline = without(outline, &hole);
+            }
+        }
+    }
     if s.xy_grow != 0.0 {
         for outline in &mut outlines {
             let other = grown(outline, s.xy_grow.clamp(-1.0, 1.0));

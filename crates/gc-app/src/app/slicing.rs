@@ -647,7 +647,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
     let marks: Vec<[f32; 3]> = if zones.is_empty() { Vec::new() } else { dabs.split_off(dabs.len() - 4) };
     let dabs = dabs;
     let mut zone_spots: Vec<gc_slice::Spot> = Vec::new();
-    for (path, infill, walls) in &zones {
+    for (path, infill, walls, away) in &zones {
         let bytes = std::fs::read(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
         let body: Vec<gc_slice::Triangle> = gc_slice::read_stl(&bytes)
             .map_err(|e| format!("{}: {e}", path.display()))?
@@ -665,8 +665,9 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
             })
             .collect();
         zone_spots.push(gc_slice::Spot {
-            infill: (*infill >= 0.0).then_some(infill.clamp(0.0, 100.0) as f64),
-            walls: (*walls > 0).then_some(*walls as usize),
+            infill: (*infill >= 0.0 && !*away).then_some(infill.clamp(0.0, 100.0) as f64),
+            walls: (*walls > 0 && !*away).then_some(*walls as usize),
+            away: *away,
             body,
             ..gc_slice::Spot::default()
         });
@@ -1182,7 +1183,10 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
                 let mut numbers = rest.split(':').map(|t| t.trim_end_matches('%').parse::<f32>().map_err(|_| wrong()));
                 let infill = numbers.next().ok_or_else(wrong)??;
                 let walls = numbers.next().transpose()?.unwrap_or(0.0).clamp(0.0, 12.0) as u8;
-                add_zone(Path::new(&file), infill, walls)?;
+                add_zone(Path::new(&file), infill, walls, false)?;
+            }
+            hole if hole.starts_with("take-away=") => {
+                add_zone(Path::new(&hole[10..]), -1.0, 0, true)?;
             }
             also if also.starts_with("also=") => {
                 add_to_plate(Path::new(&also[5..]))?;
@@ -1219,7 +1223,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             }
             other => match other.strip_suffix('%').and_then(|n| n.parse::<f32>().ok()) {
                 Some(infill) => s.infill = infill.clamp(0.0, 100.0),
-                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, stars, aligned, spiral, cross-hatch, lattice, vase, ears, polyholes, one-top-wall, seam-back, seam-front, seam-left, seam-right, seam-nearest, seam-scattered, sandwich, inside-travel, light-inside, roof-only, adaptive, slanted-seam, rough, three-ways, four-ways, mirror, on-front, on-back, on-left, on-right, upside-down, on-flat1 (its biggest flat side; up to on-flat6), size150 (percent), turn90 (degrees), below20 or above20 (only the piece under or over that height in mm), pins (holes for pins in the cut), quick, good-looking or strong (a set of settings for what matters most; give it first), also=OTHER.stl (another part on the same bed), zone=OTHER.stl:40 (that much infill where that solid runs through the part; :40:5 for walls too), one-by-one (the parts one after the other), walls3, top5, bottom4 (so many walls and closed layers), brim5 (a brim so many mm wide), speed80 (percent of the usual speeds), supports-from-bed, supports-under30 (supports under what lies flatter than so many degrees), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
+                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, stars, aligned, spiral, cross-hatch, lattice, vase, ears, polyholes, one-top-wall, seam-back, seam-front, seam-left, seam-right, seam-nearest, seam-scattered, sandwich, inside-travel, light-inside, roof-only, adaptive, slanted-seam, rough, three-ways, four-ways, mirror, on-front, on-back, on-left, on-right, upside-down, on-flat1 (its biggest flat side; up to on-flat6), size150 (percent), turn90 (degrees), below20 or above20 (only the piece under or over that height in mm), pins (holes for pins in the cut), quick, good-looking or strong (a set of settings for what matters most; give it first), also=OTHER.stl (another part on the same bed), zone=OTHER.stl:40 (that much infill where that solid runs through the part; :40:5 for walls too), take-away=OTHER.stl (that solid is taken out of the part), one-by-one (the parts one after the other), walls3, top5, bottom4 (so many walls and closed layers), brim5 (a brim so many mm wide), speed80 (percent of the usual speeds), supports-from-bed, supports-under30 (supports under what lies flatter than so many degrees), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
             },
         }
     }
@@ -1335,21 +1339,21 @@ static PLATE_WAYS: std::sync::Mutex<Vec<(f32, u8)>> = std::sync::Mutex::new(Vec:
 /// differently. Each lies where its file says, measured like the part's
 /// own file. Infill in percent (under 0: as everywhere) and walls (0: as
 /// everywhere).
-static ZONES: std::sync::Mutex<Vec<(PathBuf, f32, u8)>> = std::sync::Mutex::new(Vec::new());
+static ZONES: std::sync::Mutex<Vec<(PathBuf, f32, u8, bool)>> = std::sync::Mutex::new(Vec::new());
 
-pub fn zones() -> Vec<(PathBuf, f32, u8)> {
+pub fn zones() -> Vec<(PathBuf, f32, u8, bool)> {
     ZONES.lock().map(|z| z.clone()).unwrap_or_default()
 }
 
 /// One more of them; it must be an STL that can be read.
-pub fn add_zone(path: &Path, infill: f32, walls: u8) -> Result<String, String> {
+pub fn add_zone(path: &Path, infill: f32, walls: u8, away: bool) -> Result<String, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
     let triangles = gc_slice::read_stl(&bytes).map_err(|e| format!("{}: {e} (a zone must be an STL file)", path.display()))?;
     if triangles.is_empty() {
         return Err(format!("{} holds no solid", path.display()));
     }
     if let Ok(mut zones) = ZONES.lock() {
-        zones.push((path.to_path_buf(), infill, walls));
+        zones.push((path.to_path_buf(), infill, walls, away));
     }
     Ok(format!("Where {} runs through the part, it is made differently", path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())))
 }
@@ -2211,10 +2215,13 @@ pub fn settings_ui(
                         if zone.1 < 0.0 {
                             zone.1 = 100.0;
                         }
-                        ui.add(egui::DragValue::new(&mut zone.1).speed(0.5).range(0.0..=100.0).suffix(" %")).on_hover_text("Infill where this solid runs through the part");
-                        let mut walls = zone.2 as i32;
-                        ui.add(egui::DragValue::new(&mut walls).speed(0.1).range(0..=12).suffix(" walls")).on_hover_text("Walls in there, when that is more than everywhere (0: as everywhere)");
-                        zone.2 = walls as u8;
+                        ui.checkbox(&mut zone.3, "take away").on_hover_text("This solid is taken out of the part: a hole in its shape, without changing the drawing.");
+                        if !zone.3 {
+                            ui.add(egui::DragValue::new(&mut zone.1).speed(0.5).range(0.0..=100.0).suffix(" %")).on_hover_text("Infill where this solid runs through the part");
+                            let mut walls = zone.2 as i32;
+                            ui.add(egui::DragValue::new(&mut walls).speed(0.1).range(0..=12).suffix(" walls")).on_hover_text("Walls in there, when that is more than everywhere (0: as everywhere)");
+                            zone.2 = walls as u8;
+                        }
                         if ui.small_button("×").on_hover_text("Take this zone off").clicked() {
                             gone = Some(n);
                         }

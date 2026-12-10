@@ -216,5 +216,8 @@ part's own file, and goes along when the part is turned, mirrored or made
 bigger. It works with one whole part on the bed (no copies, other parts
 or a cut). On the command line: `zone=FILE.stl:40` or `zone=FILE.stl:40:5`.
 
+With "take away" ticked the solid is taken out of the part instead: a
+hole in its shape, without changing the drawing (`take-away=FILE.stl`).
+
 ---
 [Back to the front page](../README.md)

@@ -59,11 +59,13 @@ pub struct Spot {
     /// Not a ball or a box but a solid of its own, measured like the
     /// part's triangles: where it runs through the part.
     pub body: Vec<Triangle>,
+    /// That solid is taken out of the part: a hole in its shape.
+    pub away: bool,
 }
 
 impl Default for Spot {
     fn default() -> Self {
-        Spot { at: [0.0; 3], radius: 0.0, infill: None, pattern: None, walls: None, seam: false, supports: None, rough: false, flat: None, between: None, body: Vec::new() }
+        Spot { at: [0.0; 3], radius: 0.0, infill: None, pattern: None, walls: None, seam: false, supports: None, rough: false, flat: None, between: None, body: Vec::new(), away: false }
     }
 }
 

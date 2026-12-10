@@ -2507,3 +2507,35 @@ fn the_nozzle_can_be_lifted_only_between_two_heights() {
     };
     assert!(lifts(5) == 0 && lifts(15) > 0 && lifts(25) == 0, "{} {} {}", lifts(5), lifts(15), lifts(25));
 }
+
+#[test]
+fn a_solid_of_its_own_can_be_taken_out_of_the_part() {
+    // A block with a smaller block taken out of its middle, from 2 mm up.
+    let part = block([0.0; 3], [30.0, 30.0, 6.0]);
+    let hole = gc_slice::Spot { body: block([10.0, 10.0, 2.0], [20.0, 20.0, 8.0]), away: true, ..gc_slice::Spot::default() };
+    let base = Settings { skirt: false, ..Settings::default() };
+    let plain = slice(&part, &base).unwrap().gcode;
+    let text = slice(&part, &Settings { spots: vec![hole], ..base.clone() }).unwrap().gcode;
+    let walls = |text: &str, layer: usize| -> f64 {
+        let (mut on, mut at, mut sum) = (false, [0.0f64; 2], 0.0);
+        for line in layer_of(text, layer).lines() {
+            if let Some(name) = line.strip_prefix(";TYPE:") {
+                on = name == "External perimeter";
+            } else if line.starts_with("G1 X") {
+                let get = |c: char| line.split_whitespace().find_map(|w| w.strip_prefix(c)).and_then(|v| v.parse::<f64>().ok());
+                let to = [get('X').unwrap(), get('Y').unwrap()];
+                if on && line.contains(" E") {
+                    sum += (to[0] - at[0]).hypot(to[1] - at[1]);
+                }
+                at = to;
+            }
+        }
+        sum
+    };
+    // Below the hole as it was; in it, the wall round the hole more (40 mm and its own width).
+    assert!((walls(&text, 5) - walls(&plain, 5)).abs() < 1.0);
+    assert!((walls(&text, 20) - walls(&plain, 20) - 41.5).abs() < 2.0, "{} {}", walls(&text, 20), walls(&plain, 20));
+    // And less plastic in all.
+    let used = |text: &str| -> f64 { text.lines().find_map(|l| l.strip_prefix("; filament used [mm] = ")).unwrap().parse().unwrap() };
+    assert!(used(&text) < used(&plain) * 0.97);
+}

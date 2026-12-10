@@ -1691,7 +1691,7 @@ impl App {
                     Ok(done) => self.say(&done),
                     Err(why) => self.say(&why),
                 },
-                DialogPurpose::PlateZone => match slicing::add_zone(&path, 100.0, 0) {
+                DialogPurpose::PlateZone => match slicing::add_zone(&path, 100.0, 0, false) {
                     Ok(done) => self.say(&done),
                     Err(why) => self.say(&why),
                 },
