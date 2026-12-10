@@ -53,7 +53,9 @@ next.
 Done about it since: up to seven pieces of filling in a row are laid in
 the order, and each the way round, that takes the least moving in all
 (before: always the nearest next). On the worst models that took 1 to 18 %
-off the moving; the table hardly gained, its pieces simply end far apart.
+off the moving; the table hardly gained, its pieces simply end far apart. Over
+all 64 models the moving went from 3.4 % to 0.8 % more than PrusaSlicer's,
+no model got worse, and the same 4 known flags remain.
 
 Nothing of all this, done or not, has been proven on a real print yet.
 
