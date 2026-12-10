@@ -130,6 +130,10 @@ What it does:
 - "A skin over sunk holes, to poke through": where a narrow hole stands
   on a wide one (a screw head's hole, head side down), the first layer
   over the wide hole is laid right across it (`hole-skin`);
+- "Layer heights by hand": a small graph from the bed to the top of the
+  part, with up to six points you drag or type: thin layers where the
+  part must look good, thick ones where it does not show, changing
+  evenly in between (`curve@0:0.2,10:0.1,20:0.28`);
 - "Exactly as tall as drawn": the last few layers are each made a little
   thinner or thicker, so a part of 10.1 mm comes out 10.1 mm tall and not
   10.0 or 10.2 (`exact-height` on the command line);

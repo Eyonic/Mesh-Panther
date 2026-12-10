@@ -3167,3 +3167,32 @@ fn four_more_infill_shapes_take_the_plastic_asked_for() {
     }
     assert!(found.iter().all(|(_, part)| (part - 1.0).abs() < 0.04), "{found:?}");
 }
+
+#[test]
+fn layer_heights_can_follow_a_curve_set_by_hand() {
+    let part = block([0.0; 3], [20.0, 20.0, 20.0]);
+    let base = Settings { skirt: false, ..Settings::default() };
+    let heights = |s: &Settings| -> Vec<f64> {
+        slice(&part, s).unwrap().gcode.lines().filter_map(|l| l.strip_prefix(";Z:")?.trim().parse().ok()).collect()
+    };
+    let plain = heights(&base);
+    assert_eq!(plain.len(), 100);
+    // 0.2 mm at the bed, thinning to 0.1 at 10 mm, thickening to 0.3 at the top.
+    let curved = heights(&Settings { layer_curve: vec![(0.0, 0.2), (10.0, 0.1), (20.0, 0.3)], ..base.clone() });
+    let thick: Vec<(f64, f64)> = curved.windows(2).map(|z| (z[0], z[1] - z[0])).collect();
+    let near = |at: f64| thick.iter().min_by(|a, b| (a.0 - at).abs().total_cmp(&(b.0 - at).abs())).unwrap().1;
+    assert!((near(0.5) - 0.2).abs() < 0.015 && (near(10.0) - 0.1).abs() < 0.015 && (near(19.5) - 0.29).abs() < 0.02, "{} {} {}", near(0.5), near(10.0), near(19.5));
+    // Evenly in between: never a jump of more than a hundredth or two.
+    assert!(thick.windows(2).all(|t| (t[0].1 - t[1].1).abs() < 0.021), "{thick:?}");
+    // The part is as tall as ever, to within a layer.
+    assert!((curved[curved.len() - 1] - 20.0).abs() < 0.3, "{}", curved[curved.len() - 1]);
+    // A thin layer takes less plastic than a thick one, by as much.
+    let text = slice(&part, &Settings { layer_curve: vec![(0.0, 0.2), (10.0, 0.1), (20.0, 0.3)], ..base.clone() }).unwrap().gcode;
+    let (thin_at, thick_at) = (curved.iter().position(|z| *z > 10.0).unwrap(), curved.len() - 8);
+    let ratio = printed_plastic(layer_of(&text, thick_at)) / printed_plastic(layer_of(&text, thin_at));
+    let asked = (curved[thick_at] - curved[thick_at - 1]) / (curved[thin_at] - curved[thin_at - 1]);
+    assert!((ratio / asked - 1.0).abs() < 0.12, "{ratio} against {asked}");
+    // One point: that height everywhere above the first layer.
+    let one = heights(&Settings { layer_curve: vec![(5.0, 0.1)], ..base.clone() });
+    assert!(one.len() > 190 && one.len() < 202, "{}", one.len());
+}

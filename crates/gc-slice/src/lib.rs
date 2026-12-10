@@ -201,6 +201,11 @@ pub struct Settings {
     /// Layers of another height between two heights above the bed:
     /// from, to, and the layer height there.
     pub layer_between: Option<([f64; 2], f64)>,
+    /// Layer heights set by hand: points of (height above the bed, layer
+    /// height there), lowest first. Between two points the layer height
+    /// changes evenly; under the first and over the last it stays as at
+    /// that point. Empty: no such curve.
+    pub layer_curve: Vec<(f64, f64)>,
     /// The top that shows filled with rings that follow its edge,
     /// instead of straight lines.
     pub top_rings: bool,
@@ -602,6 +607,7 @@ impl Default for Settings {
             bridge_speed: 25.0,
             seam_gap: 0.0,
             layer_between: None,
+            layer_curve: Vec::new(),
             top_rings: false,
             bottom_rings: false,
             fuzzy_holes: false,

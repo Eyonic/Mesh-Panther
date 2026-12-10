@@ -288,6 +288,19 @@ pub fn heights_of(placed: &[Triangle], s: &Settings) -> Vec<(f64, f64)> {
             h = if level < 1e-6 { thick } else { (s.layer * 0.5 / level).clamp(thin, thick) };
             h = (h * 100.0).round() / 100.0;
         }
+        // (A curve of heights set by hand.)
+        if let (Some(first), Some(last)) = (s.layer_curve.first(), s.layer_curve.last()) {
+            let asked = if from <= first.0 {
+                first.1
+            } else if from >= last.0 {
+                last.1
+            } else {
+                s.layer_curve.windows(2).find(|pair| from >= pair[0].0 && from < pair[1].0).map_or(last.1, |pair| pair[0].1 + (pair[1].1 - pair[0].1) * (from - pair[0].0) / (pair[1].0 - pair[0].0).max(1e-9))
+            };
+            if asked > 0.0 {
+                h = ((asked * 100.0).round() / 100.0).clamp(0.04, (s.nozzle_hole * 0.8).max(0.04));
+            }
+        }
         // (A height asked for by hand, between two levels.)
         if let Some(([low, high], asked)) = s.layer_between {
             if from >= low - 1e-6 && from < high - 1e-6 {

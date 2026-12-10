@@ -166,6 +166,11 @@ pub struct SliceSettings {
     pub corner_rest: f32,
     /// Its own slicer makes the part differently between two heights:
     /// from, to (mm above the bed), infill in percent, walls.
+    /// Layer heights set by hand: up to six points of (height above the
+    /// bed, layer height there), the first `curve_points` of them.
+    pub curve: bool,
+    pub curve_points: u8,
+    pub curve_at: [(f32, f32); 6],
     pub band: bool,
     pub band_from: f32,
     pub band_to: f32,
@@ -268,6 +273,9 @@ impl Default for SliceSettings {
             travel_accel: 0.0,
             corner_outer: 0.0,
             corner_rest: 0.0,
+            curve: false,
+            curve_points: 0,
+            curve_at: [(0.0, 0.2); 6],
             band: false,
             band_from: 0.0,
             band_to: 5.0,
@@ -507,6 +515,9 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         travel_accel: 0.0,
         corner_outer: 0.0,
         corner_rest: 0.0,
+        curve: false,
+        curve_points: 0,
+        curve_at: [(0.0, 0.2); 6],
         band: false,
         band_from: 0.0,
         band_to: 5.0,
@@ -725,6 +736,85 @@ impl SliceSettings {
 /// A number of a profile, or what is usual.
 fn number_of(ini: &str, key: &str, usual: f32) -> f32 {
     profile_value(ini, key).and_then(first_number).unwrap_or(usual)
+}
+
+/// The graph of layer heights set by hand: the height in the part from
+/// left (the bed) to right (the top), the layer height upward. Points
+/// are dragged; a double click beside them adds one; the rows under it
+/// take numbers and remove points.
+fn layer_curve(ui: &mut egui::Ui, s: &mut SliceSettings, tall: f32) {
+    const THICK: [f32; 2] = [0.04, 0.32];
+    let count = (s.curve_points as usize).min(6);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width().min(320.0), 96.0), egui::Sense::click_and_drag());
+    let inner = rect.shrink2(egui::vec2(10.0, 10.0));
+    let to_screen = |p: (f32, f32)| egui::pos2(inner.left() + (p.0 / tall).clamp(0.0, 1.0) * inner.width(), inner.bottom() - ((p.1 - THICK[0]) / (THICK[1] - THICK[0])).clamp(0.0, 1.0) * inner.height());
+    let from_screen = |at: egui::Pos2| -> (f32, f32) {
+        let z = ((at.x - inner.left()) / inner.width()).clamp(0.0, 1.0) * tall;
+        let h = THICK[0] + ((inner.bottom() - at.y) / inner.height()).clamp(0.0, 1.0) * (THICK[1] - THICK[0]);
+        ((z * 10.0).round() / 10.0, (h * 100.0).round() / 100.0)
+    };
+    // (Which point is in the hand: kept from the press to the release.)
+    let held_id = response.id.with("held");
+    if response.drag_started() {
+        let near = response.interact_pointer_pos().and_then(|at| (0..count).map(|n| (n, to_screen(s.curve_at[n]).distance(at))).filter(|(_, d)| *d < 14.0).min_by(|a, b| a.1.total_cmp(&b.1)));
+        ui.data_mut(|d| d.insert_temp(held_id, near.map_or(usize::MAX, |(n, _)| n)));
+    }
+    if response.dragged() {
+        let held = ui.data(|d| d.get_temp::<usize>(held_id)).unwrap_or(usize::MAX);
+        if let (true, Some(at)) = (held < count, response.interact_pointer_pos()) {
+            s.curve_at[held] = from_screen(at);
+        }
+    }
+    if response.double_clicked() && count < 6 {
+        if let Some(at) = response.interact_pointer_pos() {
+            s.curve_at[count] = from_screen(at);
+            s.curve_points = count as u8 + 1;
+        }
+    }
+    let count = (s.curve_points as usize).min(6);
+    // (The rows from the bed up, once no point is in the hand.)
+    if !response.dragged() {
+        s.curve_at[..count].sort_by(|a, b| a.0.total_cmp(&b.0));
+    }
+    let painter = ui.painter_at(rect);
+    let visuals = ui.visuals().clone();
+    painter.rect_filled(rect, 4.0, visuals.extreme_bg_color);
+    // (The usual layer height, as a thin line to measure against.)
+    let usual = to_screen((0.0, s.layer)).y;
+    painter.line_segment([egui::pos2(inner.left(), usual), egui::pos2(inner.right(), usual)], egui::Stroke::new(1.0, visuals.weak_text_color()));
+    let mut points: Vec<(f32, f32)> = s.curve_at[..count].to_vec();
+    points.sort_by(|a, b| a.0.total_cmp(&b.0));
+    if let (Some(first), Some(last)) = (points.first().copied(), points.last().copied()) {
+        let line: Vec<egui::Pos2> = std::iter::once((0.0, first.1)).chain(points.iter().copied()).chain(std::iter::once((tall, last.1))).map(to_screen).collect();
+        painter.add(egui::Shape::line(line, egui::Stroke::new(2.0, visuals.selection.bg_fill)));
+    }
+    for p in &points {
+        painter.circle_filled(to_screen(*p), 5.0, visuals.strong_text_color());
+    }
+    painter.text(inner.left_bottom(), egui::Align2::LEFT_BOTTOM, "bed", egui::FontId::proportional(10.0), visuals.weak_text_color());
+    painter.text(inner.right_bottom(), egui::Align2::RIGHT_BOTTOM, "top", egui::FontId::proportional(10.0), visuals.weak_text_color());
+    painter.text(inner.left_top(), egui::Align2::LEFT_TOP, "thick layers", egui::FontId::proportional(10.0), visuals.weak_text_color());
+    response.on_hover_text("Left is the bed, right the top of the part; higher is thicker layers. Drag a point, or double-click beside them for one more (six at most). The thin line is the usual layer height.");
+    let mut gone = None;
+    for n in 0..count {
+        ui.horizontal(|ui| {
+            ui.label("at");
+            ui.add(egui::DragValue::new(&mut s.curve_at[n].0).speed(0.2).range(0.0..=tall).suffix(" mm"));
+            ui.label("layers of");
+            ui.add(egui::DragValue::new(&mut s.curve_at[n].1).speed(0.01).range(THICK[0]..=THICK[1]).suffix(" mm"));
+            if count > 1 && ui.small_button("×").on_hover_text("Take this point away").clicked() {
+                gone = Some(n);
+            }
+        });
+    }
+    if let Some(n) = gone {
+        s.curve_at.copy_within(n + 1..count, n);
+        s.curve_points = count as u8 - 1;
+    }
+    if count < 6 && ui.small_button("One more point").clicked() {
+        s.curve_at[count] = (tall / 2.0, s.layer);
+        s.curve_points = count as u8 + 1;
+    }
 }
 
 /// The same from triangles; with `tune`, as a tuning print: hollow, and
@@ -1068,6 +1158,13 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         contour_tops: s.contour_tops,
         infill_combine: s.infill_combine,
         curl_slow: s.curl_slow,
+        layer_curve: if s.curve {
+            let mut points: Vec<(f64, f64)> = s.curve_at[..(s.curve_points as usize).min(6)].iter().filter(|p| p.1 > 0.0).map(|p| (p.0 as f64, p.1 as f64)).collect();
+            points.sort_by(|a, b| a.0.total_cmp(&b.0));
+            points
+        } else {
+            Vec::new()
+        },
         layer_between: (s.band && s.band_to > s.band_from && s.band_layer > 0.0).then(|| ([s.band_from as f64, s.band_to as f64], s.band_layer as f64)),
         seam_tuck: s.seam_tuck,
         slow_layers: if s.slow_layers > 0 { s.slow_layers as usize } else { number("slow_down_layers", 0.0).clamp(0.0, 50.0) as usize },
@@ -1334,6 +1431,16 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "infill-first" => s.infill_first = true,
             "even-walls" => s.even_walls = true,
             "tuck-seam" => s.seam_tuck = true,
+            _ if word.starts_with("curve@") => {
+                // curve@HEIGHT:LAYER,HEIGHT:LAYER..., like curve@0:0.2,10:0.1,20:0.28
+                let bad = || format!("{word}: wanted like curve@0:0.2,10:0.1,20:0.28 (at most six points of height:layer)");
+                let points: Vec<(f32, f32)> = word[6..].split(',').map(|p| p.split_once(':').and_then(|(at, h)| Some((at.parse().ok()?, h.parse().ok()?)))).collect::<Option<_>>().ok_or_else(bad)?;
+                if points.is_empty() || points.len() > 6 {
+                    return Err(bad());
+                }
+                (s.curve, s.curve_points) = (true, points.len() as u8);
+                s.curve_at[..points.len()].copy_from_slice(&points);
+            }
             _ if word.starts_with("band@") => {
                 // band@FROM-TO:INFILL[:WALLS[:LAYER]], like band@4-8:80:4:0.1
                 let bad = || format!("{word}: wanted like band@4-8:80 (from 4 to 8 mm, 80 % infill)");
@@ -1993,7 +2100,7 @@ pub fn settings_ui(
             if s.all_settings || shown {
                 ui.horizontal(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut sought).hint_text("🔍 Find a setting").desired_width(170.0));
-                    if !sought.is_empty() && ui.small_button("✕").on_hover_text("Stop looking").clicked() {
+                    if !sought.is_empty() && ui.small_button("×").on_hover_text("Stop looking").clicked() {
                         sought.clear();
                     }
                 });
@@ -2188,7 +2295,7 @@ pub fn settings_ui(
                     .on_hover_text("The way the lines of the fill and of the closed layers run, one layer after the other. More ways make the part about as strong whichever way it is pulled.");
             });
         });
-        egui::CollapsingHeader::new("How it looks").default_open(shown).open(found("How it looks", "pause stop wait colour color change filament m600 height insert nut magnet contouring nonplanar non-planar slope slopes steps follow seam scarf slanted back front random nearest aligned one wall top ironing iron smooth fuzzy rough skin fine adaptive layers variable layer height sandwich inner outer order travel inside avoid crossing vase spiral extrusion rate smoothing pressure small area flow compensation tidy corners steps overhang")).show(ui, |ui| {
+        egui::CollapsingHeader::new("How it looks").default_open(shown).open(found("How it looks", "variable layer heights by hand curve thick thin pause stop wait colour color change filament m600 height insert nut magnet contouring nonplanar non-planar slope slopes steps follow seam scarf slanted back front random nearest aligned one wall top ironing iron smooth fuzzy rough skin fine adaptive layers variable layer height sandwich inner outer order travel inside avoid crossing vase spiral extrusion rate smoothing pressure small area flow compensation tidy corners steps overhang")).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label("Seam");
                 const SEAMS: [&str; 7] = ["As my printer settings say", "At the back", "At the front", "On the left", "On the right", "The nearest corner", "Scattered"];
@@ -2313,6 +2420,19 @@ pub fn settings_ui(
             ui.checkbox(&mut s.fine, "Finer layers on slopes").on_hover_text(
                 "Where the outside of the part slopes or curves, the layers are made thinner so the steps show less. Straight walls keep the usual layer height.",
             );
+            if ui
+                .checkbox(&mut s.curve, "Layer heights by hand")
+                .on_hover_text("Say yourself how thick the layers are at which height: thin where the part must look good, thick where it does not show, changing evenly in between. Drag the points in the graph, or type the numbers under it. (Variable layer height.)")
+                .changed()
+                && s.curve
+                && s.curve_points == 0
+            {
+                // (To begin with: as it is, at the bed and at the top.)
+                (s.curve_points, s.curve_at[0], s.curve_at[1]) = (2, (0.0, s.layer), (size[2].max(1.0), s.layer));
+            }
+            if s.curve {
+                layer_curve(ui, s, size[2].max(1.0));
+            }
             ui.checkbox(&mut s.inside_travel, "Travel inside the part").on_hover_text(
                 "Where going straight to the next line would leave the part and come back in, the nozzle goes along the inside of the wall. Fewer threads and scars across the outside; a little more moving about.",
             );
