@@ -1438,6 +1438,29 @@ pub fn settings_ui(
     if s.own {
         // What matters most for this part: one click sets the handful of
         // settings that go with it; everything can still be changed below.
+        // A word typed here opens the groups it is in; the trade's own
+        // words (scarf, ironing, brim) are known too.
+        static SOUGHT: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+        let sought = {
+            let mut sought = SOUGHT.lock().map(|s| s.clone()).unwrap_or_default();
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut sought).hint_text("🔍 Find a setting").desired_width(170.0));
+                if !sought.is_empty() && ui.small_button("✕").on_hover_text("Stop looking").clicked() {
+                    sought.clear();
+                }
+            });
+            if let Ok(mut kept) = SOUGHT.lock() {
+                kept.clone_from(&sought);
+            }
+            sought.trim().to_lowercase()
+        };
+        let found = |name: &str, words: &str| -> Option<bool> {
+            if sought.len() < 2 {
+                return None;
+            }
+            let hit = sought.split_whitespace().all(|word| name.to_lowercase().contains(word) || words.split(' ').any(|known| known.starts_with(word)));
+            Some(hit)
+        };
         ui.horizontal_wrapped(|ui| {
             ui.label("Make it");
             for (n, (name, hover)) in [
@@ -1489,7 +1512,7 @@ pub fn settings_ui(
                 });
             }
         }
-        egui::CollapsingHeader::new("Walls and speed").default_open(shown).show(ui, |ui| {
+        egui::CollapsingHeader::new("Walls and speed").default_open(shown).open(found("Walls and speed", "walls perimeters shells closed layers top bottom solid speed faster slower percent thickness")).show(ui, |ui| {
             // (A number, or "as my printer": the box ticked means your own.)
             let own_number = |ui: &mut egui::Ui, label: &str, value: &mut i16, usual: i16, lowest: i16, hover: &str| {
                 ui.horizontal(|ui| {
@@ -1516,7 +1539,7 @@ pub fn settings_ui(
                 );
             });
         });
-        egui::CollapsingHeader::new("Inside the part").default_open(shown).show(ui, |ui| {
+        egui::CollapsingHeader::new("Inside the part").default_open(shown).open(found("Inside the part", "infill fill density pattern shape lines grid squares triangles gyroid cubic cubes honeycomb concentric rings adaptive lightning vault roof ways angle rotation light sparse")).show(ui, |ui| {
             const NAMES: [&str; 7] = ["Lines", "Squares", "Triangles", "Gyroid waves", "Cubes", "Honeycomb", "Rings"];
             ui.horizontal(|ui| {
                 ui.label("Infill shape");
@@ -1557,7 +1580,7 @@ pub fn settings_ui(
                     .on_hover_text("The way the lines of the fill and of the closed layers run, one layer after the other. More ways make the part about as strong whichever way it is pulled.");
             });
         });
-        egui::CollapsingHeader::new("How it looks").default_open(shown).show(ui, |ui| {
+        egui::CollapsingHeader::new("How it looks").default_open(shown).open(found("How it looks", "seam scarf slanted back front random nearest aligned one wall top ironing iron smooth fuzzy rough skin fine adaptive layers variable layer height sandwich inner outer order travel inside avoid crossing vase spiral extrusion rate smoothing pressure small area flow compensation tidy corners steps overhang")).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label("Seam");
                 const SEAMS: [&str; 7] = ["As my printer settings say", "At the back", "At the front", "On the left", "On the right", "The nearest corner", "Scattered"];
@@ -1602,7 +1625,7 @@ pub fn settings_ui(
                 "After the closed bottom the part is one single wall that climbs round and round without stopping: no seam, no top, nothing inside. For vases, lampshades and pots; only the outside of the part counts.",
             );
         });
-        egui::CollapsingHeader::new("How it fits").default_open(shown).show(ui, |ui| {
+        egui::CollapsingHeader::new("How it fits").default_open(shown).open(found("How it fits", "holes hole wider compensation xy size polyholes precise wall exact outside tolerance fit true to size")).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label("Holes wider by");
                 ui.add(egui::DragValue::new(&mut s.hole_grow).speed(0.005).range(0.0..=1.0).suffix(" mm")).on_hover_text(
@@ -1616,7 +1639,7 @@ pub fn settings_ui(
                 "A round hole that stands upright is printed with a few flat sides that just clear the circle (a polyhole). The nozzle cuts the corners of a round hole, which leaves it too small; flat sides come out as drawn, so a shaft or a screw of that size goes in.",
             );
         });
-        egui::CollapsingHeader::new("Paint on the part").default_open(shown).show(ui, |ui| {
+        egui::CollapsingHeader::new("Paint on the part").default_open(shown).open(found("Paint on the part", "paint brush stronger modifier seam painting support blocker enforcer supports here no supports patch")).show(ui, |ui| {
             let Ok(mut patch) = PATCH.lock() else {
                 return;
             };
@@ -1686,7 +1709,7 @@ pub fn settings_ui(
                 }
             });
         });
-        egui::CollapsingHeader::new("On the bed").default_open(shown).show(ui, |ui| {
+        egui::CollapsingHeader::new("On the bed").default_open(shown).open(found("On the bed", "size scale bigger smaller turn rotate mirror side lay flat face down copies count brim ears mouse pads raft cut pins plate parts arrange sequential one by one after the other best side orient")).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label("Size");
                 ui.add(egui::DragValue::new(&mut s.size).speed(0.5).range(1.0..=10000.0).suffix(" %")).on_hover_text("The whole part bigger or smaller: 200 % is twice as long, wide and high.");
@@ -1796,7 +1819,7 @@ pub fn settings_ui(
             );
         });
         if s.supports {
-            egui::CollapsingHeader::new("Supports").default_open(shown).show(ui, |ui| {
+            egui::CollapsingHeader::new("Supports").default_open(shown).open(found("Supports", "supports support trees tree organic bed only buildplate angle flatter bridges free interface")).show(ui, |ui| {
                 ui.checkbox(&mut s.trees, "As trees").on_hover_text(
                     "A thin plate under what hangs, on trunks that lean together as they go down and keep off the part. Takes less plastic than a block under everything and touches the part in fewer places. New and not yet proven on a real print.",
                 );
