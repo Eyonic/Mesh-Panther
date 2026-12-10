@@ -152,6 +152,9 @@ pub struct Settings {
     /// The wall that shows stops this many mm short of its own beginning,
     /// so the two ends do not pile up into a bump (0: closes fully).
     pub seam_gap: f64,
+    /// The wall that shows also goes slower where the layer under it
+    /// hung out: such an edge curls up, and a fast nozzle knocks into it.
+    pub curl_slow: bool,
     pub iron: bool,
     /// Its lines this far apart, with this share of a line's plastic,
     /// at this speed (0: that of the wall that shows).
@@ -413,6 +416,7 @@ impl Default for Settings {
             nozzle_hole: 0.4,
             bridge_speed: 25.0,
             seam_gap: 0.0,
+            curl_slow: false,
             iron: false,
             iron_spacing: 0.1,
             iron_flow: 0.15,

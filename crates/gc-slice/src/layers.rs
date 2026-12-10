@@ -841,7 +841,12 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                                     let long = dist(p, q).max(1e-9);
                                     let (m, side) = ([(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0], [(q[1] - p[1]) / long * w * 0.2, (p[0] - q[0]) / long * w * 0.2]);
                                     let out = |at: P| u8::from(!fill::inside(below, at));
-                                    out(m) + out([m[0] + side[0], m[1] + side[1]]) + out([m[0] - side[0], m[1] - side[1]])
+                                    let hangs = out(m) + out([m[0] + side[0], m[1] + side[1]]) + out([m[0] - side[0], m[1] - side[1]]);
+                                    // (Over an edge that itself hung out: gently.)
+                                    if hangs == 0 && s.curl_slow && k == 0 && i > 1 && !fill::inside(&outlines[i - 2], [m[0] - side[0] * 2.0, m[1] - side[1] * 2.0]) && !fill::inside(&outlines[i - 2], [m[0] + side[0] * 2.0, m[1] + side[1] * 2.0]) {
+                                        return 2;
+                                    }
+                                    hangs
                                 })
                                 .collect();
                             if slow.iter().all(|&k| k == 0) {

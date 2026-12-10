@@ -1944,3 +1944,37 @@ fn stars_use_as_much_plastic_as_triangles_but_never_cross_three_at_a_place() {
     assert_eq!(crowded(&triangles), 3);
     assert_eq!(crowded(&stars), 2);
 }
+
+#[test]
+fn the_wall_above_an_edge_that_hung_out_can_go_slower_too() {
+    // A block with a wider block on it: the step hangs at 4 mm.
+    let mut part = block([0.0, 0.0, 0.0], [20.0, 20.0, 4.0]);
+    part.extend(block([0.0, 0.0, 4.0], [30.0, 20.0, 8.0]));
+    let slow_outer = |text: &str, layer: usize| -> f64 {
+        let (mut on, mut f, mut at, mut long) = (false, 0.0, [0.0f64; 2], 0.0);
+        for line in layer_of(text, layer).lines() {
+            if let Some(name) = line.strip_prefix(";TYPE:") {
+                on = name == "External perimeter" || name == "Overhang perimeter";
+            } else if let Some(v) = line.strip_prefix("G1 F") {
+                f = v.parse::<f64>().unwrap();
+            } else if line.starts_with("G1 X") {
+                let value = |c: char| line.split_whitespace().find_map(|w| w.strip_prefix(c)).and_then(|v| v.parse::<f64>().ok()).unwrap();
+                let to = [value('X'), value('Y')];
+                if on && line.contains(" E") && f < 1700.0 {
+                    long += (to[0] - at[0]).hypot(to[1] - at[1]);
+                }
+                at = to;
+            }
+        }
+        long
+    };
+    let plain = slice(&part, &Settings::default()).unwrap().gcode;
+    let minded = slice(&part, &Settings { curl_slow: true, ..Settings::default() }).unwrap().gcode;
+    // Layer 20 hangs (slow either way); layer 21 lies on it: slow only when asked.
+    assert!(slow_outer(&plain, 20) > 15.0, "{:?}", (18..24).map(|l| (slow_outer(&plain, l), slow_outer(&minded, l))).collect::<Vec<_>>());
+    assert!(slow_outer(&plain, 21) < 1.0, "{}", slow_outer(&plain, 21));
+    assert!(slow_outer(&minded, 21) > 15.0, "{}", slow_outer(&minded, 21));
+    // Two layers on, nothing is slowed any more.
+    assert!(slow_outer(&minded, 23) < 1.0);
+    assert_eq!(layer_of(&plain, 10), layer_of(&minded, 10));
+}

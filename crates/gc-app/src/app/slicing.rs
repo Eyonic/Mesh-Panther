@@ -112,6 +112,8 @@ pub struct SliceSettings {
     pub infill_combine: bool,
     /// Its own slicer leaves two layers of air over supports instead of one.
     pub support_loose: bool,
+    /// Its own slicer slows the wall above an edge that hung out.
+    pub curl_slow: bool,
     /// Its own slicer makes the part differently between two heights:
     /// from, to (mm above the bed), infill in percent, walls.
     pub band: bool,
@@ -188,6 +190,7 @@ impl Default for SliceSettings {
             contour_tops: false,
             infill_combine: false,
             support_loose: false,
+            curl_slow: false,
             band: false,
             band_from: 0.0,
             band_to: 5.0,
@@ -386,6 +389,7 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         contour_tops: false,
         infill_combine: false,
         support_loose: false,
+        curl_slow: false,
         band: false,
         band_from: 0.0,
         band_to: 5.0,
@@ -837,6 +841,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         small_flow: s.small_flow,
         contour_tops: s.contour_tops,
         infill_combine: s.infill_combine,
+        curl_slow: s.curl_slow,
         pauses: if s.pause_at > 0.0 { vec![(s.pause_at as f64, s.pause_change)] } else { Vec::new() },
         precise_wall: s.precise_wall,
         pin_holes: if s.cut_pins && s.cut_at > 0.0 { if s.cut_upper { 2 } else { 1 } } else { 0 },
@@ -1031,6 +1036,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "follow-shape" => s.contour_tops = true,
             "thick-infill" => s.infill_combine = true,
             "loose-supports" => s.support_loose = true,
+            "mind-curl" => s.curl_slow = true,
             _ if word.starts_with("band@") => {
                 // band@FROM-TO:INFILL[:WALLS], like band@4-8:80:4
                 let bad = || format!("{word}: wanted like band@4-8:80 (from 4 to 8 mm, 80 % infill)");
@@ -1785,6 +1791,9 @@ pub fn settings_ui(
             );
             ui.checkbox(&mut s.one_top_wall, "One wall on top").on_hover_text(
                 "Where a layer is the top of the part, only the outer wall is printed and the lines of the top run right up to it. The top then shows no rings of inner walls, and lettering and logos on it come out cleaner.",
+            );
+            ui.checkbox(&mut s.curl_slow, "Slower over edges that curl up").on_hover_text(
+                "An edge that hangs out tends to curl upward as it cools. The wall of the next layer, right above it, is then printed slower too, so the nozzle does not knock into the curled edge. (Slow down for curled perimeters.)",
             );
             ui.checkbox(&mut s.gentle_flow, "Slow down and speed up in steps").on_hover_text(
                 "Where a wall slows for an overhang and speeds up again after it, it does so over a few short steps instead of all at once. The pressure in the nozzle cannot change at once, and without this it leaves a thicker or thinner spot on the wall. (Extrusion rate smoothing.)",
