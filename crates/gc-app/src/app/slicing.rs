@@ -110,6 +110,8 @@ pub struct SliceSettings {
     pub contour_tops: bool,
     /// Its own slicer lays the infill every other layer, twice as thick.
     pub infill_combine: bool,
+    /// Its own slicer leaves two layers of air over supports instead of one.
+    pub support_loose: bool,
     /// Its own slicer stops the print at this height in mm (0: never),
     /// for another filament or just to wait.
     pub pause_at: f32,
@@ -178,6 +180,7 @@ impl Default for SliceSettings {
             gentle_flow: false,
             contour_tops: false,
             infill_combine: false,
+            support_loose: false,
             pause_at: 0.0,
             pause_change: true,
             all_settings: false,
@@ -369,6 +372,7 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         gentle_flow: false,
         contour_tops: false,
         infill_combine: false,
+        support_loose: false,
         pause_at: 0.0,
         pause_change: true,
         all_settings: false,
@@ -843,6 +847,11 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
             _ => base.support_angle,
         },
         support_spacing: number("support_material_spacing", base.support_spacing).clamp(0.2, 10.0),
+        support_air: if s.support_loose {
+            2
+        } else {
+            (number("support_material_contact_distance", 0.2) / (s.layer as f64).max(0.05)).round().clamp(1.0, 3.0) as usize
+        },
         support_roof_spacing: number("support_material_interface_spacing", base.support_roof_spacing).clamp(0.0, 5.0),
         support_roof_layers: number("support_material_interface_layers", base.support_roof_layers as f64).clamp(0.0, 10.0) as usize,
         raft_layers: if s.raft { number("raft_layers", 0.0).clamp(0.0, 20.0).max(3.0) as usize } else { 0 },
@@ -860,6 +869,9 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         travel_speed: number("travel_speed", base.travel_speed).clamp(10.0, 1000.0),
         retract: number("retract_length", base.retract).clamp(0.0, 10.0),
         retract_speed: number("retract_speed", base.retract_speed).clamp(5.0, 200.0),
+        retract_least: number("retract_before_travel", 2.0).clamp(0.0, 50.0),
+        retract_back_speed: number("deretract_speed", 0.0).clamp(0.0, 200.0),
+        retract_extra: number("retract_restart_extra", 0.0).clamp(-1.0, 2.0),
         flow: number("extrusion_multiplier", 1.0).clamp(0.5, 1.5),
         centre: [centre[0] as f64, centre[1] as f64],
         picture: true,
@@ -979,6 +991,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "gentle-flow" => s.gentle_flow = true,
             "follow-shape" => s.contour_tops = true,
             "thick-infill" => s.infill_combine = true,
+            "loose-supports" => s.support_loose = true,
             _ if word.starts_with("change@") || word.starts_with("pause@") => {
                 let (kind, at) = word.split_once('@').unwrap();
                 s.pause_at = at.parse().map_err(|_| format!("{word}: a height in mm is wanted, like change@12.4"))?;
@@ -1983,9 +1996,12 @@ pub fn settings_ui(
             );
         });
         if s.supports {
-            egui::CollapsingHeader::new("Supports").default_open(shown).open(found("Supports", "supports support trees tree organic bed only buildplate angle flatter bridges free interface")).show(ui, |ui| {
+            egui::CollapsingHeader::new("Supports").default_open(shown).open(found("Supports", "come off easier loose remove z distance contact gap air supports support trees tree organic bed only buildplate angle flatter bridges free interface")).show(ui, |ui| {
                 ui.checkbox(&mut s.trees, "As trees").on_hover_text(
                     "A thin plate under what hangs, on trunks that lean together as they go down and keep off the part. Takes less plastic than a block under everything and touches the part in fewer places. New and not yet proven on a real print.",
+                );
+                ui.checkbox(&mut s.support_loose, "Come off easier").on_hover_text(
+                    "Two layers of air between a support and what it carries, instead of one. The support breaks away with less force and leaves fewer marks, but the underside it carried sags a little more and looks rougher. (Top Z distance.)",
                 );
                 ui.checkbox(&mut s.support_from_bed, "Only standing on the bed").on_hover_text(
                     "No supports that would stand on the part itself: those leave marks where they stood. What hangs over another piece of the part is then printed without.",

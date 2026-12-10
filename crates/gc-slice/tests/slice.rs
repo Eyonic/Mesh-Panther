@@ -1790,3 +1790,45 @@ fn the_fan_blows_harder_on_a_bridge_and_goes_back_after() {
     assert!(!on_bridge.is_empty() && on_bridge.iter().all(|f| *f == 255.0), "{on_bridge:?}");
     assert!(after.iter().any(|f| *f < 130.0));
 }
+
+#[test]
+fn more_air_over_supports_ends_them_a_layer_lower() {
+    // A table: a top on one leg, far too wide to bridge from one side.
+    let mut part = block([0.0; 3], [6.0, 30.0, 8.0]);
+    part.extend(block([0.0, 0.0, 8.0], [40.0, 30.0, 10.0]));
+    let highest = |air: usize| -> f64 {
+        let text = slice(&part, &Settings { supports: true, support_air: air, ..Settings::default() }).unwrap().gcode;
+        let (mut z, mut top, mut on) = (0.0, 0.0f64, false);
+        for line in text.lines() {
+            if let Some(v) = line.strip_prefix(";Z:") {
+                z = v.parse().unwrap();
+            } else if let Some(name) = line.strip_prefix(";TYPE:") {
+                on = name.starts_with("Support material");
+            } else if on && line.starts_with("G1 X") && line.contains(" E") {
+                top = top.max(z);
+            }
+        }
+        top
+    };
+    let (one, two) = (highest(1), highest(2));
+    assert!(one > 7.0 && one < 8.0 - 0.1, "{one}");
+    assert!((one - two - 0.2).abs() < 0.021, "{one} {two}");
+}
+
+#[test]
+fn short_hops_are_made_without_pulling_back_up_to_the_length_asked() {
+    // Two posts 6 mm apart: a hop of 6 mm on every layer.
+    let mut part = block([0.0; 3], [8.0, 8.0, 3.0]);
+    part.extend(block([14.0, 0.0, 0.0], [22.0, 8.0, 3.0]));
+    let pulls = |least: f64, back: f64| {
+        let text = slice(&part, &Settings { skirt: false, retract_least: least, retract_back_speed: back, ..Settings::default() }).unwrap().gcode;
+        let layer = layer_of(&text, 8);
+        (layer.lines().filter(|l| l.starts_with("G1 E-")).count(), layer.lines().filter(|l| l.starts_with("G1 E") && !l.starts_with("G1 E-") && l.ends_with("F1200")).count())
+    };
+    let (usual, _) = pulls(2.0, 0.0);
+    let (few, _) = pulls(30.0, 0.0);
+    assert!(usual >= 1 && few < usual, "{usual} {few}");
+    // Pushed back at its own speed when one is given.
+    let (_, slow_back) = pulls(2.0, 20.0);
+    assert!(slow_back >= 1);
+}

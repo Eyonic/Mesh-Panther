@@ -136,6 +136,9 @@ pub struct Settings {
     pub support_roof_layers: usize,
     /// How far supports stay from the side of the part, in mm.
     pub support_gap: f64,
+    /// How many layers of air lie between a support and what it carries
+    /// (1 holds the underside best, 2 or 3 comes off easier).
+    pub support_air: usize,
     /// A raft: this many throwaway layers under the part (0: none).
     pub raft_layers: usize,
     /// The hole of the nozzle in mm.
@@ -178,6 +181,12 @@ pub struct Settings {
     /// Retraction in mm and mm/s.
     pub retract: f64,
     pub retract_speed: f64,
+    /// A hop shorter than this many mm is made without pulling back.
+    pub retract_least: f64,
+    /// How fast the plastic is pushed back after a hop (0: as fast as
+    /// it was pulled), and how many mm more than was pulled.
+    pub retract_back_speed: f64,
+    pub retract_extra: f64,
     /// While the plastic is pulled back the nozzle goes back over the
     /// line it just printed, so the last drop is wiped off there and not
     /// left as a blob.
@@ -385,6 +394,7 @@ impl Default for Settings {
             support_roof_spacing: 0.2,
             support_roof_layers: 2,
             support_gap: 0.5,
+            support_air: 1,
             raft_layers: 0,
             nozzle_hole: 0.4,
             bridge_speed: 25.0,
@@ -406,6 +416,9 @@ impl Default for Settings {
             most_flow: 0.0,
             retract: 5.0,
             retract_speed: 60.0,
+            retract_least: 2.0,
+            retract_back_speed: 0.0,
+            retract_extra: 0.0,
             wipe: false,
             nozzle: 210.0,
             bed: 60.0,

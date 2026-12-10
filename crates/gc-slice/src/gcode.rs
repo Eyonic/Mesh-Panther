@@ -389,7 +389,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                     && kind_now == Some(Kind::Infill)
                     && gap < 40.0
                     && at.is_some_and(|here| stays_in(&layer.rooms, here, points[0]));
-                if gap > 2.0 && !pulled_back && retract > 0.0 && !within {
+                if gap > s.retract_least && !pulled_back && retract > 0.0 && !within {
                     // (Wiping: back over the line just printed for as long
                     // as pulling back takes.)
                     let mut left = retract;
@@ -466,8 +466,9 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                 }
             }
             if pulled_back {
-                let _ = writeln!(g, "G1 E{:.3} F{:.0}", retract, s.retract_speed * 60.0);
-                moves.push(Move::still(retract / s.retract_speed.max(1.0)));
+                let back = if s.retract_back_speed > 0.0 { s.retract_back_speed } else { s.retract_speed };
+                let _ = writeln!(g, "G1 E{:.3} F{:.0}", retract + s.retract_extra, back * 60.0);
+                moves.push(Move::still(retract / back.max(1.0)));
                 pulled_back = false;
             }
             if kind_now != Some(kind) {

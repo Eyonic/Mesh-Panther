@@ -538,18 +538,21 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
     if s.supports || held_up {
         let mut carried = Shapes::new();
         let mut hang_at: Vec<Shapes> = vec![Shapes::new(); n];
-        for i in (0..n.saturating_sub(2)).rev() {
+        let air = s.support_air.clamp(1, 3);
+        for i in (0..n.saturating_sub(1 + air)).rev() {
+            // (The layer that is carried, with the air between.)
+            let top = i + 1 + air;
             // What sticks out further over the layer below than the slope
             // that still prints by itself.
-            let reach = heights[i + 2].1 / s.support_angle.clamp(5.0, 85.0).to_radians().tan();
-            let hangs = if s.supports { opened(&without(&outlines[i + 2], &grown(&outlines[i + 1], reach)), 0.04) } else { Shapes::new() };
+            let reach = heights[top].1 / s.support_angle.clamp(5.0, 85.0).to_radians().tan();
+            let hangs = if s.supports { opened(&without(&outlines[top], &grown(&outlines[top - 1], reach)), 0.04) } else { Shapes::new() };
             // (What can be laid as a bridge from one side to the other
             // needs nothing under it, up to a span.)
             let hangs: Shapes = hangs
                 .into_iter()
                 .filter(|piece| {
-                    let piece = both(&grown(&vec![piece.clone()], w * 3.0), &outlines[i + 2]);
-                    let (held, longest) = bridged(&piece, &outlines[i + 1]);
+                    let piece = both(&grown(&vec![piece.clone()], w * 3.0), &outlines[top]);
+                    let (held, longest) = bridged(&piece, &outlines[top - 1]);
                     !(held >= 0.85 && longest <= s.bridge_span)
                 })
                 .collect();
@@ -558,20 +561,22 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             // (Where supports were asked for by hand: under all that does
             // not rest on the layer below; where they were forbidden: none.)
             let hangs = if held_up {
-                let there = in_spots(heights[i + 2].0, &|spot| spot.supports == Some(true));
-                either(&hangs, &opened(&both(&without(&outlines[i + 2], &grown(&outlines[i + 1], w * 0.25)), &there), 0.04))
+                let there = in_spots(heights[top].0, &|spot| spot.supports == Some(true));
+                either(&hangs, &opened(&both(&without(&outlines[top], &grown(&outlines[top - 1], w * 0.25)), &there), 0.04))
             } else {
                 hangs
             };
             let hangs = if area(&hangs) > 1.0 { grown(&grown(&grown(&hangs, 1.5), 2.0), -2.0) } else { Shapes::new() };
-            let hangs = if kept_free && !hangs.is_empty() { without(&hangs, &in_spots(heights[i + 2].0, &|spot| spot.supports == Some(false))) } else { hangs };
+            let hangs = if kept_free && !hangs.is_empty() { without(&hangs, &in_spots(heights[top].0, &|spot| spot.supports == Some(false))) } else { hangs };
             if s.tree_supports {
                 hang_at[i] = hangs;
                 continue;
             }
             carried = without(&either(&carried, &hangs), &grown(&outlines[i], s.support_gap + w / 2.0));
             // (And a layer of air under the part right above.)
-            carried = without(&carried, &grown(&outlines[i + 1], s.support_gap * 0.5));
+            for above in i + 1..top {
+                carried = without(&carried, &grown(&outlines[above], s.support_gap * 0.5));
+            }
             carried = opened(&carried, w);
             supports[i] = carried.clone();
         }
