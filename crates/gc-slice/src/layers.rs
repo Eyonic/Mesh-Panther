@@ -372,11 +372,27 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
     // press into each other and leave no gaps.
     let room_of = |h: f64| w - h * (1.0 - std::f64::consts::FRAC_PI_4);
     // The room inside the walls, with the infill a quarter line into them.
-    let inner: Vec<Shapes> = outlines
+    let mut inner: Vec<Shapes> = outlines
         .iter()
         .zip(&heights)
         .map(|(o, (_, h))| grown(o, -(w / 2.0 + (s.walls as f64 - 0.25) * room_of(*h))))
         .collect();
+    // One wall on top: where nothing lies over a layer (a real patch of
+    // it, not the rim of a slope), the room reaches to the outer wall.
+    let mut bare: Vec<Shapes> = vec![Shapes::new(); outlines.len()];
+    if s.one_top_wall && s.walls > 1 && s.top > 0 && !s.vase {
+        for i in 0..outlines.len() {
+            let top = match outlines.get(i + 1) {
+                Some(above) => opened(&without(&outlines[i], above), w * 2.5),
+                None => outlines[i].clone(),
+            };
+            let top = both(&top, &grown(&outlines[i], -(w / 2.0 + 0.75 * room_of(heights[i].1))));
+            if area(&top) > w * w * 20.0 {
+                inner[i] = either(&inner[i], &top);
+                bare[i] = top;
+            }
+        }
+    }
     // What of a layer counts as lying over or under another: all but its
     // outermost lines. On a slope those step aside layer by layer, and the
     // skin of the part would be thin there without a closed ring inside.
@@ -619,6 +635,20 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                                 .collect();
                             if slow.iter().all(|&k| k == 0) {
                                 slow.clear();
+                            }
+                        }
+                        // (An inner wall stops where the top is bare.)
+                        if k > 0 && !bare[i].is_empty() {
+                            let mut round = contour.clone();
+                            round.push(contour[0]);
+                            let long: f64 = round.windows(2).map(|l| dist(l[0], l[1])).sum();
+                            let kept = fill::clipped(vec![round], &without(&grown(&outlines[i], 1.0), &bare[i]));
+                            let left: f64 = kept.iter().flat_map(|run| run.windows(2)).map(|l| dist(l[0], l[1])).sum();
+                            if left < long - 0.05 {
+                                for points in kept.into_iter().filter(|run| run.windows(2).map(|l| dist(l[0], l[1])).sum::<f64>() > w) {
+                                    mine.push(Path { kind, points, closed: false, slow: Vec::new(), width: 0.0 });
+                                }
+                                continue;
                             }
                         }
                         mine.push(Path { kind, points: contour, closed: true, slow, width: 0.0 });

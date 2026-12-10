@@ -187,6 +187,10 @@ pub struct Settings {
     /// much wider all round, in mm: printed holes come out a little
     /// small, and a screw or a shaft has to fit.
     pub hole_grow: f64,
+    /// Where a layer is the top of the part, only the wall that shows is
+    /// printed and the top's lines run right up to it: a top without the
+    /// rings of the inner walls in it.
+    pub one_top_wall: bool,
     /// Round holes that stand upright are printed as holes with a few
     /// flat sides that just clear the circle (polyholes): the nozzle cuts
     /// the corners of a round hole and leaves it too small, and does not
@@ -315,6 +319,7 @@ impl Default for Settings {
             vase: false,
             avoid_crossing: false,
             hole_grow: 0.0,
+            one_top_wall: false,
             polyholes: false,
             outer_first: false,
             sandwich: false,

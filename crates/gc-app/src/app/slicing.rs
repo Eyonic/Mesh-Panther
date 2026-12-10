@@ -57,6 +57,8 @@ pub struct SliceSettings {
     /// ways across each other, 1 three ways (0, 60, 120 degrees), 2 four
     /// ways (0, 45, 90, 135 degrees).
     pub fill_ways: u8,
+    /// Its own slicer prints only the outer wall where a layer is a top.
+    pub one_top_wall: bool,
     /// Its own slicer prints round holes with flat sides, true to size.
     pub polyholes: bool,
     /// Its own slicer puts round pads under sharp corners.
@@ -95,6 +97,7 @@ impl Default for SliceSettings {
             side_down: 0,
             mirror: false,
             fill_ways: 0,
+            one_top_wall: false,
             polyholes: false,
             ears: false,
             sandwich: false,
@@ -260,6 +263,7 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         side_down: 0,
         mirror: false,
         fill_ways: 0,
+        one_top_wall: matches!(profile_value(ini, "top_one_perimeter_type"), Some("top") | Some("topmost")),
         polyholes: false,
         ears: false,
         sandwich: false,
@@ -481,6 +485,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         skirt_layers: number("skirt_height", 1.0).clamp(1.0, 20.0) as usize,
         seam_nearest: profile_value(&ini, "seam_position") == Some("nearest"),
         seam_random: profile_value(&ini, "seam_position") == Some("random"),
+        one_top_wall: s.one_top_wall,
         xy_grow: number("xy_size_compensation", 0.0).clamp(-1.0, 1.0),
         fill_angle: number("fill_angle", 45.0),
         fill_angles: match s.fill_ways {
@@ -598,6 +603,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "vase" => s.vase = true,
             "ears" => s.ears = true,
             "polyholes" => s.polyholes = true,
+            "one-top-wall" => s.one_top_wall = true,
             "sandwich" => s.sandwich = true,
             "inside-travel" => s.inside_travel = true,
             "light-inside" => s.under_roofs = true,
@@ -620,7 +626,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             }
             other => match other.strip_suffix('%').and_then(|n| n.parse::<f32>().ok()) {
                 Some(infill) => s.infill = infill.clamp(0.0, 100.0),
-                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, vase, ears, polyholes, sandwich, inside-travel, light-inside, adaptive, slanted-seam, rough, three-ways, four-ways, mirror, on-front, on-back, on-left, on-right, upside-down, size150 (percent), turn90 (degrees), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
+                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, vase, ears, polyholes, one-top-wall, sandwich, inside-travel, light-inside, adaptive, slanted-seam, rough, three-ways, four-ways, mirror, on-front, on-back, on-left, on-right, upside-down, size150 (percent), turn90 (degrees), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
             },
         }
     }
@@ -1029,6 +1035,9 @@ pub fn settings_ui(
                 "Printed holes come out a little smaller than drawn. This makes every hole and opening inside the part that much wider all round, so a screw or a shaft fits. 0.1 mm is a usual value; a tuning print with a hole tells you yours.",
             );
         });
+        ui.checkbox(&mut s.one_top_wall, "One wall on top").on_hover_text(
+            "Where a layer is the top of the part, only the outer wall is printed and the lines of the top run right up to it. The top then shows no rings of inner walls, and lettering and logos on it come out cleaner.",
+        );
         ui.checkbox(&mut s.polyholes, "Round holes with flat sides, true to size").on_hover_text(
             "A round hole that stands upright is printed with a few flat sides that just clear the circle (a polyhole). The nozzle cuts the corners of a round hole, which leaves it too small; flat sides come out as drawn, so a shaft or a screw of that size goes in.",
         );

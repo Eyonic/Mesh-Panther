@@ -1218,3 +1218,28 @@ fn parts_side_by_side_are_each_named_for_the_printer_to_leave_one_out() {
     // One part alone is not named.
     assert!(!slice(&block([0.0; 3], [20.0, 20.0, 2.0]), &Settings { objects: vec![[-10.0, -10.0, 10.0, 10.0]], ..Settings::default() }).unwrap().gcode.contains("EXCLUDE_OBJECT"));
 }
+
+#[test]
+fn a_top_gets_only_the_wall_that_shows() {
+    // A step: 40 wide below, 20 wide above; the lower top is bare on one side.
+    let mut part = block([0.0; 3], [40.0, 20.0, 2.0]);
+    part.extend(block([0.0, 0.0, 2.0], [20.0, 20.0, 4.0]));
+    let base = Settings { skirt: false, ..Settings::default() };
+    let long = |lines: &[([f64; 2], [f64; 2])]| lines.iter().map(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1])).sum::<f64>();
+    let (all, one) = (slice(&part, &base).unwrap().gcode, slice(&part, &Settings { one_top_wall: true, ..base }).unwrap().gcode);
+    // The very top (20 by 20): the outer wall as it was, no inner walls
+    // at all, more top lines, and they reach to 0.7 from the edge.
+    let (was, now) = (layer_of(&all, 19), layer_of(&one, 19));
+    assert!((long(&printed(was, "External perimeter")) - long(&printed(now, "External perimeter"))).abs() < 0.01);
+    assert!(long(&printed(was, "Perimeter")) > 60.0 && long(&printed(now, "Perimeter")) < 0.01);
+    assert!(long(&printed(now, "Top solid infill")) > long(&printed(was, "Top solid infill")) * 1.1);
+    let reach = |text: &str| printed(text, "Top solid infill").iter().map(|(a, _)| a[0]).fold(f64::MAX, f64::min);
+    assert!(reach(now) < reach(was) - 0.3 && reach(now) > 90.0 + 0.4, "{} {}", reach(now), reach(was));
+    // The step (layer 9): inner walls only where the upper part stands
+    // on it; under the bare half none.
+    let inner = printed(layer_of(&one, 9), "Perimeter");
+    assert!(long(&inner) > 30.0);
+    assert!(inner.iter().all(|(a, b)| a[0] < 111.0 && b[0] < 111.0), "{inner:?}");
+    // A layer with nothing bare is the same with and without.
+    assert_eq!(layer_of(&all, 5), layer_of(&one, 5));
+}
