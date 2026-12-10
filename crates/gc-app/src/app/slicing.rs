@@ -31,6 +31,9 @@ pub struct SliceSettings {
     pub best_side: bool,
     /// Its own slicer makes the supports as trees.
     pub trees: bool,
+    /// Its own slicer keeps all of the infill near every surface and
+    /// puts less deep inside.
+    pub adaptive: bool,
     /// Its own slicer puts less infill deep inside the part.
     pub under_roofs: bool,
     /// Its own slicer makes the seam a slanted overlap.
@@ -62,6 +65,7 @@ impl Default for SliceSettings {
             raft: false,
             best_side: false,
             trees: false,
+            adaptive: false,
             under_roofs: false,
             scarf: false,
             fuzzy: false,
@@ -218,6 +222,7 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         raft: false,
         best_side: false,
         trees: matches!(profile_value(ini, "support_material_style"), Some("organic") | Some("tree")),
+        adaptive: profile_value(ini, "fill_pattern") == Some("adaptivecubic"),
         under_roofs: matches!(profile_value(ini, "fill_pattern"), Some("supportcubic") | Some("lightning")),
         scarf: false,
         fuzzy: matches!(profile_value(ini, "fuzzy_skin"), Some("external") | Some("all")),
@@ -368,6 +373,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         set_accel: number("default_acceleration", 0.0) > 0.0,
         bridge_accel: number("bridge_acceleration", 0.0).clamp(0.0, 50000.0),
         infill_thins: s.under_roofs,
+        infill_adaptive: s.adaptive,
         scarf: s.scarf,
         hole_grow: s.hole_grow.clamp(0.0, 1.0) as f64,
         outer_first: profile_value(&ini, "external_perimeters_first") == Some("1"),
@@ -488,6 +494,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "vase" => s.vase = true,
             "inside-travel" => s.inside_travel = true,
             "light-inside" => s.under_roofs = true,
+            "adaptive" => s.adaptive = true,
             "slanted-seam" => s.scarf = true,
             "rough" => s.fuzzy = true,
             copies if copies.strip_prefix('x').is_some_and(|n| n.parse::<u32>().is_ok_and(|n| (1..=100).contains(&n))) => s.copies = copies[1..].parse().unwrap_or(1),
@@ -496,7 +503,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             }
             other => match other.strip_suffix('%').and_then(|n| n.parse::<f32>().ok()) {
                 Some(infill) => s.infill = infill.clamp(0.0, 100.0),
-                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, vase, inside-travel, light-inside, slanted-seam, rough, x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
+                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, vase, inside-travel, light-inside, adaptive, slanted-seam, rough, x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
             },
         }
     }
@@ -735,9 +742,23 @@ pub fn settings_ui(
                 }
             });
         });
-        ui.checkbox(&mut s.under_roofs, "Less infill deep inside").on_hover_text(
-            "All of the infill only in the few mm under a top, where the top rests on it. Under that half of it, and deeper down a quarter. Saves plastic and time in tall parts; they are a little less stiff inside. Works with lines, squares, triangles and cubes.",
-        );
+        ui.horizontal(|ui| {
+            ui.label("Infill density");
+            let mut mode = if s.adaptive { 2 } else if s.under_roofs { 1 } else { 0 };
+            const MODES: [&str; 3] = ["Even everywhere", "Less deep inside", "Adaptive: dense near every surface"];
+            egui::ComboBox::from_id_salt("own-infill-density")
+                .selected_text(MODES[mode])
+                .show_ui(ui, |ui| {
+                    for (n, name) in MODES.iter().enumerate() {
+                        ui.selectable_value(&mut mode, n, *name);
+                    }
+                })
+                .response
+                .on_hover_text(
+                    "Less deep inside: all of the infill only in the few mm under a top, where the top rests on it; under that half, deeper down a quarter. Saves the most plastic and time.\n\nAdaptive: all of the infill also along the walls and above a floor, and less only deep inside. Nearly as strong as even infill, for less plastic.\n\nBoth work with lines, squares, triangles and cubes; every line that stays lies right over one below.",
+                );
+            (s.under_roofs, s.adaptive) = (mode == 1, mode == 2);
+        });
         ui.checkbox(&mut s.scarf, "Slanted seam").on_hover_text(
             "The outer wall of every layer begins thin and low and ends thinning out over its own beginning, so the seam is a long overlap and no bump or groove. New and not yet proven on a real print.",
         );

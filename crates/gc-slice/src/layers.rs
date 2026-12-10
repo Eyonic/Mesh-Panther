@@ -21,6 +21,9 @@ pub struct Layer {
     /// Where the nozzle may go without leaving the part: for going round
     /// instead of across. Empty: not looked at.
     pub inside: Shapes,
+    /// The rooms inside the walls: from one line of infill to the next
+    /// within a room, the plastic is not pulled back.
+    pub rooms: Shapes,
 }
 
 /// The outline of the solid where a level plane at `z` cuts it.
@@ -357,7 +360,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
     // still one in four. The lines that stay lie right under the ones
     // above, so nothing is printed on air.
     let mut under_roof: Vec<(Shapes, Shapes)> = Vec::new();
-    if s.infill_thins && s.infill > 0.5 {
+    if (s.infill_thins || s.infill_adaptive) && s.infill > 0.5 {
         let pitch = room_of(s.layer) / (s.infill / 100.0).min(1.0);
         let near = (((2.0f64.max(pitch)) / s.layer).ceil() as usize).next_power_of_two();
         let far = ((((2.0f64.max(pitch)) + 3.0 * pitch) / s.layer).ceil() as usize).next_power_of_two().max(near * 2);
@@ -369,13 +372,25 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                 None => grown(&inner[i], w * 2.0),
             })
             .collect();
+        // (Close to every surface: a floor right under it counts too.)
+        let mut over_floor: Vec<Shapes> = if s.infill_adaptive {
+            (0..n).map(|i| if i == 0 { grown(&inner[i], w * 2.0) } else { grown(&opened(&without(&inner[i], &covers[i - 1]), 0.05), w * 2.0) }).collect()
+        } else {
+            Vec::new()
+        };
         let (mut span, mut dense) = (1, Vec::new());
         while span < far {
             if span == near {
-                dense = within.clone();
+                dense = within.iter().enumerate().map(|(i, roof)| over_floor.get(i).map_or_else(|| roof.clone(), |floor| either(roof, floor))).collect();
             }
             within = (0..n).map(|i| if i + span < n { either(&within[i], &within[i + span]) } else { within[i].clone() }).collect();
+            if !over_floor.is_empty() {
+                over_floor = (0..n).map(|i| if i >= span { either(&over_floor[i], &over_floor[i - span]) } else { over_floor[i].clone() }).collect();
+            }
             span *= 2;
+        }
+        if !over_floor.is_empty() {
+            within = within.iter().zip(&over_floor).map(|(roof, floor)| either(roof, floor)).collect();
         }
         if dense.is_empty() {
             dense = within.clone();
@@ -445,7 +460,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             if let Some(points) = wall.filter(|c| c.len() >= 3) {
                 paths.push(Path { kind: Kind::OuterWall, points, closed: true, slow: Vec::new(), width: 0.0 });
             }
-            layers.push(Layer { z: heights[i].0, height: heights[i].1, paths, spiral: true, inside: Shapes::new() });
+            layers.push(Layer { z: heights[i].0, height: heights[i].1, paths, spiral: true, inside: Shapes::new(), rooms: Shapes::new() });
             continue;
         }
         if i < s.skirt_layers.max(1) && s.skirt && s.raft_layers == 0 {
@@ -748,14 +763,43 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             // many: those stay as they are.)
             let zones: Vec<(Shapes, f64)> = match under_roof.get(i) {
                 Some((dense, half)) if !matches!(s.pattern, Pattern::Gyroid | Pattern::Honeycomb | Pattern::Concentric) => {
-                    vec![(both(&open, dense), room), (without(&both(&open, half), dense), room * 2.0), (without(&open, half), room * 4.0)]
+                    let (mut dense, mut half) = (both(&open, dense), both(&open, half));
+                    if s.infill_adaptive {
+                        // (And a band along the walls: all of it close to
+                        // them, half of it a little further in.)
+                        let close = 2.0f64.max(room);
+                        dense = either(&dense, &without(&open, &grown(&open, -close)));
+                        half = either(&half, &without(&open, &grown(&open, -(close + 3.0 * room))));
+                    }
+                    vec![(dense.clone(), room), (without(&half, &dense), room * 2.0), (without(&open, &either(&half, &dense)), room * 4.0)]
                 }
                 _ => vec![(open.clone(), room)],
             };
-            for (zone, room) in zones {
-                for points in pattern(&zone, room) {
-                    fills.push(Path { kind: Kind::Infill, points, closed: false, slow: Vec::new(), width: 0.0 });
-                }
+            let runs: Vec<Vec<P>> = if zones.len() == 1 {
+                pattern(&zones[0].0, zones[0].1)
+            } else {
+                // The lines of every zone each on their own, then joined
+                // along the real walls only: never along the edge of a zone.
+                let step = heights[i].0 * std::f64::consts::FRAC_1_SQRT_2;
+                let (ways, apart): (&[f64], f64) = match s.pattern {
+                    Pattern::Grid => (&[45.0, 135.0], 2.0),
+                    Pattern::Triangles | Pattern::Cubic => (&[0.0, 60.0, 120.0], 3.0),
+                    _ => (&[], 1.0),
+                };
+                let pieces: Vec<Vec<P>> = zones
+                    .iter()
+                    .flat_map(|(zone, room)| -> Vec<Vec<P>> {
+                        match s.pattern {
+                            Pattern::Cubic => ways.iter().flat_map(|a| fill::shifted(zone, room * apart, a.to_radians(), step)).collect(),
+                            Pattern::Lines => fill::apart(zone, *room, angle),
+                            _ => ways.iter().flat_map(|a| fill::apart(zone, room * apart, a.to_radians())).collect(),
+                        }
+                    })
+                    .collect();
+                fill::chained(&open, pieces, room * apart * 1.5)
+            };
+            for points in runs {
+                fills.push(Path { kind: Kind::Infill, points, closed: false, slow: Vec::new(), width: 0.0 });
             }
         }
         // Of each island its walls, then what fills it, before the next.
@@ -783,7 +827,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             }
         }
         let inside = if s.avoid_crossing { grown(&outlines[i], -w * 0.3) } else { Shapes::new() };
-        layers.push(Layer { z: heights[i].0, height: heights[i].1, paths, spiral: false, inside });
+        layers.push(Layer { z: heights[i].0, height: heights[i].1, paths, spiral: false, inside, rooms: if under_roof.is_empty() { Shapes::new() } else { inner[i].clone() } });
     }
     if s.raft_layers > 0 && !foot.is_empty() {
         // The raft: a close first layer that sticks, open layers on it,
@@ -811,7 +855,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             for points in fill::lines(&grown(&here, -(w / 2.0 + sp * 0.75)), pitch, angle) {
                 paths.push(Path { kind: Kind::Support, points, closed: false, slow: Vec::new(), width: 0.0 });
             }
-            raft.push(Layer { z, height: h, paths, spiral: false, inside: Shapes::new() });
+            raft.push(Layer { z, height: h, paths, spiral: false, inside: Shapes::new(), rooms: Shapes::new() });
         }
         let up = z + 0.1;
         for layer in &mut layers {

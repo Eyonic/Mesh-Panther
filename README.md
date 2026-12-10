@@ -610,6 +610,11 @@ What it does:
   a top, half of it under that and a quarter deeper down, each line
   that stays right over one below; a quarter less plastic and time on a
   tall part;
+- "Adaptive" infill density: all of the infill near every surface (along
+  the walls, under a top, above a floor) and a quarter of it deep
+  inside; on a solid block a quarter less plastic;
+- from one line of infill to the next inside the part the plastic is
+  not pulled back: nothing shows there;
 - "Slanted seam": the outer wall of a layer begins low and thin, rises
   to its height over 12 mm and ends thinning out over its own
   beginning, so the seam is a long overlap and no bump;
@@ -683,7 +688,7 @@ What it does not do yet: more than one material. It has not
 been proven on a real print yet, so PrusaSlicer stays the standard.
 
 From a terminal, with your printer profile: `gcode-cad --slice part.stl
-part.gcode [20%] [supports|trees] [raft] [best-side] [smooth] [fine] [lines|squares|triangles|gyroid|cubes|honeycomb|rings] [vase] [inside-travel] [light-inside] [slanted-seam] [rough] [x3] [holes+0.1]`.
+part.gcode [20%] [supports|trees] [raft] [best-side] [smooth] [fine] [lines|squares|triangles|gyroid|cubes|honeycomb|rings] [vase] [inside-travel] [light-inside|adaptive] [slanted-seam] [rough] [x3] [holes+0.1]`.
 
 Two tools to judge what it makes, both in `crates/gc-slice/examples`:
 

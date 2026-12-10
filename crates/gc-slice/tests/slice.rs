@@ -948,3 +948,39 @@ fn supports_only_from_the_bed_stay_off_the_part() {
     assert!(all.0 > 3 && all.1 > 3, "{all:?}");
     assert!(bed_only.0 == 0 && bed_only.1 > 3, "{bed_only:?}");
 }
+
+#[test]
+fn adaptive_infill_is_all_there_near_every_surface_and_less_deep_inside() {
+    let part = block([0.0; 3], [60.0, 60.0, 40.0]);
+    let base = Settings { infill: 20.0, skirt: false, ..Settings::default() };
+    let (full, adaptive) = (slice(&part, &base).unwrap(), slice(&part, &Settings { infill_adaptive: true, ..base.clone() }).unwrap());
+    assert!(adaptive.filament_mm < full.filament_mm * 0.9, "{} against {}", adaptive.filament_mm, full.filament_mm);
+    // Halfway up: as much infill as ever within 2 mm of the walls, about
+    // a quarter in the middle.
+    let long_in = |text: &str, lo: f64, hi: f64| {
+        printed(layer_of(text, 100), "Internal infill")
+            .iter()
+            .map(|(a, b)| {
+                // (In twenty pieces: each counted where its middle lies.)
+                (0..20)
+                    .filter(|k| {
+                        let t = (*k as f64 + 0.5) / 20.0;
+                        let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+                        let from_wall = 30.0 - (p[0] - 110.0).abs().max((p[1] - 110.0).abs());
+                        (lo..hi).contains(&from_wall)
+                    })
+                    .count() as f64
+                    * (a[0] - b[0]).hypot(a[1] - b[1])
+                    / 20.0
+            })
+            .sum::<f64>()
+    };
+    let near = long_in(&adaptive.gcode, 1.6, 3.2) / long_in(&full.gcode, 1.6, 3.2);
+    let deep = long_in(&adaptive.gcode, 20.0, 30.0) / long_in(&full.gcode, 20.0, 30.0);
+    // (The joins along the walls of even infill reach into this band.)
+    assert!((0.75..1.1).contains(&near), "{near} near the walls");
+    assert!((0.15..0.4).contains(&deep), "{deep} deep inside");
+    // Right above the floor all of it too.
+    let low = |text: &str| printed(layer_of(text, 5), "Internal infill").iter().map(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1])).sum::<f64>();
+    assert!((low(&adaptive.gcode) / low(&full.gcode) - 1.0).abs() < 0.05);
+}

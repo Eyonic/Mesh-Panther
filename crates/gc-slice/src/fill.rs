@@ -135,7 +135,9 @@ fn laid(shapes: &Shapes, room: f64, angle: f64, reach: f64, in_turn: bool, shift
 /// Lines of their own made into runs: from the end of one on to the
 /// nearest end of another, when that is within `reach` and the way there
 /// lies in the shape (along its wall). Every end is joined once at most,
-/// so lines that cross share the joins between them.
+/// so lines that cross share the joins between them. Only ends at the
+/// edge of the shape are joined (or ends that touch): a line that stops
+/// inside it is left alone.
 pub fn chained(shapes: &Shapes, pieces: Vec<Vec<P>>, reach: f64) -> Vec<Vec<P>> {
     use std::collections::HashMap;
     if reach <= 0.0 {
@@ -153,6 +155,13 @@ pub fn chained(shapes: &Shapes, pieces: Vec<Vec<P>>, reach: f64) -> Vec<Vec<P>> 
             near = near.min((p[0] - a[0] - t * dx).hypot(p[1] - a[1] - t * dy));
         }
         inside || near < 0.3
+    };
+    let at_edge = |p: P| {
+        edges.iter().any(|(a, b)| {
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let t = (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy).max(1e-12)).clamp(0.0, 1.0);
+            (p[0] - a[0] - t * dx).hypot(p[1] - a[1] - t * dy) < 0.3
+        })
     };
     let cell = |p: P| ((p[0] / reach).floor() as i64, (p[1] / reach).floor() as i64);
     let mut ends: HashMap<(i64, i64), Vec<(usize, bool)>> = HashMap::new();
@@ -195,6 +204,9 @@ pub fn chained(shapes: &Shapes, pieces: Vec<Vec<P>>, reach: f64) -> Vec<Vec<P>> 
                 };
                 let to = if last { pieces[i][pieces[i].len() - 1] } else { pieces[i][0] };
                 if ![0.25, 0.5, 0.75].iter().all(|t| held([at[0] + (to[0] - at[0]) * t, at[1] + (to[1] - at[1]) * t])) {
+                    break;
+                }
+                if (to[0] - at[0]).hypot(to[1] - at[1]) > 0.01 && !(at_edge(at) && at_edge(to)) {
                     break;
                 }
                 used[i] = true;

@@ -51,6 +51,11 @@ pub struct Settings {
     /// under that, and a quarter deeper down. Saves plastic and time in
     /// tall parts.
     pub infill_thins: bool,
+    /// The same, and close to every other surface as well: all of the
+    /// infill near the walls and above a floor too, less of it only deep
+    /// inside. As strong as full infill where the load is, for less
+    /// plastic.
+    pub infill_adaptive: bool,
     /// The wall that shows begins and ends on a slope, so its seam is a
     /// long thin overlap and no bump.
     pub scarf: bool,
@@ -206,6 +211,7 @@ impl Default for Settings {
             solid_below: 70.0,
             pattern: Pattern::Lines,
             infill_thins: false,
+            infill_adaptive: false,
             scarf: false,
             skirt: true,
             skirt_distance: 6.0,

@@ -217,7 +217,13 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
             // when that is more than a hop.
             let gap = at.map_or(f64::MAX, |here| away(here, points[0]));
             if gap > 1e-6 {
-                if gap > 2.0 && !pulled_back && retract > 0.0 {
+                // (From infill to infill within one room nothing shows:
+                // no need to pull back.)
+                let within = kind == Kind::Infill
+                    && kind_now == Some(Kind::Infill)
+                    && gap < 40.0
+                    && at.is_some_and(|here| stays_in(&layer.rooms, here, points[0]));
+                if gap > 2.0 && !pulled_back && retract > 0.0 && !within {
                     // (Wiping: back over the line just printed for as long
                     // as pulling back takes.)
                     let mut left = retract;
@@ -557,6 +563,28 @@ fn took(moves: &[Move], accel: f64) -> Vec<f64> {
     }
     at.push(t);
     at
+}
+
+/// Whether the straight line from `a` to `b` stays inside the shapes.
+fn stays_in(shapes: &crate::Shapes, a: P, b: P) -> bool {
+    if shapes.is_empty() || !crate::fill::inside(shapes, [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]) {
+        return false;
+    }
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    !shapes.iter().flatten().any(|contour| {
+        (0..contour.len()).any(|e| {
+            let (p, q) = (contour[e], contour[(e + 1) % contour.len()]);
+            let (ex, ey) = (q[0] - p[0], q[1] - p[1]);
+            let cross = dx * ey - dy * ex;
+            if cross.abs() < 1e-12 {
+                return false;
+            }
+            let t = ((p[0] - a[0]) * ey - (p[1] - a[1]) * ex) / cross;
+            let u = ((p[0] - a[0]) * dy - (p[1] - a[1]) * dx) / cross;
+            // (An end right on the wall does not count as crossing it.)
+            t > 0.02 && t < 0.98 && (0.0..1.0).contains(&u)
+        })
+    })
 }
 
 /// A way from `a` to `b` that stays in the part: where the straight line
