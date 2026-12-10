@@ -54,11 +54,13 @@ pub struct Spot {
     /// Not a ball but a box at every height, this far each way from
     /// `at` along x and y: one whole part among others on the bed.
     pub flat: Option<[f64; 2]>,
+    /// Such a box only between these two heights above the bed.
+    pub between: Option<[f64; 2]>,
 }
 
 impl Default for Spot {
     fn default() -> Self {
-        Spot { at: [0.0; 3], radius: 0.0, infill: None, pattern: None, walls: None, seam: false, supports: None, rough: false, flat: None }
+        Spot { at: [0.0; 3], radius: 0.0, infill: None, pattern: None, walls: None, seam: false, supports: None, rough: false, flat: None, between: None }
     }
 }
 

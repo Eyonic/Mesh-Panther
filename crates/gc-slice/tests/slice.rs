@@ -1870,3 +1870,27 @@ fn the_wall_that_shows_can_stop_short_of_its_beginning() {
     let (closed, short) = (outer(0.0), outer(0.3));
     assert!((closed - short - 0.3).abs() < 0.01, "{closed} {short}");
 }
+
+#[test]
+fn a_slice_of_the_part_between_two_heights_can_have_more_infill() {
+    let part = block([0.0; 3], [30.0, 30.0, 12.0]);
+    let band = gc_slice::Spot { flat: Some([1e5, 1e5]), between: Some([4.0, 8.0]), infill: Some(80.0), ..gc_slice::Spot::default() };
+    let plain = slice(&part, &Settings::default()).unwrap().gcode;
+    let banded = slice(&part, &Settings { spots: vec![band], ..Settings::default() }).unwrap().gcode;
+    let infill = |text: &str, layer: usize| -> f64 {
+        let (mut on, mut e) = (false, 0.0);
+        for line in layer_of(text, layer).lines() {
+            if let Some(name) = line.strip_prefix(";TYPE:") {
+                on = name == "Internal infill";
+            } else if on && line.starts_with("G1 X") {
+                e += line.split_whitespace().find_map(|w| w.strip_prefix('E')).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+            }
+        }
+        e
+    };
+    // Layer 30 is at 6 mm: inside. Layers 12 (2.4 mm) and 50 (10 mm): outside.
+    assert!(infill(&banded, 30) > infill(&plain, 30) * 2.5, "{} {}", infill(&banded, 30), infill(&plain, 30));
+    for layer in [12, 50] {
+        assert!((infill(&banded, layer) - infill(&plain, layer)).abs() < 0.01);
+    }
+}

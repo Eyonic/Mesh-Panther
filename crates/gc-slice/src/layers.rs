@@ -317,6 +317,9 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         let mut all = Shapes::new();
         for spot in s.spots.iter().filter(|spot| pick(spot)) {
             if let Some(half) = spot.flat {
+                if spot.between.is_some_and(|b| z < b[0] || z > b[1]) {
+                    continue;
+                }
                 let c = [spot.at[0] + shift[0] as f64, spot.at[1] + shift[1] as f64];
                 all = either(&all, &vec![vec![vec![[c[0] - half[0], c[1] - half[1]], [c[0] + half[0], c[1] - half[1]], [c[0] + half[0], c[1] + half[1]], [c[0] - half[0], c[1] + half[1]]]]]);
                 continue;

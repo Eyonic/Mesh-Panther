@@ -101,6 +101,13 @@ What it does:
 - "One part after the other": each part from the bed to its top before
   the next, laid far enough apart for the print head (you give its
   size), the lowest first;
+- "Different between two heights": a slice of the part gets its own
+  infill and walls;
+- supports that "Come off easier": two layers of air above them;
+- from your profile too: G-code of your own at every layer, how the
+  top is smoothed (flow, spacing, speed), a small gap at the seam, the
+  shortest hop that pulls back, how fast the plastic is pushed back,
+  and the fan harder on bridges;
 - "Stop at a height": the print stops before the first layer above a
   height, for another colour of filament from there on (M600) or just
   to wait while you lay a nut or a magnet in the part (PAUSE); the

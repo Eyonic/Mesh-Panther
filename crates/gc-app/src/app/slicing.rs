@@ -112,6 +112,13 @@ pub struct SliceSettings {
     pub infill_combine: bool,
     /// Its own slicer leaves two layers of air over supports instead of one.
     pub support_loose: bool,
+    /// Its own slicer makes the part differently between two heights:
+    /// from, to (mm above the bed), infill in percent, walls.
+    pub band: bool,
+    pub band_from: f32,
+    pub band_to: f32,
+    pub band_infill: f32,
+    pub band_walls: u8,
     /// Its own slicer stops the print at this height in mm (0: never),
     /// for another filament or just to wait.
     pub pause_at: f32,
@@ -181,6 +188,11 @@ impl Default for SliceSettings {
             contour_tops: false,
             infill_combine: false,
             support_loose: false,
+            band: false,
+            band_from: 0.0,
+            band_to: 5.0,
+            band_infill: 60.0,
+            band_walls: 0,
             pause_at: 0.0,
             pause_change: true,
             all_settings: false,
@@ -373,6 +385,11 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         contour_tops: false,
         infill_combine: false,
         support_loose: false,
+        band: false,
+        band_from: 0.0,
+        band_to: 5.0,
+        band_infill: 60.0,
+        band_walls: 0,
         pause_at: 0.0,
         pause_change: true,
         all_settings: false,
@@ -627,6 +644,15 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         },
     };
     let mut spots: Vec<gc_slice::Spot> = Vec::new();
+    if s.band && s.band_to > s.band_from {
+        spots.push(gc_slice::Spot {
+            flat: Some([1e5, 1e5]),
+            between: Some([s.band_from as f64, s.band_to as f64]),
+            infill: Some(s.band_infill.clamp(0.0, 100.0) as f64),
+            walls: (s.band_walls > 0).then_some(s.band_walls as usize),
+            ..gc_slice::Spot::default()
+        });
+    }
     let others = if tune.is_none() && s.own { plate() } else { Vec::new() };
     // The other parts that are made their own way: a box round each, in
     // which the infill and the walls are as asked for that part.
@@ -1003,6 +1029,15 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "follow-shape" => s.contour_tops = true,
             "thick-infill" => s.infill_combine = true,
             "loose-supports" => s.support_loose = true,
+            _ if word.starts_with("band@") => {
+                // band@FROM-TO:INFILL[:WALLS], like band@4-8:80:4
+                let bad = || format!("{word}: wanted like band@4-8:80 (from 4 to 8 mm, 80 % infill)");
+                let mut parts = word[5..].split(':');
+                let (from, to) = parts.next().and_then(|r| r.split_once('-')).ok_or_else(bad)?;
+                (s.band, s.band_from, s.band_to) = (true, from.parse().map_err(|_| bad())?, to.parse().map_err(|_| bad())?);
+                s.band_infill = parts.next().ok_or_else(bad)?.parse().map_err(|_| bad())?;
+                s.band_walls = parts.next().map_or(Ok(0), |w| w.parse()).map_err(|_| bad())?;
+            }
             _ if word.starts_with("change@") || word.starts_with("pause@") => {
                 let (kind, at) = word.split_once('@').unwrap();
                 s.pause_at = at.parse().map_err(|_| format!("{word}: a height in mm is wanted, like change@12.4"))?;
@@ -1668,7 +1703,24 @@ pub fn settings_ui(
                 );
             });
         });
-        egui::CollapsingHeader::new("Inside the part").default_open(shown).open(found("Inside the part", "infill fill density pattern shape combination combine every other thick lines grid squares triangles gyroid cubic cubes honeycomb concentric rings adaptive lightning vault roof ways angle rotation light sparse")).show(ui, |ui| {
+        egui::CollapsingHeader::new("Inside the part").default_open(shown).open(found("Inside the part", "between heights height range modifier band slice stronger infill fill density pattern shape combination combine every other thick lines grid squares triangles gyroid cubic cubes honeycomb concentric rings adaptive lightning vault roof ways angle rotation light sparse")).show(ui, |ui| {
+            ui.checkbox(&mut s.band, "Different between two heights").on_hover_text(
+                "A slice of the part, from one height above the bed to another, gets its own infill and walls: stronger where a screw goes in or where it bends, lighter elsewhere. (A height range modifier.)",
+            );
+            if s.band {
+                ui.horizontal(|ui| {
+                    ui.label("from");
+                    ui.add(egui::DragValue::new(&mut s.band_from).speed(0.2).range(0.0..=size[2].max(0.2)).suffix(" mm"));
+                    ui.label("to");
+                    ui.add(egui::DragValue::new(&mut s.band_to).speed(0.2).range(0.0..=size[2].max(0.2)).suffix(" mm"));
+                });
+                ui.horizontal(|ui| {
+                    ui.label("infill");
+                    ui.add(egui::DragValue::new(&mut s.band_infill).speed(1.0).range(0.0..=100.0).suffix(" %"));
+                    ui.label("walls");
+                    ui.add(egui::DragValue::new(&mut s.band_walls).speed(0.1).range(0..=10)).on_hover_text("0: as everywhere");
+                });
+            }
             ui.checkbox(&mut s.infill_combine, "Infill every other layer, twice as thick").on_hover_text(
                 "With thin layers (0.16 mm or less on a 0.4 mm nozzle) and squares or triangles as infill shape, the infill is laid only every other layer, with the plastic of two. As strong, and quicker. Thicker layers are left as they are. (Infill combination.)",
             );

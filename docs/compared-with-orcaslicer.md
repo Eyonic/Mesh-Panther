@@ -19,7 +19,7 @@ left out on purpose.
 | Ironing: pattern, flow, spacing, inset, speed | flow, spacing and speed **done** (from the profile) | |
 | G-code of your own at every layer and at a filament change; scripts afterwards; name of the file | at every layer **done** (`before_layer_gcode`, `layer_gcode` with the layer's number and height); the rest not | small |
 | Layer heights set by hand | automatic only | medium |
-| Modifier bodies, settings per height range, bodies that take away | paint and a few values per part | medium |
+| Modifier bodies, settings per height range, bodies that take away | paint, a few values per part, and infill and walls between two heights **done**; modifier bodies not | medium |
 | Flow slowing down ahead of a slower line | climbing only | medium |
 | Pressure advance by acceleration too, with its own tuning print | by flow, table written by hand | medium |
 | Line width per kind of line (first layer, infill, supports) | general, outer wall, top | small |
