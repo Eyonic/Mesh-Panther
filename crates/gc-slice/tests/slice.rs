@@ -1060,3 +1060,55 @@ fn each_kind_of_line_can_speed_up_its_own_way_and_the_seam_can_wander() {
     assert!(places.len() >= 3, "{places:?}");
     assert_eq!(random, starts(&Settings { seam_random: true, ..base }));
 }
+
+#[test]
+fn flow_tiles_each_get_their_own_share_and_a_fast_tower_asks_more_at_every_step() {
+    use gc_slice::{Tune, Tuned};
+    let tune = Tune { what: Tuned::Flow, from: 0.9, to: 1.1, steps: 5, every: 0.0 };
+    let sliced = slice(&tune.part(), &Settings { tune: Some(tune), ..Settings::default() }).unwrap();
+    // Plastic for every mm of line in each tile (18 mm wide, 22 apart,
+    // the row in the middle of the bed), against the middle tile.
+    let mut per = [(0.0f64, 0.0f64); 5];
+    let mut at = [0.0f64; 2];
+    for line in layer_of(&sliced.gcode, 4).lines().filter(|l| l.starts_with("G1 X")) {
+        let num = |tag: char| line.split_whitespace().find_map(|w| w.strip_prefix(tag)).and_then(|n| n.parse::<f64>().ok());
+        let to = [num('X').unwrap(), num('Y').unwrap()];
+        let long = (to[0] - at[0]).hypot(to[1] - at[1]);
+        if let Some(e) = num('E').filter(|e| *e > 0.0 && long > 2.0) {
+            let tile = (((at[0] + to[0]) / 2.0 - 57.0) / 22.0).floor().clamp(0.0, 4.0) as usize;
+            per[tile] = (per[tile].0 + e, per[tile].1 + long);
+        }
+        at = to;
+    }
+    let share: Vec<f64> = per.iter().map(|(e, long)| e / long / (per[2].0 / per[2].1)).collect();
+    for (tile, want) in [0.9, 0.95, 1.0, 1.05, 1.1].iter().enumerate() {
+        assert!((share[tile] - want).abs() < 0.005, "tile {tile}: {share:?}");
+    }
+    assert!(sliced.gcode.contains("; step 5: 1.100"));
+    // The most plastic a second: the walls of each step as fast as it takes.
+    let tune = Tune { what: Tuned::MaxFlow, from: 4.0, to: 12.0, steps: 5, every: 3.0 };
+    let hollow = Settings { infill: 0.0, top: 0, walls: 2, layer_seconds: 0.0, most_flow: 0.0, ..Settings::default() };
+    let sliced = slice(&tune.part(), &Settings { tune: Some(tune), ..hollow }).unwrap();
+    let thread = std::f64::consts::PI * (1.75f64 / 2.0).powi(2);
+    for (step, want) in [(1, 6.0), (2, 8.0), (4, 12.0)] {
+        let layer = layer_of(&sliced.gcode, step * 15 + 7);
+        let wall = layer.split(";TYPE:External perimeter").nth(1).unwrap();
+        let feed: f64 = wall.lines().find_map(|l| l.strip_prefix("G1 F")).unwrap().parse().unwrap();
+        let line = wall.lines().find(|l| l.starts_with("G1 X") && l.contains(" E")).unwrap();
+        let _ = line;
+        let (plastic, long) = printed(layer, "External perimeter").iter().fold((0.0, 0.0), |sum, (a, b)| (sum.0, sum.1 + (a[0] - b[0]).hypot(a[1] - b[1])));
+        let _ = plastic;
+        let e: f64 = wall.lines().filter(|l| l.starts_with("G1 X")).filter_map(|l| l.split_whitespace().find_map(|w| w.strip_prefix('E'))?.parse::<f64>().ok()).filter(|e| *e > 0.0).sum();
+        let asked = e * thread / long * feed / 60.0;
+        assert!((asked - want).abs() < 0.1, "step {step}: {asked} mm3/s");
+    }
+    // The strip of holes: six of them, each a tenth wider than the last.
+    let strip = gc_slice::fit_part();
+    let holes = gc_slice::cut(&strip, 2.5);
+    let mut across: Vec<f64> = holes.iter().flat_map(|shape| shape.iter().skip(1)).map(|hole| hole.iter().map(|p| p[0]).fold(f64::MIN, f64::max) - hole.iter().map(|p| p[0]).fold(f64::MAX, f64::min)).collect();
+    across.sort_by(f64::total_cmp);
+    assert_eq!(across.len(), 6, "{holes:?}");
+    for (hole, wide) in across.iter().enumerate() {
+        assert!((wide - (6.0 + hole as f64 * 0.1)).abs() < 0.01, "{across:?}");
+    }
+}

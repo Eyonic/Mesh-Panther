@@ -16,11 +16,17 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
     let _ = writeln!(g, "; layer {} mm, line {} mm, {} walls, {}% infill", s.layer, s.width, s.walls, s.infill);
     if let Some(tune) = &s.tune {
         let (what, unit) = match tune.what {
+            crate::Tuned::Flow => ("how much plastic a line gets", ""),
+            crate::Tuned::MaxFlow => ("plastic a second", " mm3/s"),
             crate::Tuned::Temperature => ("nozzle temperature", " C"),
             crate::Tuned::PressureAdvance => ("pressure advance", ""),
             crate::Tuned::Retraction => ("pulling back", " mm"),
         };
-        let _ = writeln!(g, "; a tuning print: {what}, in {} steps of {} mm, from the bed up", tune.steps, tune.every);
+        if tune.what == crate::Tuned::Flow {
+            let _ = writeln!(g, "; a tuning print: {what}, in {} tiles, counted from the one with the lip", tune.steps);
+        } else {
+            let _ = writeln!(g, "; a tuning print: {what}, in {} steps of {} mm, from the bed up", tune.steps, tune.every);
+        }
         for step in 0..tune.steps {
             let digits = if tune.what == crate::Tuned::Temperature { 0 } else { 3 };
             let _ = writeln!(g, "; step {}: {:.*}{unit}", step + 1, digits, tune.value(step));
@@ -47,6 +53,9 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
     g.push_str("G21\nG90\nM83\n");
     if s.set_accel && s.accel > 0.0 {
         let _ = writeln!(g, "M204 S{:.0}", s.accel);
+    }
+    if s.pressure_advance > 0.0 && s.tune.is_none_or(|t| t.what != crate::Tuned::PressureAdvance) {
+        let _ = writeln!(g, "SET_PRESSURE_ADVANCE ADVANCE={:.4}", s.pressure_advance);
     }
     let mut accel_now = s.accel;
     let mut spiral_before = false;
@@ -76,7 +85,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
         if let Some(tune) = &s.tune {
             let step = (((layer.z - layer.height / 2.0) / tune.every.max(0.2)).floor() as usize).min(tune.steps.max(2) - 1);
             // (The first layer keeps its own temperature, to stick.)
-            if step_now != Some(step) && !(tune.what == crate::Tuned::Temperature && n == 0) {
+            if step_now != Some(step) && !(tune.what == crate::Tuned::Temperature && n == 0) && tune.what != crate::Tuned::Flow {
                 step_now = Some(step);
                 let value = tune.value(step);
                 match tune.what {
@@ -85,6 +94,10 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                     }
                     crate::Tuned::PressureAdvance => {
                         let _ = writeln!(g, "SET_PRESSURE_ADVANCE ADVANCE={value:.4}\nM117 PA {value:.4}");
+                    }
+                    crate::Tuned::Flow => {}
+                    crate::Tuned::MaxFlow => {
+                        let _ = writeln!(g, "M117 {value:.1} mm3/s");
                     }
                     crate::Tuned::Retraction => {
                         // (Pushed back out first by as much as it was pulled.)
@@ -366,8 +379,21 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                 _ if path.width > 0.0 => ((path.width - h).max(0.0) * h + std::f64::consts::PI * (h / 2.0).powi(2)) / thread * s.flow,
                 _ => per_mm,
             };
+            // (A tile of a flow print gets its own share of plastic.)
+            let per_mm = match &s.tune {
+                Some(tune) if tune.what == crate::Tuned::Flow && kind != Kind::Skirt => per_mm * tune.value(tune.tile_at(points[0][0] - s.centre[0])),
+                _ => per_mm,
+            };
             // (Never more plastic a second than the hot end can melt.)
             let speed = if s.most_flow > 0.0 && per_mm > 0.0 { speed.min(s.most_flow / (per_mm * thread)) } else { speed };
+            // (Unless that is just what is being looked for: then the
+            // walls go as fast as it takes to ask so much.)
+            let speed = match (&s.tune, step_now) {
+                (Some(tune), Some(step)) if tune.what == crate::Tuned::MaxFlow && n > 0 && matches!(kind, Kind::Wall | Kind::OuterWall) && per_mm > 0.0 => {
+                    tune.value(step) / (per_mm * thread)
+                }
+                _ => speed,
+            };
             // A vase: the one wall climbs through its layer as it goes
             // round, so it never stops and has no seam. (The first time
             // round it also swells from nothing, on the closed bottom.)

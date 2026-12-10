@@ -232,7 +232,7 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         under_roofs: matches!(profile_value(ini, "fill_pattern"), Some("supportcubic") | Some("lightning")),
         scarf: false,
         fuzzy: matches!(profile_value(ini, "fuzzy_skin"), Some("external") | Some("all")),
-        hole_grow: 0.0,
+        hole_grow: tuned("hole_grow").clamp(0.0, 1.0) as f32,
         copies: 1,
         ears: false,
         sandwich: false,
@@ -463,13 +463,32 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         centre: [centre[0] as f64, centre[1] as f64],
         picture: true,
         progress: true,
+        pressure_advance: tuned("pressure_advance").clamp(0.0, 2.0),
         tune,
         ..base
     };
     // (A vase is one wall on a closed bottom.)
     let settings = if s.vase { gc_slice::Settings { infill: 0.0, top: 0, walls: 1, supports: false, scarf: false, iron: false, ..settings } } else { settings };
     // (A tuning print is a hollow tower: two walls and a floor.)
-    let settings = if tune.is_some() { gc_slice::Settings { infill: 0.0, top: 0, walls: 2, supports: false, raft_layers: 0, scarf: false, fuzzy: 0.0, ..settings } } else { settings };
+    let settings = match tune.map(|t| t.what) {
+        // (Tiles are printed like any part; only nothing that hides the top.)
+        Some(gc_slice::Tuned::Flow) => gc_slice::Settings { supports: false, raft_layers: 0, scarf: false, fuzzy: 0.0, iron: false, ..settings },
+        Some(what) => gc_slice::Settings {
+            infill: 0.0,
+            top: 0,
+            walls: 2,
+            supports: false,
+            raft_layers: 0,
+            scarf: false,
+            fuzzy: 0.0,
+            // (Looking for the most the hot end melts: no limit, and no
+            // slowing down to cool.)
+            most_flow: if what == gc_slice::Tuned::MaxFlow { 0.0 } else { settings.most_flow },
+            layer_seconds: if what == gc_slice::Tuned::MaxFlow { 0.0 } else { settings.layer_seconds },
+            ..settings
+        },
+        None => settings,
+    };
     // The start and end G-code of the profile, filled in for this print.
     // One that cannot be read is said so, and a plain one is used.
     let (top, count) = gc_slice::top_of(&triangles, &settings);
@@ -591,34 +610,126 @@ fn side_by_side(triangles: &[gc_slice::Triangle], copies: usize, bed: Bed) -> Re
 /// `what` is temperature, pressure or pull-back; says what to look for.
 pub fn tune_file(what: &str, from: f64, to: f64, out: &Path) -> Result<String, String> {
     use gc_slice::Tuned;
+    let ini = profile().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+    let mut s = SliceSettings { own: true, supports: false, copies: 1, vase: false, ..settings_from_profile(&ini) };
+    if what == "fit" {
+        // (Holes as drawn: that is what is being measured.)
+        s.hole_grow = 0.0;
+        slice_triangles(gc_slice::fit_part(), out, s, bed_of(&ini), "", None)?;
+        return Ok(format!(
+            "Made {}: a strip with six holes, drawn 6.0, 6.1, 6.2, 6.3, 6.4 and 6.5 mm across counted from the end with the lip, and a peg of 6.0 mm. The smallest hole the peg goes into tells how much wider holes must be: the 1st 0, the 2nd 0.05, the 3rd 0.1, the 4th 0.15, the 5th 0.2, the 6th 0.25 mm.",
+            out.display()
+        ));
+    }
     let (what, steps, every, look) = match what {
         "temperature" => (Tuned::Temperature, (((from - to).abs() / 5.0).round() as usize + 1).clamp(2, 12), 8.0, "the step with the cleanest bridge and the fewest threads between the towers"),
         "pressure" => (Tuned::PressureAdvance, 11, 3.0, "the step with the sharpest corners: not bulging, not rounded off"),
         "pull-back" => (Tuned::Retraction, 9, 3.0, "the lowest step with no threads between the towers"),
-        other => return Err(format!("\"{other}\" is not one of: temperature, pressure, pull-back")),
+        "flow" => (Tuned::Flow, 7, 0.0, "the tile with the smoothest top: no gaps between the lines, no ridges"),
+        "max-flow" => (Tuned::MaxFlow, 11, 3.0, "the step where the middle of the long sides turns dull or gets holes, and stay a tenth or two under it"),
+        other => return Err(format!("\"{other}\" is not one of: temperature, pressure, pull-back, flow, max-flow, fit")),
     };
     let fits = match what {
         Tuned::Temperature => (170.0..=300.0).contains(&from) && (170.0..=300.0).contains(&to),
         Tuned::PressureAdvance => (0.0..=2.0).contains(&from) && (0.0..=2.0).contains(&to),
         Tuned::Retraction => (0.0..=10.0).contains(&from) && (0.0..=10.0).contains(&to),
+        Tuned::Flow => (0.5..=1.5).contains(&from) && (0.5..=1.5).contains(&to),
+        Tuned::MaxFlow => (1.0..=60.0).contains(&from) && (1.0..=60.0).contains(&to),
     };
     if !fits || from == to {
-        return Err("Those values do not fit: a temperature is between 170 and 300 degrees, pressure advance between 0 and 2, pulling back between 0 and 10 mm, and the first and the last must differ.".to_string());
+        return Err("Those values do not fit: a temperature is between 170 and 300 degrees, pressure advance between 0 and 2, pulling back between 0 and 10 mm, flow between 0.5 and 1.5, plastic a second between 1 and 60 mm3, and the first and the last must differ.".to_string());
     }
     let tune = gc_slice::Tune { what, from, to, steps, every };
-    let ini = profile().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
-    let mut s = SliceSettings { own: true, supports: false, ..settings_from_profile(&ini) };
     if what == Tuned::Temperature {
         // (The first layer at the hottest of the two, to stick.)
         s.nozzle = from.max(to) as f32;
     }
+    if what == Tuned::MaxFlow {
+        // (Thick layers: much plastic a second without racing.)
+        s.layer = 0.3;
+    }
     slice_triangles(tune.part(), out, s, bed_of(&ini), "", Some(tune))?;
-    let values: Vec<String> = (0..steps).map(|k| format!("{:.*}", if what == Tuned::Temperature { 0 } else { 3 }, tune.value(k))).collect();
-    Ok(format!(
-        "Made {}: {steps} steps of {every} mm, from the bed up: {}. Look for {look}.",
-        out.display(),
-        values.join(", ")
-    ))
+    let values: Vec<String> = (0..steps).map(|k| format!("{:.*}", match what { Tuned::Temperature => 0, Tuned::MaxFlow => 1, _ => 3 }, tune.value(k))).collect();
+    let how = if what == Tuned::Flow { format!("{steps} tiles, counted from the one with the lip") } else { format!("{steps} steps of {every} mm, from the bed up") };
+    Ok(format!("Made {}: {how}: {}. Look for {look}.", out.display(), values.join(", ")))
+}
+
+/// Where what tuning found is kept that PrusaSlicer's settings have no
+/// name for: beside the printer profile.
+fn tuned_path() -> PathBuf {
+    profile_path().with_file_name("tuned.ini")
+}
+
+/// One of those values (0 when it was never set).
+fn tuned(key: &str) -> f64 {
+    std::fs::read_to_string(tuned_path()).ok().and_then(|ini| profile_value(&ini, key).and_then(first_number)).map_or(0.0, |v| v as f64)
+}
+
+/// A file of `key = value` lines with one of them set.
+fn with_value(ini: &str, key: &str, value: &str) -> String {
+    let mut found = false;
+    let mut out: Vec<String> = ini
+        .lines()
+        .map(|line| match line.split_once('=') {
+            Some((k, _)) if k.trim() == key => {
+                found = true;
+                format!("{key} = {value}")
+            }
+            _ => line.to_string(),
+        })
+        .collect();
+    if !found {
+        out.push(format!("{key} = {value}"));
+    }
+    out.join("\n") + "\n"
+}
+
+/// What a tuning print found, kept for every print from now on: in the
+/// printer profile where it has a name for it, beside it otherwise.
+pub fn use_tuned(what: &str, value: f64) -> Result<String, String> {
+    let save = |path: PathBuf, text: String| crate::document::write_atomically(&path, text.as_bytes()).map_err(|e| format!("Could not save {}: {e}", path.display()));
+    let own = |key: &str, value: f64| save(tuned_path(), with_value(&std::fs::read_to_string(tuned_path()).unwrap_or_default(), key, &format!("{value}")));
+    let in_profile = |pairs: &dyn Fn(&str) -> Vec<(&'static str, String)>| -> Result<(), String> {
+        let path = profile().ok_or_else(|| "There is no printer profile yet: pick a G-code file of an earlier print first, so there is something to keep the value in.".to_string())?;
+        let mut ini = std::fs::read_to_string(&path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+        for (key, value) in pairs(&ini) {
+            ini = with_value(&ini, key, &value);
+        }
+        save(path, ini)
+    };
+    match what {
+        "temperature" if (170.0..=300.0).contains(&value) => {
+            in_profile(&|ini| {
+                // (The first layer stays as much hotter as it was.)
+                let number = |key: &str| profile_value(ini, key).and_then(first_number).map_or(0.0, |v| v as f64);
+                let more = if number("temperature") > 0.0 && number("first_layer_temperature") > 0.0 { number("first_layer_temperature") - number("temperature") } else { 0.0 };
+                vec![("temperature", format!("{value:.0}")), ("first_layer_temperature", format!("{:.0}", value + more))]
+            })?;
+            Ok(format!("New prints are made at {value:.0} degrees."))
+        }
+        "pull-back" if (0.0..=10.0).contains(&value) => {
+            in_profile(&|_| vec![("retract_length", format!("{value}"))])?;
+            Ok(format!("New prints pull the plastic back {value} mm."))
+        }
+        "flow" if (0.5..=1.5).contains(&value) => {
+            in_profile(&|_| vec![("extrusion_multiplier", format!("{value}"))])?;
+            Ok(format!("New prints get {value} times the plastic worked out."))
+        }
+        "max-flow" if (1.0..=60.0).contains(&value) => {
+            in_profile(&|_| vec![("filament_max_volumetric_speed", format!("{value}"))])?;
+            Ok(format!("New prints never ask more than {value} mm3 of plastic a second."))
+        }
+        "pressure" if (0.0..=2.0).contains(&value) => {
+            own("pressure_advance", value)?;
+            Ok(format!("Prints from gcode-cad's own slicer set pressure advance to {value} (0: left as the printer has it)."))
+        }
+        "fit" if (0.0..=1.0).contains(&value) => {
+            own("hole_grow", value)?;
+            Ok(format!("Holes are made {value} mm wider all round by gcode-cad's own slicer, unless you set it otherwise."))
+        }
+        "temperature" | "pull-back" | "flow" | "max-flow" | "pressure" | "fit" => Err(format!("{value} is not a value that fits {what}.")),
+        other => Err(format!("\"{other}\" is not one of: temperature, pressure, pull-back, flow, max-flow, fit")),
+    }
 }
 
 /// The start and end G-code of a profile filled in for a print, and a
@@ -833,6 +944,19 @@ pub fn settings_ui(
         );
     }
     action
+}
+
+#[cfg(test)]
+mod tuned_tests {
+    use super::*;
+
+    #[test]
+    fn a_value_is_set_in_a_file_of_settings_or_added_to_it() {
+        let ini = "temperature = 200\nretract_length = 5\n";
+        assert_eq!(with_value(ini, "retract_length", "3.5"), "temperature = 200\nretract_length = 3.5\n");
+        assert_eq!(with_value(ini, "pressure_advance", "0.04"), "temperature = 200\nretract_length = 5\npressure_advance = 0.04\n");
+        assert_eq!(profile_value(&with_value("", "hole_grow", "0.1"), "hole_grow"), Some("0.1"));
+    }
 }
 
 #[cfg(test)]

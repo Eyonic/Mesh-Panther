@@ -215,6 +215,9 @@ pub struct Settings {
     /// (0: as `accel`): the wall that shows, the other walls, infill,
     /// closed layers, the top that shows, the first layer.
     pub accels: [f64; 6],
+    /// Klipper's pressure advance for this print (0: left as the printer
+    /// has it).
+    pub pressure_advance: f64,
     /// A print for tuning the printer: one setting changes step by step
     /// as the print rises.
     pub tune: Option<Tune>,
@@ -306,6 +309,7 @@ impl Default for Settings {
             top_thick: 0.0,
             bottom_thick: 0.0,
             accels: [0.0; 6],
+            pressure_advance: 0.0,
             tune: None,
             centre: [110.0, 110.0],
             start: String::new(),
@@ -326,6 +330,14 @@ pub enum Tuned {
     /// How far the plastic is pulled back in mm: look for the lowest
     /// step with no threads between the towers.
     Retraction,
+    /// How much plastic a line gets (1 = as worked out): flat tiles side
+    /// by side, each with its own; look for the smoothest top, with no
+    /// gaps between the lines and no ridges.
+    Flow,
+    /// How much plastic the hot end melts, in mm³ a second: a long thin
+    /// tower printed faster at every step; look for where the wall turns
+    /// dull or gets holes, and stay a little under that.
+    MaxFlow,
 }
 
 /// A tuning print: what changes, from what (at the bed) to what (at the
@@ -340,6 +352,17 @@ pub struct Tune {
 }
 
 impl Tune {
+    const TILE: f64 = 18.0;
+    const TILE_PITCH: f64 = 22.0;
+
+    /// Which tile of a flow print lies at so many mm from the middle of
+    /// the row, counted from the left.
+    pub fn tile_at(&self, from_middle: f64) -> usize {
+        let steps = self.steps.max(2);
+        let row = (steps - 1) as f64 * Self::TILE_PITCH + Self::TILE;
+        (((from_middle + row / 2.0 + (Self::TILE_PITCH - Self::TILE) / 2.0) / Self::TILE_PITCH).floor().max(0.0) as usize).min(steps - 1)
+    }
+
     /// The value in a step (the lowest is 0).
     pub fn value(&self, step: usize) -> f64 {
         let last = self.steps.max(2) - 1;
@@ -357,8 +380,18 @@ impl Tune {
             let faces = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
             faces.iter().flat_map(|f| [[c(f[0]), c(f[1]), c(f[2])], [c(f[0]), c(f[2]), c(f[3])]]).collect()
         }
+        if self.what == Tuned::Flow {
+            // (Tiles in a row; a lip on the first, to know which is which.)
+            let mut part = block([6.0, -3.0, 0.0], [12.0, 0.0, 1.6]);
+            for step in 0..self.steps.max(2) {
+                let x = step as f64 * Self::TILE_PITCH;
+                part.extend(block([x, 0.0, 0.0], [x + Self::TILE, Self::TILE, 1.6]));
+            }
+            return part;
+        }
         let towers: Vec<([f64; 2], [f64; 2])> = match self.what {
             Tuned::PressureAdvance => vec![([0.0, 0.0], [40.0, 40.0])],
+            Tuned::MaxFlow => vec![([0.0, 0.0], [100.0, 20.0])],
             _ => vec![([0.0, 0.0], [12.0, 12.0]), ([32.0, 0.0], [44.0, 12.0])],
         };
         let mut part = Vec::new();
@@ -374,6 +407,55 @@ impl Tune {
         }
         part
     }
+}
+
+/// A part for finding how much wider holes must be drawn to fit: a strip
+/// with six round holes, drawn 6.0, 6.1 … 6.5 mm across (counted from
+/// the end with the lip), and a peg 6.0 mm across to try in them.
+pub fn fit_part() -> Vec<Triangle> {
+    const SIDES: usize = 48;
+    let round = |cx: f64, cy: f64, r: f64| -> Vec<[f64; 2]> {
+        (0..SIDES).map(|k| (k as f64 * std::f64::consts::TAU / SIDES as f64).sin_cos()).map(|(sin, cos)| [cx + r * cos, cy + r * sin]).collect()
+    };
+    let at = |p: [f64; 2], z: f64| [p[0] as f32, p[1] as f32, z as f32];
+    let mut part: Vec<Triangle> = Vec::new();
+    let wall = |part: &mut Vec<Triangle>, a: [f64; 2], b: [f64; 2], lo: f64, hi: f64| {
+        part.push([at(a, lo), at(b, lo), at(b, hi)]);
+        part.push([at(a, lo), at(b, hi), at(a, hi)]);
+    };
+    let (cell, high) = (14.0, 5.0);
+    for hole in 0..6 {
+        let (cx, cy) = (cell * (hole as f64 + 0.5), cell / 2.0);
+        let inner = round(cx, cy, 3.0 + hole as f64 * 0.05);
+        // (The same way out from the middle, to the edge of the square.)
+        let outer: Vec<[f64; 2]> = round(0.0, 0.0, 1.0).iter().map(|d| [cx + d[0] * cell / 2.0 / d[0].abs().max(d[1].abs()), cy + d[1] * cell / 2.0 / d[0].abs().max(d[1].abs())]).collect();
+        for k in 0..SIDES {
+            let n = (k + 1) % SIDES;
+            wall(&mut part, inner[n], inner[k], 0.0, high);
+            wall(&mut part, outer[k], outer[n], 0.0, high);
+            part.push([at(inner[k], high), at(outer[k], high), at(outer[n], high)]);
+            part.push([at(inner[k], high), at(outer[n], high), at(inner[n], high)]);
+            part.push([at(inner[k], 0.0), at(outer[n], 0.0), at(outer[k], 0.0)]);
+            part.push([at(inner[k], 0.0), at(inner[n], 0.0), at(outer[n], 0.0)]);
+        }
+    }
+    // The lip at the end with the smallest hole, and the peg on its foot.
+    let block = |lo: [f64; 3], hi: [f64; 3]| -> Vec<Triangle> {
+        let c = |i: usize| [0, 1, 2].map(|a| if i >> a & 1 == 0 { lo[a] as f32 } else { hi[a] as f32 });
+        let faces = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
+        faces.iter().flat_map(|f| [[c(f[0]), c(f[1]), c(f[2])], [c(f[0]), c(f[2]), c(f[3])]]).collect()
+    };
+    part.extend(block([-4.0, 4.0, 0.0], [0.0, 10.0, high]));
+    part.extend(block([0.0, 22.0, 0.0], [14.0, 36.0, 1.2]));
+    let peg = round(7.0, 29.0, 3.0);
+    let (lo, hi, mid) = (1.2, 13.2, [7.0, 29.0]);
+    for k in 0..SIDES {
+        let n = (k + 1) % SIDES;
+        wall(&mut part, peg[k], peg[n], lo, hi);
+        part.push([at(mid, hi), at(peg[k], hi), at(peg[n], hi)]);
+        part.push([at(mid, lo), at(peg[n], lo), at(peg[k], lo)]);
+    }
+    part
 }
 
 /// The shape of the infill.

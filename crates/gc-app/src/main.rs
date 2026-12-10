@@ -35,9 +35,13 @@ USAGE:
         with a photo instead of G-code: [--turned] [--flat] [--width MM] [--thickness MM] [--stl OUT.stl] [--save-as OUT.gcode]
     gcode-cad --slice PART.stl OUT.gcode [20%] [supports|trees] [raft] [best-side] [smooth] [fine] [lines|squares|triangles|gyroid|cubes|honeycomb|rings] [vase] [ears] [sandwich] [inside-travel] [light-inside|adaptive] [slanted-seam] [rough] [x3] [holes+0.1]
                                         slice with gcode-cad's own slicer and your printer profile
-    gcode-cad --tune temperature|pressure|pull-back FROM TO OUT.gcode
+    gcode-cad --tune temperature|pressure|pull-back|flow|max-flow FROM TO OUT.gcode
                                            a print for tuning your printer: the setting changes
-                                           step by step from the bed up (pressure: Klipper only)
+                                           step by step from the bed up (pressure: Klipper only;
+                                           flow: tiles side by side)
+    gcode-cad --tune fit OUT.gcode         a strip of holes and a peg, to find how much wider
+                                           holes must be made to fit
+    gcode-cad --tuned WHAT VALUE           keep the value that came out best for new prints
     gcode-cad --printer-profile FILE.gcode take the printer settings (start and end G-code,
                                            speeds, retraction) from a file PrusaSlicer made;
                                            parts designed here are then sliced the same way
@@ -79,9 +83,14 @@ fn main() -> ExitCode {
             (Some(stl), Some(out)) => report(app::slice_file(&PathBuf::from(stl), &PathBuf::from(out), &args[3..]).map(|done| println!("{done}"))),
             _ => usage_error("--slice needs an STL file and a name for the G-code"),
         },
-        Some("--tune") => match (args.get(1), args.get(2).and_then(|n| n.parse::<f64>().ok()), args.get(3).and_then(|n| n.parse::<f64>().ok()), args.get(4)) {
+        Some("--tune") => match (args.get(1).map(String::as_str), args.get(2).and_then(|n| n.parse::<f64>().ok()), args.get(3).and_then(|n| n.parse::<f64>().ok()), args.get(4)) {
+            (Some("fit"), _, _, _) if args.len() == 3 => report(app::tune_file("fit", 0.0, 0.0, &PathBuf::from(&args[2])).map(|done| println!("{done}"))),
             (Some(what), Some(from), Some(to), Some(out)) => report(app::tune_file(what, from, to, &PathBuf::from(out)).map(|done| println!("{done}"))),
-            _ => usage_error("--tune needs what to tune (temperature, pressure or pull-back), the first and the last value, and a name for the G-code"),
+            _ => usage_error("--tune needs what to tune (temperature, pressure, pull-back, flow or max-flow), the first and the last value, and a name for the G-code; or: --tune fit OUT.gcode"),
+        },
+        Some("--tuned") => match (args.get(1), args.get(2).and_then(|n| n.parse::<f64>().ok())) {
+            (Some(what), Some(value)) => report(app::use_tuned(what, value).map(|done| println!("{done}"))),
+            _ => usage_error("--tuned needs what was tuned (temperature, pressure, pull-back, flow, max-flow or fit) and the value that came out best"),
         },
         Some("--render") => match headless::RenderArgs::parse(&args[1..]) {
             Ok(render) => report(headless::render(&render)),

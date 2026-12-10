@@ -681,14 +681,24 @@ What it does:
   first line).
 
 Tuning prints: in the Printer window, under "Tune the printer", or
-`gcode-cad --tune temperature|pressure|pull-back FROM TO OUT.gcode`. A
-small print on which one setting changes step by step from the bed up,
-with a groove where each step begins: two towers with a bridge in every
-step for the nozzle temperature, a square tower for Klipper's pressure
-advance, two towers the nozzle hops between for how far the plastic is
-pulled back. The file lists the value of every step, and the screen of
-the printer shows it while printing. Nothing is sent to the printer
-until you send it yourself.
+`gcode-cad --tune WHAT FROM TO OUT.gcode`. A small print on which one
+setting changes step by step, with a groove where each step begins:
+
+- `temperature`: two towers with a bridge in every step;
+- `pressure`: a square tower for Klipper's pressure advance;
+- `pull-back`: two towers the nozzle hops between;
+- `flow`: flat tiles side by side, each with its own share of plastic,
+  counted from the one with the lip;
+- `max-flow`: a long thin tower printed faster at every step, to find
+  how much plastic a second the hot end melts;
+- `fit` (no values): a strip with six holes from 6.0 to 6.5 mm and a
+  6.0 mm peg, to find how much wider holes must be made.
+
+The file lists the value of every step, and the screen of the printer
+shows it while printing. "Keep it for new prints" (or `gcode-cad --tuned
+WHAT VALUE`) writes the value that came out best into your printer
+settings on this computer, so every part sliced from now on uses it.
+Nothing is sent to the printer until you send it yourself.
 
 What it does not do yet: more than one material. It has not
 been proven on a real print yet, so PrusaSlicer stays the standard.
