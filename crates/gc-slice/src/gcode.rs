@@ -108,6 +108,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
     }
     let (mut part_now, mut highest) = (None, 0.0f64);
     let mut fan_now = 0.0f64;
+    let mut flow_before: Option<(P, f64)> = None;
     let mut pressure_now = -1.0f64;
     for (n, only) in rounds {
         let layer = &layers[n];
@@ -641,6 +642,9 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                 continue;
             }
             let mut speed_now = 0.0;
+            // (How much plastic a second the line before this one ended
+            // with, when this one begins where that one stopped.)
+            let before = flow_before.take().filter(|(end, _)| away(*end, points[0]) < 1.0).map(|(_, flow)| flow);
             let lengths: Vec<f64> = if s.small_flow && n > 0 && !path.closed && matches!(kind, Kind::Solid | Kind::Top) && path.width == 0.0 {
                 points.windows(2).map(|w| away(w[0], w[1])).collect()
             } else {
@@ -686,7 +690,8 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
             // The plastic a second changing gently: where a slow stretch
             // and a fast one meet, the fast one in short steps that climb
             // to its speed, or come down from it.
-            if s.flow_slope > 0.0 && !lifted && pieces.windows(2).any(|w| (w[0].2 * w[0].3 - w[1].2 * w[1].3).abs() * thread > 0.5) {
+            let jump = before.zip(pieces.first()).is_some_and(|(was, first)| first.2 * first.3 * thread > was + 0.5);
+            if s.flow_slope > 0.0 && !lifted && (jump || pieces.windows(2).any(|w| (w[0].2 * w[0].3 - w[1].2 * w[1].3).abs() * thread > 0.5)) {
                 let mut short: Vec<(P, P, f64, f64)> = Vec::new();
                 for (a, b, speed, per_mm) in &pieces {
                     let count = (away(*a, *b) / 2.0).ceil().max(1.0) as usize;
@@ -703,6 +708,14 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                         short[k].2 = (most / (short[k].3 * thread)).max(short[k].2.min(5.0));
                     }
                 };
+                // (From the line before: the first step climbs from what
+                // that one ended with.)
+                if let (true, Some(was)) = (jump, before) {
+                    let most = was + s.flow_slope * away(short[0].0, short[0].1) / short[0].2.max(1.0);
+                    if flow(&short[0]) > most && short[0].3 > 0.0 {
+                        short[0].2 = (most / (short[0].3 * thread)).max(short[0].2.min(5.0));
+                    }
+                }
                 for k in 1..short.len() {
                     limit(&mut short, k, k - 1);
                 }
@@ -711,6 +724,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                 }
                 pieces = short;
             }
+            flow_before = pieces.last().filter(|_| s.flow_slope > 0.0 && !lifted).map(|last| (last.1, last.2 * last.3 * thread));
             for (k, (from, to, speed, per_mm)) in pieces.into_iter().enumerate() {
                 if (speed - speed_now).abs() > 0.008 {
                     let _ = writeln!(g, "G1 F{:.0}", speed * 60.0);

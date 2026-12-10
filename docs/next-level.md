@@ -13,7 +13,7 @@ the person using the program. **Done** marks what is in the program.
 |---|------|---------|------|-------|
 | 1 | Less plastic on very short lines of a closed layer (small area flow compensation) | high | small |**done** (a switch, off unless asked) |
 | 2 | Closed tops filled from one side to the other (monotonic) | high | small | **done** |
-| 3 | Never more plastic a second than the hot end melts, and the flow changing gently (extrusion rate smoothing) | high | medium | **done** along a line (not yet from one line to the next) |
+| 3 | Never more plastic a second than the hot end melts, and the flow changing gently (extrusion rate smoothing) | high | medium | **done** along a line, and climbing from the line before when the next one begins where it stopped (not yet slowing down ahead of a slower line) |
 | 4 | Print time as Klipper plans the moves | high | medium | **done** (acceleration and corners; not yet read from the printer) |
 | 5 | A few plain questions instead of settings, and a list of what was changed | high | medium | **done**: quick choices first, all settings behind one button, a row of what is switched on, a search box |
 | 6 | Outer wall not pushed out by the inner one (precise wall); inner, outer, inner order | high | small | **done** |
@@ -22,8 +22,8 @@ the person using the program. **Done** marks what is in the program.
 | 9 | Walls of changing width in thin places (Arachne), simplified | high | large | thin places only |
 | 10 | Pressure advance that follows flow and acceleration (adaptive) | medium | small |by flow **done** (the table is written by hand in tuned.ini: `pressure_advance_by_flow = 2:0.045, 8:0.036`) |
 | 11 | Overhang speed blended by how much hangs | medium | small | in steps **done** |
-| 12 | Closed skin kept thick enough on slopes; tiny infill islands made solid | medium | medium | partly |
-| 13 | Infill ends hooked along the wall; thick infill every few layers | medium | small |thick infill every other layer **done** |
+| 12 | Closed skin kept thick enough on slopes; tiny infill islands made solid | medium | medium | **done**: a closed skin counts the layers above and below it, so a slope stays closed; small rooms of infill are filled solid |
+| 13 | Infill ends hooked along the wall; thick infill every few layers | medium | small |both **done**: the ends are joined along the wall, thick infill every other layer |
 | 14 | Top surfaces following the true shape between layers (Z contouring) | medium | large |**done** (a switch, off unless asked; walls are not lowered yet) |
 | 15 | Nozzle lifted along a slope or spiral; height made exact; slanted seam only where it helps | low | small | lift along a slope **done** |
 
