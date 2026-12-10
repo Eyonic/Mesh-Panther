@@ -646,6 +646,8 @@ What it does:
   Klipper can leave out one that came loose while the others go on
   (`[exclude_object]` in the printer's settings);
 - the fill running two, three or four ways, layer after layer;
+- the seam at the back, the front, the left or the right of the part,
+  at the nearest corner, or scattered;
 - "One wall on top": no rings of inner walls in the top that shows;
 - "Round holes with flat sides, true to size" (polyholes);
 - "Pads under sharp corners" (mouse ears), and "Outer wall between the
@@ -716,7 +718,7 @@ What it does not do yet: more than one material. It has not
 been proven on a real print yet, so PrusaSlicer stays the standard.
 
 From a terminal, with your printer profile: `gcode-cad --slice part.stl
-part.gcode [20%] [supports|trees] [raft] [best-side] [smooth] [fine] [lines|squares|triangles|gyroid|cubes|honeycomb|rings] [vase] [ears] [polyholes] [one-top-wall] [sandwich] [inside-travel] [light-inside|adaptive] [slanted-seam] [rough] [three-ways|four-ways] [x3] [holes+0.1] [size150] [turn90] [mirror] [on-front|on-back|on-left|on-right|upside-down]`.
+part.gcode [20%] [supports|trees] [raft] [best-side] [smooth] [fine] [lines|squares|triangles|gyroid|cubes|honeycomb|rings] [vase] [ears] [polyholes] [one-top-wall] [seam-back|seam-front|seam-left|seam-right|seam-nearest|seam-scattered] [sandwich] [inside-travel] [light-inside|adaptive] [slanted-seam] [rough] [three-ways|four-ways] [x3] [holes+0.1] [size150] [turn90] [mirror] [on-front|on-back|on-left|on-right|upside-down]`.
 
 Two tools to judge what it makes, both in `crates/gc-slice/examples`:
 

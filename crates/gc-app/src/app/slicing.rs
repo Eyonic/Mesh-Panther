@@ -57,6 +57,10 @@ pub struct SliceSettings {
     /// ways across each other, 1 three ways (0, 60, 120 degrees), 2 four
     /// ways (0, 45, 90, 135 degrees).
     pub fill_ways: u8,
+    /// Where its own slicer puts the seam: 0 as the printer settings say,
+    /// 1 at the back, 2 the front, 3 the left, 4 the right, 5 the nearest
+    /// corner, 6 somewhere else on every layer.
+    pub seam: u8,
     /// Its own slicer prints only the outer wall where a layer is a top.
     pub one_top_wall: bool,
     /// Its own slicer prints round holes with flat sides, true to size.
@@ -97,6 +101,7 @@ impl Default for SliceSettings {
             side_down: 0,
             mirror: false,
             fill_ways: 0,
+            seam: 0,
             one_top_wall: false,
             polyholes: false,
             ears: false,
@@ -263,6 +268,7 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         side_down: 0,
         mirror: false,
         fill_ways: 0,
+        seam: 0,
         one_top_wall: matches!(profile_value(ini, "top_one_perimeter_type"), Some("top") | Some("topmost")),
         polyholes: false,
         ears: false,
@@ -483,8 +489,14 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         bottom: number("bottom_solid_layers", 4.0).clamp(0.0, 30.0) as usize,
         skirt_distance: number("skirt_distance", base.skirt_distance).clamp(0.0, 50.0),
         skirt_layers: number("skirt_height", 1.0).clamp(1.0, 20.0) as usize,
-        seam_nearest: profile_value(&ini, "seam_position") == Some("nearest"),
-        seam_random: profile_value(&ini, "seam_position") == Some("random"),
+        seam_nearest: if s.seam == 0 { profile_value(&ini, "seam_position") == Some("nearest") } else { s.seam == 5 },
+        seam_random: if s.seam == 0 { profile_value(&ini, "seam_position") == Some("random") } else { s.seam == 6 },
+        seam_side: match s.seam {
+            2 => Some([0.0, -1.0]),
+            3 => Some([-1.0, 0.0]),
+            4 => Some([1.0, 0.0]),
+            _ => None,
+        },
         one_top_wall: s.one_top_wall,
         xy_grow: number("xy_size_compensation", 0.0).clamp(-1.0, 1.0),
         fill_angle: number("fill_angle", 45.0),
@@ -604,6 +616,12 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "ears" => s.ears = true,
             "polyholes" => s.polyholes = true,
             "one-top-wall" => s.one_top_wall = true,
+            "seam-back" => s.seam = 1,
+            "seam-front" => s.seam = 2,
+            "seam-left" => s.seam = 3,
+            "seam-right" => s.seam = 4,
+            "seam-nearest" => s.seam = 5,
+            "seam-scattered" => s.seam = 6,
             "sandwich" => s.sandwich = true,
             "inside-travel" => s.inside_travel = true,
             "light-inside" => s.under_roofs = true,
@@ -626,7 +644,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             }
             other => match other.strip_suffix('%').and_then(|n| n.parse::<f32>().ok()) {
                 Some(infill) => s.infill = infill.clamp(0.0, 100.0),
-                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, vase, ears, polyholes, one-top-wall, sandwich, inside-travel, light-inside, adaptive, slanted-seam, rough, three-ways, four-ways, mirror, on-front, on-back, on-left, on-right, upside-down, size150 (percent), turn90 (degrees), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
+                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, vase, ears, polyholes, one-top-wall, seam-back, seam-front, seam-left, seam-right, seam-nearest, seam-scattered, sandwich, inside-travel, light-inside, adaptive, slanted-seam, rough, three-ways, four-ways, mirror, on-front, on-back, on-left, on-right, upside-down, size150 (percent), turn90 (degrees), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
             },
         }
     }
@@ -998,6 +1016,19 @@ pub fn settings_ui(
         ui.checkbox(&mut s.scarf, "Slanted seam").on_hover_text(
             "The outer wall of every layer begins thin and low and ends thinning out over its own beginning, so the seam is a long overlap and no bump or groove. New and not yet proven on a real print.",
         );
+        ui.horizontal(|ui| {
+            ui.label("Seam");
+            const SEAMS: [&str; 7] = ["As my printer settings say", "At the back", "At the front", "On the left", "On the right", "The nearest corner", "Scattered"];
+            egui::ComboBox::from_id_salt("seam-place")
+                .selected_text(SEAMS[s.seam.min(6) as usize])
+                .show_ui(ui, |ui| {
+                    for (n, seam) in SEAMS.iter().enumerate() {
+                        ui.selectable_value(&mut s.seam, n as u8, *seam);
+                    }
+                })
+                .response
+                .on_hover_text("Where every wall begins and ends, which shows as a thin line up the part. Put it on the side nobody looks at; turn the part on the bed to choose the spot. Scattered gives dots all over and no line.");
+        });
         ui.horizontal(|ui| {
             ui.label("Fill runs");
             const WAYS: [&str; 3] = ["Two ways, across each other", "Three ways (0°, 60°, 120°)", "Four ways (0°, 45°, 90°, 135°)"];

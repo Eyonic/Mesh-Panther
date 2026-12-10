@@ -71,6 +71,9 @@ pub struct Settings {
     /// the part), or at the corner nearest to where the nozzle is (less
     /// moving about).
     pub seam_nearest: bool,
+    /// The side of the part the seam is put on, as a way to look along
+    /// the bed (none: the back, `[0, 1]`).
+    pub seam_side: Option<P>,
     /// The seam of every layer somewhere else: no line up the part, but
     /// dots all over it.
     pub seam_random: bool,
@@ -268,6 +271,7 @@ impl Default for Settings {
             skirt_layers: 1,
             skirt_min: 0.0,
             seam_nearest: false,
+            seam_side: None,
             seam_random: false,
             brim: 0.0,
             supports: false,

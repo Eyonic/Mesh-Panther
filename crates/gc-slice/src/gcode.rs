@@ -220,9 +220,11 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                                 })
                                 .unwrap_or(0)
                         } else {
-                            (0..p.points.len())
-                                .max_by(|&a, &b| (p.points[a][1], p.points[a][0]).partial_cmp(&(p.points[b][1], p.points[b][0])).unwrap())
-                                .unwrap_or(0)
+                            // (Furthest that way; of equals, the one furthest to
+                            // the right of it.)
+                            let way = s.seam_side.unwrap_or([0.0, 1.0]);
+                            let far = |q: P| (q[0] * way[0] + q[1] * way[1], q[0] * way[1] - q[1] * way[0]);
+                            (0..p.points.len()).max_by(|&a, &b| far(p.points[a]).partial_cmp(&far(p.points[b])).unwrap()).unwrap_or(0)
                         };
                         (i, seam, away(here, p.points[seam]))
                     })

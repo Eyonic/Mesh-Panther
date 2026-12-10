@@ -1243,3 +1243,36 @@ fn a_top_gets_only_the_wall_that_shows() {
     // A layer with nothing bare is the same with and without.
     assert_eq!(layer_of(&all, 5), layer_of(&one, 5));
 }
+
+#[test]
+fn the_seam_goes_to_the_side_asked_for() {
+    // A round post: the seam of every layer where it reaches furthest
+    // that way.
+    let post: Vec<[f64; 2]> = (0..40).map(|k| (k as f64 * std::f64::consts::TAU / 40.0).sin_cos()).map(|(sin, cos)| [10.0 * cos, 10.0 * sin]).collect();
+    let part = prism(&post, 3.0);
+    let start = |side: Option<[f64; 2]>| -> Vec<[f64; 2]> {
+        let text = slice(&part, &Settings { skirt: false, seam_side: side, ..Settings::default() }).unwrap().gcode;
+        (2..12).map(|l| printed(layer_of(&text, l), "External perimeter")[0].0).collect()
+    };
+    for (side, want) in [(None, [110.0, 119.8]), (Some([0.0, -1.0]), [110.0, 100.2]), (Some([-1.0, 0.0]), [100.2, 110.0]), (Some([1.0, 0.0]), [119.8, 110.0])] {
+        for at in start(side) {
+            assert!((at[0] - want[0]).hypot(at[1] - want[1]) < 0.9, "{side:?}: {at:?}");
+        }
+    }
+}
+
+/// A post with this outline (bulging everywhere, counter-clockwise), so high.
+fn prism(outline: &[[f64; 2]], high: f64) -> Vec<Triangle> {
+    let at = |p: [f64; 2], z: f64| [p[0] as f32, p[1] as f32, z as f32];
+    let mut part = Vec::new();
+    for k in 0..outline.len() {
+        let (a, b) = (outline[k], outline[(k + 1) % outline.len()]);
+        part.push([at(a, 0.0), at(b, 0.0), at(b, high)]);
+        part.push([at(a, 0.0), at(b, high), at(a, high)]);
+        if k > 0 && k + 1 < outline.len() {
+            part.push([at(outline[0], high), at(a, high), at(b, high)]);
+            part.push([at(outline[0], 0.0), at(b, 0.0), at(a, 0.0)]);
+        }
+    }
+    part
+}
