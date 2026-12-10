@@ -316,6 +316,11 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
     let in_spots = |z: f64, pick: &dyn Fn(&crate::Spot) -> bool| -> Shapes {
         let mut all = Shapes::new();
         for spot in s.spots.iter().filter(|spot| pick(spot)) {
+            if let Some(half) = spot.flat {
+                let c = [spot.at[0] + shift[0] as f64, spot.at[1] + shift[1] as f64];
+                all = either(&all, &vec![vec![vec![[c[0] - half[0], c[1] - half[1]], [c[0] + half[0], c[1] - half[1]], [c[0] + half[0], c[1] + half[1]], [c[0] - half[0], c[1] + half[1]]]]]);
+                continue;
+            }
             let dz = z - (spot.at[2] + shift[2] as f64);
             if spot.radius > 0.2 && dz.abs() < spot.radius {
                 let r = (spot.radius * spot.radius - dz * dz).sqrt();

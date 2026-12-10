@@ -612,6 +612,28 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
     };
     let mut spots: Vec<gc_slice::Spot> = Vec::new();
     let others = if tune.is_none() && s.own { plate() } else { Vec::new() };
+    // The other parts that are made their own way: a box round each, in
+    // which the infill and the walls are as asked for that part.
+    let ways = PLATE_WAYS.lock().map(|w| w.clone()).unwrap_or_default();
+    let own_way = |boxes: &[[f64; 4]], from: &[usize], mine: usize| -> Vec<gc_slice::Spot> {
+        // (The boxes are measured from the middle of all parts; the
+        // triangles from their lowest corner.)
+        let reach = [boxes.iter().map(|b| b[2]).fold(0.0, f64::max), boxes.iter().map(|b| b[3]).fold(0.0, f64::max)];
+        boxes
+            .iter()
+            .zip(from)
+            .filter_map(|(b, which)| {
+                let way = ways.get(which.checked_sub(mine)?).copied()?;
+                (way.0 >= 0.0 || way.1 > 0).then(|| gc_slice::Spot {
+                    at: [(b[0] + b[2]) / 2.0 + reach[0], (b[1] + b[3]) / 2.0 + reach[1], 0.0],
+                    flat: Some([(b[2] - b[0]) / 2.0 + 0.5, (b[3] - b[1]) / 2.0 + 0.5]),
+                    infill: (way.0 >= 0.0).then_some(way.0.clamp(0.0, 100.0) as f64),
+                    walls: (way.1 > 0).then_some(way.1 as usize),
+                    ..gc_slice::Spot::default()
+                })
+            })
+            .collect()
+    };
     // (Laid out among other parts, the dabs go along as specks on each
     // copy of this one, and are picked out again where they ended up.)
     let speck = |t: &gc_slice::Triangle| t[0] == t[1] && t[1] == t[2];
@@ -627,7 +649,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
             let bytes = std::fs::read(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
             parts.push(gc_slice::read_stl(&bytes).map_err(|e| format!("{}: {e}", path.display()))?.into_iter().filter(|t| !speck(t)).collect());
         }
-        let (all, boxes, high) = in_rows_apart(parts, bed, round + 3.0).map_err(|_| {
+        let (all, boxes, high, from) = in_rows_apart(parts, bed, round + 3.0).map_err(|_| {
             format!("Printed one after the other, the parts must lie {round:.0} mm apart for the print head to pass, and so they do not fit on the bed. Print them together layer by layer, or take one off.")
         })?;
         let mut order: Vec<usize> = (0..boxes.len()).collect();
@@ -638,6 +660,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
             ));
         }
         one_by_one = order;
+        spots.extend(own_way(&boxes, &from, s.copies.clamp(1, 100) as usize));
         let mut all = all;
         if !dabs.is_empty() {
             let specks: Vec<[f32; 3]> = all.iter().filter(|t| speck(t)).map(|t| t[0]).collect();
@@ -653,7 +676,8 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
             let bytes = std::fs::read(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
             parts.push(gc_slice::read_stl(&bytes).map_err(|e| format!("{}: {e}", path.display()))?.into_iter().filter(|t| !speck(t)).collect());
         }
-        let (mut all, boxes) = in_rows(parts, bed)?;
+        let (mut all, boxes, _, from) = in_rows_apart(parts, bed, 6.0)?;
+        spots.extend(own_way(&boxes, &from, s.copies.clamp(1, 100) as usize));
         if !dabs.is_empty() {
             let specks: Vec<[f32; 3]> = all.iter().filter(|t| speck(t)).map(|t| t[0]).collect();
             all.retain(|t| !speck(t));
@@ -1096,6 +1120,10 @@ pub fn patch() -> &'static std::sync::Mutex<Patch> {
 /// (STL files), until the program closes.
 static PLATE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
+/// How each of them is made, where that is not as everything else:
+/// infill in percent (under 0: as everywhere) and walls (0: as everywhere).
+static PLATE_WAYS: std::sync::Mutex<Vec<(f32, u8)>> = std::sync::Mutex::new(Vec::new());
+
 /// Those parts.
 pub fn plate() -> Vec<PathBuf> {
     PLATE.lock().map(|p| p.clone()).unwrap_or_default()
@@ -1116,30 +1144,34 @@ pub fn add_to_plate(path: &Path) -> Result<String, String> {
 
 /// Different parts in rows on the bed, 6 mm apart, the deepest first;
 /// and the box round each, from the middle of them all.
+#[cfg(test)]
 fn in_rows(parts: Vec<Vec<gc_slice::Triangle>>, bed: Bed) -> Result<(Vec<gc_slice::Triangle>, Vec<[f64; 4]>), String> {
-    in_rows_apart(parts, bed, 6.0).map(|(all, boxes, _)| (all, boxes))
+    in_rows_apart(parts, bed, 6.0).map(|(all, boxes, _, _)| (all, boxes))
 }
 
 /// The same so many mm apart, and how high each part is.
-fn in_rows_apart(parts: Vec<Vec<gc_slice::Triangle>>, bed: Bed, apart: f32) -> Result<(Vec<gc_slice::Triangle>, Vec<[f64; 4]>, Vec<f32>), String> {
+/// (Last: which of the parts given each box is.)
+fn in_rows_apart(parts: Vec<Vec<gc_slice::Triangle>>, bed: Bed, apart: f32) -> Result<(Vec<gc_slice::Triangle>, Vec<[f64; 4]>, Vec<f32>, Vec<usize>), String> {
     #[allow(non_snake_case)]
     let GAP = apart;
     let room = [bed.max[0] - bed.min[0], bed.max[1] - bed.min[1]];
     // Each from its own lowest corner, with its size.
-    let mut sized: Vec<(Vec<gc_slice::Triangle>, [f32; 3])> = parts
+    let mut sized: Vec<(Vec<gc_slice::Triangle>, [f32; 3], usize)> = parts
         .into_iter()
-        .filter(|part| !part.is_empty())
-        .map(|part| {
+        .enumerate()
+        .filter(|(_, part)| !part.is_empty())
+        .map(|(from, part)| {
             let lo = [0, 1, 2].map(|a| part.iter().flatten().map(|p| p[a]).fold(f32::MAX, f32::min));
             let hi = [0, 1, 2].map(|a| part.iter().flatten().map(|p| p[a]).fold(f32::MIN, f32::max));
-            (part.into_iter().map(|t| t.map(|p| [p[0] - lo[0], p[1] - lo[1], p[2] - lo[2]])).collect(), [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]])
+            (part.into_iter().map(|t| t.map(|p| [p[0] - lo[0], p[1] - lo[1], p[2] - lo[2]])).collect(), [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]], from)
         })
         .collect();
     sized.sort_by(|a, b| b.1[1].total_cmp(&a.1[1]));
     let (mut x, mut y, mut row_deep) = (0.0f32, 0.0f32, 0.0f32);
     let (mut all, mut boxes, mut reach) = (Vec::new(), Vec::new(), [0.0f32; 2]);
-    let mut high = Vec::new();
-    for (part, size) in sized {
+    let (mut high, mut from) = (Vec::new(), Vec::new());
+    for (part, size, which) in sized {
+        from.push(which);
         if x > 0.0 && x + size[0] > room[0] {
             (x, y, row_deep) = (0.0, y + row_deep + GAP, 0.0);
         }
@@ -1153,7 +1185,7 @@ fn in_rows_apart(parts: Vec<Vec<gc_slice::Triangle>>, bed: Bed, apart: f32) -> R
         (x, row_deep) = (x + size[0] + GAP, row_deep.max(size[1]));
     }
     let boxes = boxes.into_iter().map(|b| [(b[0] - reach[0] / 2.0) as f64, (b[1] - reach[1] / 2.0) as f64, (b[2] - reach[0] / 2.0) as f64, (b[3] - reach[1] / 2.0) as f64]).collect();
-    Ok((all, boxes, high))
+    Ok((all, boxes, high, from))
 }
 
 /// So many of a part in rows on the bed, 6 mm apart: as square a block
@@ -1836,10 +1868,45 @@ pub fn settings_ui(
                         off = Some(n);
                     }
                 });
+                // (Its own infill and walls, when it must differ.)
+                if let Ok(mut ways) = PLATE_WAYS.lock() {
+                    if ways.len() <= n {
+                        ways.resize(n + 1, (-1.0, 0));
+                    }
+                    let way = &mut ways[n];
+                    ui.horizontal(|ui| {
+                        ui.add_space(14.0);
+                        let mut own = way.0 >= 0.0;
+                        ui.checkbox(&mut own, "own infill").on_hover_text("This part gets its own amount of infill instead of that of the rest.");
+                        if own {
+                            if way.0 < 0.0 {
+                                way.0 = s.infill;
+                            }
+                            ui.add(egui::DragValue::new(&mut way.0).speed(0.5).range(0.0..=100.0).suffix(" %"));
+                        } else {
+                            way.0 = -1.0;
+                        }
+                        let mut more = way.1 > 0;
+                        ui.checkbox(&mut more, "more walls").on_hover_text("This part gets more walls than the rest.");
+                        if more {
+                            if way.1 == 0 {
+                                way.1 = 4;
+                            }
+                            ui.add(egui::DragValue::new(&mut way.1).speed(0.1).range(1..=12));
+                        } else {
+                            way.1 = 0;
+                        }
+                    });
+                }
             }
             if let (Some(n), Ok(mut plate)) = (off, PLATE.lock()) {
                 if n < plate.len() {
                     plate.remove(n);
+                }
+                if let Ok(mut ways) = PLATE_WAYS.lock() {
+                    if n < ways.len() {
+                        ways.remove(n);
+                    }
                 }
             }
             if ui.button("Another part on the bed…").on_hover_text("Pick an STL file: it is printed beside this part, in the same print and with the same settings. Klipper can leave out one that came loose while the others go on.").clicked() {
@@ -2142,6 +2209,12 @@ mod tests {
             all
         };
         let (plain, painted) = (infill(false), infill(true));
+        // The other part with infill of its own: more infill again, with
+        // nothing painted.
+        *PLATE_WAYS.lock().unwrap() = vec![(70.0, 0)];
+        let own = infill(false);
+        PLATE_WAYS.lock().unwrap().clear();
+        assert!(own > plain * 1.2, "{plain} {own}");
         PLATE.lock().unwrap().retain(|p| *p != other);
         let _ = std::fs::remove_file(&other);
         assert!(painted > plain * 1.2, "{plain} {painted}");

@@ -54,6 +54,7 @@ If it saves you a failed print, a coffee is welcome:
 | [The slicer inside the program](docs/slicer.md) | What its own slicer can do, how it is checked, tuning prints |
 | [Sending to the printer](docs/printer.md) | Klipper (Moonraker): status, the check before sending, starting and stopping |
 | [From the command line](docs/command-line.md) | Opening, slicing, editing and taking pictures without the window |
+| [Unusual ways of printing](docs/experimental.md) | Layers that are not flat, strings on purpose, loops that droop: what is known and what can be used |
 | [What comes next](docs/next-level.md) | Research into what would make it better, and what of that is done |
 | [The plan](docs/design.md) and [the feature list](docs/features.md) | How it is put together and why |
 

@@ -51,11 +51,14 @@ pub struct Spot {
     pub supports: Option<bool>,
     /// The skin of the part is rough in there.
     pub rough: bool,
+    /// Not a ball but a box at every height, this far each way from
+    /// `at` along x and y: one whole part among others on the bed.
+    pub flat: Option<[f64; 2]>,
 }
 
 impl Default for Spot {
     fn default() -> Self {
-        Spot { at: [0.0; 3], radius: 0.0, infill: None, pattern: None, walls: None, seam: false, supports: None, rough: false }
+        Spot { at: [0.0; 3], radius: 0.0, infill: None, pattern: None, walls: None, seam: false, supports: None, rough: false, flat: None }
     }
 }
 
