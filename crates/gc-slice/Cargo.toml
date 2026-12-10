@@ -8,3 +8,4 @@ license.workspace = true
 i_overlay = "9"
 png = "0.18"
 base64 = "0.22"
+boostvoronoi = "0.12"

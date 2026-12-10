@@ -127,4 +127,7 @@ picture of it.
 
 ## Licence
 
-Apache-2.0, see [LICENSE](LICENSE).
+AGPL-3.0, see [LICENSE](LICENSE). The wall generator
+(`crates/gc-slice/src/arachne`) is a Rust translation of the Arachne code
+of OrcaSlicer, which has it from PrusaSlicer, which has it from CuraEngine
+(Ultimaker); that code is under the AGPL-3.0, and so this program is too.

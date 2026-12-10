@@ -898,6 +898,17 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
     }
     let ini = profile().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
     let number = |key: &str, or: f64| profile_value(&ini, key).and_then(first_number).map_or(or, |v| v as f64);
+    // (A length given in mm, or as so much of the nozzle's width; 0 when
+    // the profile does not say.)
+    let of_nozzle = |key: &str| -> f64 {
+        let hole = number("nozzle_diameter", 0.4).clamp(0.1, 2.0);
+        match profile_value(&ini, key) {
+            Some(text) if text.trim().ends_with('%') => first_number(text).map_or(0.0, |v| v as f64 / 100.0 * hole),
+            Some(text) => first_number(text).map_or(0.0, |v| v as f64),
+            None => 0.0,
+        }
+        .clamp(0.0, 5.0)
+    };
     let base = gc_slice::Settings::default();
     let centre = profile_centre(&ini).unwrap_or([(bed.min[0] + bed.max[0]) / 2.0, (bed.min[1] + bed.max[1]) / 2.0]);
     let settings = gc_slice::Settings {
@@ -971,6 +982,12 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         infill_width: number("infill_extrusion_width", 0.0).clamp(0.0, 1.2),
         support_width: if s.support_width > 0.0 { s.support_width as f64 } else { number("support_material_extrusion_width", 0.0) }.clamp(0.0, 1.2),
         even_walls: s.even_walls || profile_value(&ini, "wall_generator") == Some("arachne") || profile_value(&ini, "perimeter_generator") == Some("arachne"),
+        wall_thinnest: of_nozzle("min_bead_width"),
+        wall_least_part: of_nozzle("min_feature_size"),
+        wall_change_length: of_nozzle("wall_transition_length"),
+        wall_change_slack: of_nozzle("wall_transition_filter_deviation"),
+        wall_change_angle: number("wall_transition_angle", 0.0).clamp(0.0, 59.0),
+        wall_spread: number("wall_distribution_count", 0.0).clamp(0.0, 20.0) as usize,
         overhang_walls: s.overhang_walls || number("extra_perimeters_on_overhangs", 0.0) > 0.5,
         walls_reversed: s.walls_reversed || profile_value(&ini, "wall_direction").is_some_and(|v| matches!(v.trim(), "cw" | "clockwise")),
         tree_angle: if s.tree_angle > 0.0 { s.tree_angle as f64 } else { number("support_tree_angle", number("tree_support_branch_angle", 0.0)) }.clamp(0.0, 60.0),

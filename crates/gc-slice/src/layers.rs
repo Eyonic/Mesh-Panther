@@ -474,6 +474,49 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         .zip(&heights)
         .map(|(o, (_, h))| grown(o, -(w / 2.0 + (s.walls as f64 - overlap) * room_of(*h))))
         .collect();
+    // The walls of every island of every layer, where the lines across a
+    // narrow part share its width: worked out beforehand, as what is left
+    // inside them is where the infill goes.
+    let outer_wide = if s.outer_width > 0.0 { s.outer_width.clamp(w * 0.6, w * 1.5) } else { w };
+    let real: Vec<Vec<Option<(Vec<RealWall>, Shapes)>>> = if s.even_walls && !s.vase && s.walls > 0 {
+        let layer_walls = |i: usize| -> Vec<Option<(Vec<RealWall>, Shapes)>> {
+            let ends = i == 0 || i + 1 == outlines.len();
+            outlines[i].iter().map(|shape| real_walls(&vec![shape.clone()], heights[i].1, outer_wide, w, s, ends)).collect()
+        };
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(outlines.len().max(1));
+        let mut all: Vec<Vec<Option<(Vec<RealWall>, Shapes)>>> = (0..outlines.len()).map(|_| Vec::new()).collect();
+        std::thread::scope(|scope| {
+            let (layer_walls, count) = (&layer_walls, outlines.len());
+            let jobs: Vec<_> = (0..threads).map(|t| scope.spawn(move || (t..count).step_by(threads).map(|i| (i, layer_walls(i))).collect::<Vec<_>>())).collect();
+            for job in jobs {
+                for (i, made) in job.join().unwrap_or_default() {
+                    all[i] = made;
+                }
+            }
+        });
+        all
+    } else {
+        Vec::new()
+    };
+    for (i, layer) in real.iter().enumerate() {
+        if layer.iter().all(|made| made.is_none()) || layer.len() != outlines[i].len() {
+            continue;
+        }
+        let (h, sp) = (heights[i].1, room_of(heights[i].1));
+        let round = h * (1.0 - std::f64::consts::FRAC_PI_4);
+        // (How far in the walls end, and how far in the infill begins.)
+        let walls_end = if s.precise_wall && !s.outer_first { round * 1.5 } else { round / 2.0 } + (outer_wide - round) + (s.walls as f64 - 1.0) * sp;
+        let deeper = w / 2.0 + (s.walls as f64 - overlap) * sp - walls_end;
+        let mut room = Shapes::new();
+        for (shape, made) in outlines[i].iter().zip(layer) {
+            match made {
+                // (Too narrow for a line of infill: left out.)
+                Some((_, left)) => room.extend(grown(&grown(left, -sp * 0.425), sp * 0.425 - deeper)),
+                None => room.extend(grown(&vec![shape.clone()], -(w / 2.0 + (s.walls as f64 - overlap) * sp))),
+            }
+        }
+        inner[i] = room;
+    }
     // More walls in a spot: there the room begins further in.
     let most_walls = s.spots.iter().filter_map(|spot| spot.walls).max().unwrap_or(0).min(12);
     // (And where a layer hangs over the one below, when asked: what
@@ -818,15 +861,16 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         let mut tops: Vec<Path> = Vec::new();
         // One island of the layer after the other, each time the nearest:
         // all the walls of one before the nozzle goes to the next.
-        let mut islands: Vec<&Vec<Vec<P>>> = outlines[i].iter().filter(|shape| shape.first().is_some_and(|c| !c.is_empty())).collect();
+        let mut islands: Vec<(usize, &Vec<Vec<P>>)> = outlines[i].iter().enumerate().filter(|(_, shape)| shape.first().is_some_and(|c| !c.is_empty())).collect();
         while !islands.is_empty() {
             let near = (0..islands.len())
                 .min_by(|&a, &b| {
-                    let away = |n: usize| last_at.map_or(0.0, |at: P| islands[n][0].iter().map(|p| (p[0] - at[0]).hypot(p[1] - at[1])).fold(f64::MAX, f64::min));
+                    let away = |n: usize| last_at.map_or(0.0, |at: P| islands[n].1[0].iter().map(|p| (p[0] - at[0]).hypot(p[1] - at[1])).fold(f64::MAX, f64::min));
                     away(a).total_cmp(&away(b))
                 })
                 .unwrap_or(0);
-            let island: Shapes = vec![islands.swap_remove(near).clone()];
+            let (island_at, island) = islands.swap_remove(near);
+            let island: Shapes = vec![island.clone()];
             let mut mine: Vec<Path> = Vec::new();
             // (On from the back corner of this one: where its walls begin.)
             last_at = island[0][0].iter().copied().max_by(|a, b| (a[1], a[0]).partial_cmp(&(b[1], b[0])).unwrap());
@@ -860,7 +904,93 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                     }
                 }
             }
-            for k in order {
+            // Where a line hangs out over the layer below, it is printed
+            // slower: by how much of its width has nothing under it (its
+            // middle and a quarter to each side).
+            let hanging = |contour: &[P], closed: bool, k: usize| -> Vec<u8> {
+                if i == 0 {
+                    return Vec::new();
+                }
+                let below = &outlines[i - 1];
+                let slow: Vec<u8> = (0..if closed { contour.len() } else { contour.len().saturating_sub(1) })
+                    .map(|a| {
+                        let (p, q) = (contour[a], contour[(a + 1) % contour.len()]);
+                        let long = dist(p, q).max(1e-9);
+                        let (m, side) = ([(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0], [(q[1] - p[1]) / long * w * 0.2, (p[0] - q[0]) / long * w * 0.2]);
+                        let out = |at: P| u8::from(!fill::inside(below, at));
+                        let hangs = out(m) + out([m[0] + side[0], m[1] + side[1]]) + out([m[0] - side[0], m[1] - side[1]]);
+                        // (Over an edge that itself hung out: gently.)
+                        if hangs == 0 && s.curl_slow && k == 0 && i > 1 && !fill::inside(&outlines[i - 2], [m[0] - side[0] * 2.0, m[1] - side[1] * 2.0]) && !fill::inside(&outlines[i - 2], [m[0] + side[0] * 2.0, m[1] + side[1] * 2.0]) {
+                            return 2;
+                        }
+                        hangs
+                    })
+                    .collect();
+                if slow.iter().all(|&k| k == 0) { Vec::new() } else { slow }
+            };
+            // The walls worked out beforehand, when they were: every line
+            // as wide, from point to point, as its share of the part there.
+            let real_here = real.get(i).and_then(|layer| layer.get(island_at)).and_then(|made| made.as_ref());
+            if let Some((lines, _)) = real_here {
+                for k in order.iter().copied().chain(s.walls..lines.iter().map(|l| l.k + 1).max().unwrap_or(0)) {
+                    for line in lines.iter().filter(|l| l.k == k) {
+                        let kind = if k == 0 { Kind::OuterWall } else { Kind::Wall };
+                        let usual = if k == 0 { outer_wide } else { w };
+                        let long: f64 = line.points.windows(2).map(|l| dist(l[0], l[1])).sum::<f64>().max(1e-9);
+                        let mean = line.points.windows(2).zip(&line.wide).map(|(l, wide)| dist(l[0], l[1]) * wide).sum::<f64>() / long;
+                        // (A rough skin on the outside that shows, not in
+                        // holes and not on the bed.)
+                        let hole = line.closed && (0..line.points.len()).map(|a| line.points[a][0] * line.points[(a + 1) % line.points.len()][1] - line.points[(a + 1) % line.points.len()][0] * line.points[a][1]).sum::<f64>() < 0.0;
+                        let rough_here: Vec<(P, f64)> = if s.fuzzy > 0.0 || k > 0 || i == 0 || hole || !line.closed {
+                            Vec::new()
+                        } else {
+                            s.spots
+                                .iter()
+                                .filter(|spot| spot.rough && (heights[i].0 - (spot.at[2] + shift[2] as f64)).abs() < spot.radius)
+                                .map(|spot| {
+                                    let dz = heights[i].0 - (spot.at[2] + shift[2] as f64);
+                                    ([spot.at[0] + shift[0] as f64, spot.at[1] + shift[1] as f64], (spot.radius * spot.radius - dz * dz).sqrt())
+                                })
+                                .collect()
+                        };
+                        let all_rough = s.fuzzy > 0.0 && k == 0 && i > 0 && line.closed && (!hole || s.fuzzy_holes);
+                        if all_rough || !rough_here.is_empty() {
+                            let points = if all_rough { rough(&line.points, s.fuzzy, s.fuzzy_step, i as u64, &[]) } else { rough(&line.points, 0.3, s.fuzzy_step, i as u64, &rough_here) };
+                            if points.len() >= 3 {
+                                let slow = hanging(&points, true, k);
+                                mine.push(Path { kind, points, closed: true, slow, width: if (mean - w).abs() > 0.004 { mean } else { 0.0 }, lift: Vec::new(), more: Vec::new() });
+                            }
+                            continue;
+                        }
+                        // (An inner wall stops where the top is bare.)
+                        if k > 0 && !bare[i].is_empty() {
+                            let mut round = line.points.clone();
+                            if line.closed {
+                                round.push(line.points[0]);
+                            }
+                            let whole: f64 = round.windows(2).map(|l| dist(l[0], l[1])).sum();
+                            let kept = fill::clipped(vec![round], &without(&grown(&outlines[i], 1.0), &bare[i]));
+                            let left: f64 = kept.iter().flat_map(|run| run.windows(2)).map(|l| dist(l[0], l[1])).sum();
+                            if left < whole - 0.05 {
+                                for points in kept.into_iter().filter(|run| run.windows(2).map(|l| dist(l[0], l[1])).sum::<f64>() > w) {
+                                    mine.push(Path { kind, points, closed: false, slow: Vec::new(), width: if (mean - w).abs() > 0.004 { mean } else { 0.0 }, lift: Vec::new(), more: Vec::new() });
+                                }
+                                continue;
+                            }
+                        }
+                        if line.points.len() < 2 || (line.closed && line.points.len() < 3) {
+                            continue;
+                        }
+                        let slow = hanging(&line.points, line.closed, k);
+                        // (As wide as usual all along: nothing to say.)
+                        let even = line.wide.iter().all(|wide| (wide - usual).abs() < 0.004);
+                        let base = if even { usual } else { mean };
+                        let more: Vec<f64> = if line.wide.iter().all(|wide| (wide - base).abs() < 0.004) { Vec::new() } else { line.wide.iter().map(|wide| wide - base).collect() };
+                        mine.push(Path { kind, points: line.points.clone(), closed: line.closed, slow, width: if (base - w).abs() > 1e-9 { base } else { 0.0 }, lift: Vec::new(), more });
+                    }
+                }
+            }
+            for k in order.into_iter().filter(|_| real_here.is_none()) {
                 let kind = if k == 0 { Kind::OuterWall } else { Kind::Wall };
                 // (Only where there is room for the line on both sides of a strip:
                 // two lines on top of each other are worse than none.)
@@ -902,27 +1032,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                         // Where the line hangs out over the layer below, it is
                         // printed slower: by how much of its width has nothing
                         // under it (its middle and a quarter to each side).
-                        let mut slow: Vec<u8> = Vec::new();
-                        if i > 0 {
-                            let below = &outlines[i - 1];
-                            slow = (0..contour.len())
-                                .map(|a| {
-                                    let (p, q) = (contour[a], contour[(a + 1) % contour.len()]);
-                                    let long = dist(p, q).max(1e-9);
-                                    let (m, side) = ([(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0], [(q[1] - p[1]) / long * w * 0.2, (p[0] - q[0]) / long * w * 0.2]);
-                                    let out = |at: P| u8::from(!fill::inside(below, at));
-                                    let hangs = out(m) + out([m[0] + side[0], m[1] + side[1]]) + out([m[0] - side[0], m[1] - side[1]]);
-                                    // (Over an edge that itself hung out: gently.)
-                                    if hangs == 0 && s.curl_slow && k == 0 && i > 1 && !fill::inside(&outlines[i - 2], [m[0] - side[0] * 2.0, m[1] - side[1] * 2.0]) && !fill::inside(&outlines[i - 2], [m[0] + side[0] * 2.0, m[1] + side[1] * 2.0]) {
-                                        return 2;
-                                    }
-                                    hangs
-                                })
-                                .collect();
-                            if slow.iter().all(|&k| k == 0) {
-                                slow.clear();
-                            }
-                        }
+                        let slow = hanging(&contour, true, k);
                         // (An inner wall stops where the top is bare.)
                         if k > 0 && !bare[i].is_empty() {
                             let mut round = contour.clone();
@@ -945,7 +1055,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             // down the middle, as wide as the part is there.
             // The same between walls: where the next wall inward does not fit,
             // the strip that is left gets its one line.
-            for k in 0..s.walls {
+            for k in (0..s.walls).filter(|_| real_here.is_none()) {
                 let room = if k == 0 { island.clone() } else { grown(&island, -(w / 2.0 + (k as f64 - 0.5) * sp)) };
                 let walled = grown(&grown(&island, -(w * 0.95 + k as f64 * sp)), w * 0.95 + 0.02);
                 let thin = opened(&without(&room, &walled), 0.08);
@@ -1893,4 +2003,108 @@ fn side_by_side(spine: &[P], closed: bool, aside: f64) -> Vec<(Vec<P>, bool)> {
         left.extend(right);
         vec![(left, false)]
     }
+}
+
+/// One wall line of an island: which wall it is counted from the outside,
+/// its points, and of each line from point to point (after the last: back
+/// to the first, when closed) how wide it is in mm.
+pub(crate) struct RealWall {
+    k: usize,
+    points: Vec<P>,
+    closed: bool,
+    wide: Vec<f64>,
+}
+
+/// The walls of an island where all lines across a narrow part share its
+/// width (the wall generator of `crate::arachne`), and what they leave
+/// free inside. `own` is the width of the wall that shows and `w` that of
+/// the others; `ends` says the layer is the first or the last. Nothing
+/// when they cannot be made for this outline.
+fn real_walls(island: &Shapes, h: f64, own: f64, w: f64, s: &Settings, ends: bool) -> Option<(Vec<RealWall>, Shapes)> {
+    let (walls, precise) = (s.walls, s.precise_wall && !s.outer_first);
+    use crate::arachne::walls::{Params, WallToolPaths};
+    use crate::arachne::{scaled, unscaled, Pt};
+    let round = h * (1.0 - std::f64::consts::FRAC_PI_4);
+    // (Lines take up less room than they are wide: the outline goes in
+    // by what the wall that shows is wider than its room.)
+    let (room_own, room) = (own - round, w - round);
+    let inset = if precise { round } else { round / 2.0 };
+    let slack = 0.0115;
+    let outline = grown(&grown(&grown(island, -(inset + slack)), 2.0 * slack), -slack);
+    let turn = |ring: &[P]| -> f64 { (0..ring.len()).map(|a| ring[a][0] * ring[(a + 1) % ring.len()][1] - ring[(a + 1) % ring.len()][0] * ring[a][1]).sum() };
+    // (Outsides against the clock and holes with it.)
+    let mut rings: Vec<Vec<Pt>> = Vec::new();
+    for shape in &outline {
+        for (c, contour) in shape.iter().enumerate().filter(|(_, contour)| contour.len() >= 3) {
+            let mut ring: Vec<Pt> = contour.iter().map(|p| [scaled(p[0]), scaled(p[1])]).collect();
+            ring.dedup();
+            if (turn(contour) > 0.0) != (c == 0) {
+                ring.reverse();
+            }
+            rings.push(ring);
+        }
+    }
+    let usual = Params::for_nozzle(s.nozzle_hole);
+    let or = |asked: f64, usual: f64| if asked > 0.0 { asked } else { usual };
+    let params = Params {
+        min_bead_width: or(s.wall_thinnest, usual.min_bead_width).min(w),
+        min_feature_size: or(s.wall_least_part, usual.min_feature_size).min(w),
+        wall_transition_length: or(s.wall_change_length, usual.wall_transition_length).clamp(0.02, 5.0),
+        wall_transition_filter_deviation: or(s.wall_change_slack, usual.wall_transition_filter_deviation).min(w),
+        wall_transition_angle: or(s.wall_change_angle, usual.wall_transition_angle).clamp(1.0, 59.0),
+        wall_distribution_count: if s.wall_spread > 0 { s.wall_spread.min(20) as i32 } else { usual.wall_distribution_count },
+        is_top_or_bottom_layer: ends,
+        ..usual
+    };
+    let wall_0_inset = if precise { -scaled(round / 2.0) } else { 0 };
+    let made = std::panic::catch_unwind(|| WallToolPaths::generate(&rings, scaled(room_own), scaled(room), walls, wall_0_inset, h, &params));
+    if std::env::var("GCODE_CAD_WALLS_DEBUG").is_ok() {
+        eprintln!("WALLS {}", match &made { Ok(Some(_)) => "ok", Ok(None) => "none", Err(_) => "panic" });
+    }
+    let made = made.ok()??;
+    // (Far more line than the outline can hold: the skeleton went wrong
+    // for this outline, and the plain walls are used.)
+    let long: i64 = made.toolpaths.iter().flatten().map(|l| l.length()).sum();
+    let round_about: i64 = rings.iter().map(|r| (0..r.len()).map(|a| crate::arachne::dist(r[a], r[(a + 1) % r.len()])).sum::<i64>()).sum();
+    if long > round_about * (walls as i64 + 1) {
+        if let Ok(dump) = std::env::var("GCODE_CAD_WALLS_DUMP") {
+            let text: String = rings.iter().map(|r| r.iter().map(|p| format!("{} {}", p[0], p[1])).collect::<Vec<_>>().join(",") + "\n").collect();
+            let _ = std::fs::write(format!("{dump}/rings-{}-{}.txt", rings.len(), long), text);
+        }
+        return None;
+    }
+    // (The way round that the outlines here go.)
+    let flip = island.first().and_then(|shape| shape.first()).is_some_and(|outside| turn(outside) < 0.0);
+    let mut lines = Vec::new();
+    for line in made.toolpaths.iter().flatten() {
+        let mut at: Vec<(P, f64)> = line.junctions.iter().map(|j| ([unscaled(j.p[0]), unscaled(j.p[1])], unscaled(j.w) + round)).collect();
+        let closed = line.is_closed && at.len() > 3;
+        if closed && dist(at[0].0, at[at.len() - 1].0) < 0.02 {
+            at.pop();
+        }
+        if at.len() < 2 {
+            continue;
+        }
+        let (mut points, mut wide): (Vec<P>, Vec<f64>) = (Vec::new(), Vec::new());
+        for a in 0..if closed { at.len() } else { at.len() - 1 } {
+            let ((p, from), (q, to)) = (at[a], at[(a + 1) % at.len()]);
+            // (A line that changes in width along it: in pieces, each as
+            // wide as it is in its middle.)
+            let pieces = ((from - to).abs() / 0.05).ceil().clamp(1.0, 50.0) as usize;
+            for piece in 0..pieces {
+                let t = piece as f64 / pieces as f64;
+                points.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]);
+                wide.push(from + (to - from) * (piece as f64 + 0.5) / pieces as f64);
+            }
+        }
+        if !closed {
+            points.push(at[at.len() - 1].0);
+        } else if flip {
+            points[1..].reverse();
+            wide.reverse();
+        }
+        lines.push(RealWall { k: line.inset_idx, points, closed, wide });
+    }
+    let left: Vec<Vec<P>> = made.inner_contour.iter().filter(|ring| ring.len() >= 3).map(|ring| ring.iter().map(|p| [unscaled(p[0]), unscaled(p[1])]).collect()).collect();
+    Some((lines, if left.is_empty() { Shapes::new() } else { left.simplify_shape(FillRule::EvenOdd) }))
 }

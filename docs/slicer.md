@@ -230,19 +230,29 @@ the command line).
 
 Where a part is too narrow for all the walls asked for, full walls leave
 a strip in the middle that is too thin or too fat for a good line. With
-the switch on, all lines across the part share its width there:
+the switch on the walls are made by Arachne, the wall generator of
+CuraEngine, PrusaSlicer and OrcaSlicer, translated to Rust from
+OrcaSlicer's code (`crates/gc-slice/src/arachne`):
 
-- the number of lines is the one whose even width comes nearest to the
-  usual line width: one fewer or one more than the walls alone would
-  give (a 1.5 mm wall: 4 lines; 1.9 mm: 5; 2.4 mm: 6);
-- every line across gets that same width, and the walls move over a
-  little to make room, with the outside of the part staying where it is;
-- a part that narrows evenly (a wedge) changes its number of lines piece
-  by piece.
+- the lines across a narrow part share its width, so the part is filled
+  exactly, with as many lines as fit well (a 1.0 mm wall: 2 lines; 1.5
+  mm: 4; 1.9 mm: 5, the middle one thinner; 2.4 mm: 6);
+- the wall that shows keeps its own width where it can, and the outside
+  of the part stays where it is;
+- where the number of lines changes (a part that narrows, a wedge), it
+  changes over a short length, not at once;
+- a part thinner than two lines is one line as wide as the part, and a
+  part thinner than a quarter of the nozzle gets none.
 
-![a wedge from 3.2 to 0.6 mm, seen from above, sideways stretched four times](img/even-walls.png)
+![a wedge from 3.2 to 0.6 mm, seen from above, sideways stretched](img/even-walls.png)
 
-What it does not do yet: hand over smoothly over a length where the
-number of lines changes (it changes within about a millimetre), and
-change the width of walls where nothing is narrow. Not tried on a
-printer yet.
+Checked against PrusaSlicer's Arachne with the same settings: on walls
+of 1.0 to 2.9 mm the lines lie in the same places and are as wide, to a
+hundredth of a millimetre, and on the wedge the number of lines changes
+at the same places. The settings are the usual ones for the nozzle
+(thinnest line 85 % of it, change-over as long as the nozzle is wide).
+The diagram the skeleton is made from is looked over for known faults
+and made again with the outline turned a little when one is found, as
+OrcaSlicer does. Where the skeleton still cannot be made, or gives far
+more line than the outline can hold, that island gets the plain walls.
+Not tried on a printer yet.

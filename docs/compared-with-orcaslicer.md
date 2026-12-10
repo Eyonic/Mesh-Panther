@@ -1,7 +1,9 @@
 # Compared with OrcaSlicer
 
 A check done on 2026-12-10 against OrcaSlicer's public wiki (its
-documentation only; none of its code was read), for one printer with one
+documentation; since then one part of its code, the Arachne wall
+generator, was translated to Rust and is used here, which is why this
+program is under the AGPL-3.0 as OrcaSlicer is), for one printer with one
 nozzle running Klipper. About 95 of its features were found here. This
 is what was **not**, most important first. More than one material is
 left out on purpose.
@@ -11,7 +13,7 @@ left out on purpose.
 | Fan harder on bridges and overhangs | **done** (from `bridge_fan_speed` in the profile) | |
 | Pause or filament change at a height | **done** ("Stop at a height") | |
 | Supports: gap above and below, pattern where they touch, tree settings | air above ("Come off easier", or the contact distance of the profile), air below ("Air under supports on the part", or `support_material_bottom_contact_distance`) and rings where they touch ("Touch in rings", or `support_material_interface_pattern = concentric`) and of trees the lean, distance, tip and trunk thickness (`support_tree_angle`, `support_tree_branch_distance`, `support_tree_tip_diameter`, `support_tree_branch_diameter`) **done**, from the profile; lean and distance also beside "As trees" | medium |
-| Walls of changing width everywhere (Arachne) | **mostly done** ("Even walls where the part is narrow", or Arachne walls in the profile): where the part is too narrow for all its walls, the lines across share the width evenly, with one line more or fewer than asked (a 1.5 mm wall: 4 even lines; 1.9 mm: 5; 2.4 mm: 6), the walls moving over to make room; a wedge changes its number of lines piece by piece. Without the switch: rings of one width and one line as wide as the strip that is left. Not: the smooth hand-over over a length where the number of lines changes (it changes at once), and walls of changing width where nothing is narrow (corners) | small |
+| Walls of changing width everywhere (Arachne) | **done** ("Even walls where the part is narrow", or Arachne walls in the profile): the real Arachne, translated to Rust from OrcaSlicer's code. Lines lie where PrusaSlicer's Arachne puts them, as wide, to 0.01 mm (walls of 1.0 to 2.9 mm and a wedge). Its fine settings (thinnest line, length of a change-over) are fixed at the usual values for the nozzle | |
 | Pull-back details: speed of pushing back, extra on restart, least travel | and lifting only between two heights (`retract_lift_above`, `retract_lift_below`) and pulling back left to the printer (`use_firmware_retraction`: G10/G11) **done** (from the profile); not: on layer change | |
 | Seam: gap, inner seams staggered, wipe along the loop, slanted seam only where it helps | gap (`seam_gap` in the profile), a step inward at the end ("Tuck the seam in"), inner seams staggered ("Inner seams not in one line", or `staggered_inner_seams`) and the wipe along the loop while pulling back (`wipe`) **done**; not: the slanted seam only where it helps | small |
 | Bridges: thick bridges, density, a second bridge layer over infill, counterbore holes | round thick lines, flow, speed, acceleration, tops over infill laid as bridges, and how close the lines lie (`bridge_density`) **done**; not: counterbore holes | small |

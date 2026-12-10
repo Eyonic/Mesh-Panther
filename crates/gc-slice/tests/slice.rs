@@ -2572,23 +2572,25 @@ fn walls_take_up_a_strip_too_thin_for_a_line_of_its_own() {
         let base = Settings { skirt: false, walls: 2, ..Settings::default() };
         let plain = slice(&part, &base).unwrap().gcode;
         let even = slice(&part, &Settings { even_walls: true, ..base.clone() }).unwrap().gcode;
+        // With even walls there is never a line of its own between
+        // the walls.
+        assert_eq!(plastic(&even, 5, "Gap fill"), 0.0, "{wide}");
         let hair = plastic(&plain, 5, "Gap fill");
-        // (Only where the walls take up the whole strip.)
-        if hair == 0.0 || plastic(&even, 5, "Gap fill") > 0.0 {
+        if hair == 0.0 || even.contains(";TYPE:Solid infill") || even.contains(";TYPE:Internal infill") {
             continue;
         }
         seen += 1;
-        // No line of its own any more; the walls carry what it carried.
-        assert_eq!(plastic(&even, 5, "Gap fill"), 0.0, "{wide}");
+        // The walls carry what it carried.
         let walls = |text: &str| plastic(text, 5, "Perimeter") + plastic(text, 5, "External perimeter");
         let (was, now) = (walls(&plain) + hair, walls(&even));
-        assert!(walls(&even) > walls(&plain) && (now / was - 1.0).abs() < 0.08, "{wide}: {was} {now}");
+        assert!(walls(&even) > walls(&plain) && (now / was - 1.0).abs() < 0.15, "{wide}: {was} {now}");
     }
-    assert!(seen >= 1);
-    // A wall with no walls beside it keeps its one line.
+    assert!(seen >= 3, "{seen}");
+    // A wall too thin for two lines is one line: a wall that shows, as
+    // wide as the part.
     let thin = block([0.0; 3], [0.5, 30.0, 2.0]);
-    let base = Settings { skirt: false, ..Settings::default() };
-    assert_eq!(slice(&thin, &base).unwrap().gcode, slice(&thin, &Settings { even_walls: true, ..base.clone() }).unwrap().gcode);
+    let text = slice(&thin, &Settings { skirt: false, even_walls: true, ..Settings::default() }).unwrap().gcode;
+    assert!(plastic(&text, 5, "External perimeter") > 0.0 && plastic(&text, 5, "Perimeter") == 0.0 && plastic(&text, 5, "Gap fill") == 0.0);
 }
 
 #[test]
@@ -2657,8 +2659,8 @@ fn a_strip_wide_enough_for_two_gets_two_even_lines() {
     let base = Settings { skirt: false, ..Settings::default() };
     // Of the lines of a layer: how far each lies from the middle of the
     // wall, and the plastic in all.
-    let lines = |even: bool| -> (Vec<f64>, f64) {
-        let text = slice(&part, &Settings { even_walls: even, ..base.clone() }).unwrap().gcode;
+    let lines = |part: &[Triangle], even: bool| -> (Vec<f64>, f64) {
+        let text = slice(part, &Settings { even_walls: even, ..base.clone() }).unwrap().gcode;
         let (mut aside, mut plastic) = (Vec::<f64>::new(), 0.0);
         let mid = Settings::default().centre[0];
         for line in layer_of(&text, 5).lines().filter(|l| l.starts_with("G1 X") && l.contains(" E")) {
@@ -2671,59 +2673,76 @@ fn a_strip_wide_enough_for_two_gets_two_even_lines() {
         }
         (aside, plastic)
     };
-    let ((one, was), (two, now)) = (lines(false), lines(true));
+    let ((one, was), (two, now)) = (lines(&part, false), lines(&part, true));
     // One line down the middle before; now one on each side of it, a
     // quarter of the wall from the middle, with as much plastic in all.
     assert!(one.len() == 1 && one[0].abs() < 0.02, "{one:?}");
     assert!(two.len() == 2 && (two[0] + two[1]).abs() < 0.02 && (two[0].abs() - 0.18).abs() < 0.03, "{two:?}");
     assert!((now / was - 1.0).abs() < 0.12, "{was} {now}");
-    // A wall of one line stays one line.
-    let thin = block([0.0; 3], [0.45, 30.0, 2.0]);
-    assert_eq!(slice(&thin, &base).unwrap().gcode, slice(&thin, &Settings { even_walls: true, ..base.clone() }).unwrap().gcode);
+    // A wall of one line stays one line down its middle.
+    let part = block([0.0; 3], [0.45, 30.0, 2.0]);
+    let (one, _) = lines(&part, true);
+    assert!(one.len() == 1 && one[0].abs() < 0.02, "{one:?}");
 }
 
 #[test]
 fn lines_across_a_narrow_part_share_its_width_evenly() {
-    // Walls of many widths, three walls asked: with even walls no line
-    // across is far from the usual width, the plastic stays what the
-    // wall holds, and the outside stays where it is.
-    let w = Settings::default().width;
-    let (mut fewer, mut more_lines) = (0, 0);
+    // Walls of many widths, three walls asked: with even walls the
+    // lines across fill the wall whatever its width (the plastic
+    // follows the width), none of them is very thin or very wide, and
+    // the outside stays where it is.
+    let s = Settings::default();
+    let (h, thread) = (s.layer, std::f64::consts::PI * (s.filament / 2.0).powi(2));
+    let (mut odd, mut even_count) = (0, 0);
+    let mut fills: Vec<(f64, f64)> = Vec::new();
     for wide in (16..60).map(|k| k as f64 * 0.05) {
         let part = block([0.0; 3], [wide as f32, 30.0, 2.0]);
         let base = Settings { skirt: false, walls: 3, even_walls: true, ..Settings::default() };
         let text = slice(&part, &base).unwrap().gcode;
         let mid = Settings::default().centre[0];
-        // Of every long line of a layer: where it lies and how much
-        // plastic a mm it gets.
+        // Of every long line of a layer: where it lies and how wide it
+        // is (from the plastic a mm it gets).
         let (mut at, mut lines) = ([0.0f64; 2], Vec::<(f64, f64)>::new());
-        for line in text.lines().skip_while(|l| !l.starts_with(";Z:1.200")).take_while(|l| !l.starts_with(";Z:1.400")).filter(|l| l.starts_with("G1 X")) {
+        // (Followed from the start, to know where the first line of
+        // the layer begins.)
+        let mut here = false;
+        for line in text.lines().take_while(|l| !l.starts_with(";Z:1.400")) {
+            here |= line.starts_with(";Z:1.200");
+            if !(line.starts_with("G1 X") || line.starts_with("G0 X")) {
+                continue;
+            }
             let get = |c: char| line.split_whitespace().find_map(|w| w.strip_prefix(c)).and_then(|v| v.parse::<f64>().ok());
             let to = [get('X').unwrap(), get('Y').unwrap()];
-            if let Some(e) = get('E') {
+            if let Some(e) = get('E').filter(|_| here) {
                 let long = (to[1] - at[1]).abs();
                 if long > 0.5 && (to[0] - at[0]).abs() < 0.01 && !lines.iter().any(|l| (l.0 - (to[0] - mid)).abs() < 0.02) {
-                    lines.push((to[0] - mid, e / long));
+                    let across = e / long * thread / s.flow;
+                    lines.push((to[0] - mid, (across - std::f64::consts::PI * (h / 2.0).powi(2)) / h + h));
                 }
             }
             at = to;
         }
-        if lines.len() < 2 || lines.len() > 6 || text.contains(";TYPE:Internal infill") {
+        if text.contains(";TYPE:Internal infill") || text.contains(";TYPE:Solid infill") {
             continue;
         }
-        let (least, most) = lines.iter().fold((f64::MAX, 0.0f64), |m, l| (m.0.min(l.1), m.1.max(l.1)));
-        assert!(most / least < 1.12, "{wide}: uneven {lines:?}");
+        assert!((1..=6).contains(&lines.len()), "{wide}: {lines:?}");
+        for line in &lines {
+            assert!((0.3..0.85).contains(&line.1), "{wide}: a line {} wide in {lines:?}", line.1);
+        }
+        // The room the lines take together is the width of the wall.
+        let room: f64 = lines.iter().map(|l| l.1 - h * (1.0 - std::f64::consts::FRAC_PI_4)).sum::<f64>() + h * (1.0 - std::f64::consts::FRAC_PI_4);
+        fills.push((wide, room / wide));
         // The outermost lines keep their outer edge on the wall's side.
-        let far = lines.iter().map(|l| l.0.abs()).fold(0.0, f64::max);
-        let each = (wide / 2.0 - far) * 2.0;
-        assert!((w * 0.6..w * 1.7).contains(&each), "{wide}: a line {each} wide");
-        if lines.len() % 2 == 1 && lines.len() < 6 {
-            fewer += 1;
+        let far = lines.iter().fold((0.0f64, 0.0), |m, l| if l.0.abs() >= m.0 { (l.0.abs(), l.1) } else { m });
+        assert!((far.0 + far.1 / 2.0 - wide / 2.0).abs() < 0.03, "{wide}: {lines:?}");
+        if lines.len() % 2 == 1 {
+            odd += 1;
         } else {
-            more_lines += 1;
+            even_count += 1;
         }
     }
-    assert!(fewer >= 3 && more_lines >= 3, "{fewer} {more_lines}");
+    assert!(fills.iter().all(|f| (f.1 - 1.0).abs() < 0.04), "{fills:?}");
+    assert!(odd >= 3 && even_count >= 3, "{odd} {even_count}");
 }
 
 #[test]
@@ -2815,4 +2834,37 @@ fn inner_seams_do_not_lie_in_one_line() {
     assert_eq!(was[2], now[2]);
     // As much plastic in the walls as before.
     assert!((printed_plastic(&apart) / printed_plastic(&plain) - 1.0).abs() < 0.01);
+}
+
+#[test]
+fn the_thinnest_line_of_even_walls_can_be_set() {
+    // A wall of 1.9 mm: five lines as it comes, the middle one thin.
+    // With no line thinner than 0.42 mm allowed: four.
+    let part = block([0.0; 3], [1.9, 30.0, 2.0]);
+    let lines = |s: &Settings| -> usize {
+        let text = slice(&part, s).unwrap().gcode;
+        let (mut at, mut seen, mut here) = ([0.0f64; 2], Vec::<f64>::new(), false);
+        for line in text.lines().take_while(|l| !l.starts_with(";Z:1.400")) {
+            here |= line.starts_with(";Z:1.200");
+            if !(line.starts_with("G1 X") || line.starts_with("G0 X")) {
+                continue;
+            }
+            let get = |c: char| line.split_whitespace().find_map(|w| w.strip_prefix(c)).and_then(|v| v.parse::<f64>().ok());
+            let to = [get('X').unwrap(), get('Y').unwrap()];
+            if here && get('E').is_some() && (to[1] - at[1]).abs() > 0.5 && (to[0] - at[0]).abs() < 0.01 && !seen.iter().any(|x| (x - to[0]).abs() < 0.02) {
+                seen.push(to[0]);
+            }
+            at = to;
+        }
+        seen.len()
+    };
+    let base = Settings { skirt: false, walls: 3, even_walls: true, width: 0.44, outer_width: 0.42, ..Settings::default() };
+    assert_eq!(lines(&base), 5);
+    assert_eq!(lines(&Settings { wall_thinnest: 0.42, ..base.clone() }), 4);
+    // A part of 0.2 mm gets a line as it comes (the thinnest part is a
+    // quarter of the nozzle), and none when parts under 0.3 mm get none.
+    let part = block([0.0; 3], [0.2, 30.0, 2.0]);
+    let printed = |s: &Settings| slice(&part, s).map(|sliced| sliced.gcode.contains(";TYPE:External perimeter")).unwrap_or(false);
+    assert!(printed(&base));
+    assert!(!printed(&Settings { wall_least_part: 0.3, ..base.clone() }));
 }

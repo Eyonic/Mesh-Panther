@@ -6,6 +6,8 @@
 //! begins or ends above or below, lines of infill in between, and a skirt
 //! around the first layer. What it does not do yet is listed in `NOT_YET`.
 
+#[allow(dead_code)]
+pub mod arachne;
 mod fill;
 mod gcode;
 mod layers;
@@ -360,6 +362,21 @@ pub struct Settings {
     /// own (under half a line) gets none: the walls on both sides are
     /// laid that much wider there, half of the strip each.
     pub even_walls: bool,
+    /// The fine settings of those even walls, in mm (0: the usual for
+    /// the nozzle): the thinnest line laid (85 % of the nozzle), the
+    /// thinnest part that still gets a line (25 %), the length over
+    /// which the number of lines changes (the nozzle's width) and how
+    /// much a line may be off in width to save such a change (25 %).
+    pub wall_thinnest: f64,
+    pub wall_least_part: f64,
+    pub wall_change_length: f64,
+    pub wall_change_slack: f64,
+    /// Corners of the outline sharper than this many degrees get no
+    /// change in the number of lines (0: 10).
+    pub wall_change_angle: f64,
+    /// Over how many lines round the middle a difference in width is
+    /// spread (0: 1).
+    pub wall_spread: usize,
     /// Where a layer sticks out over the one below, two walls more:
     /// rings that each lean on the one before reach further out than
     /// lines of filling laid across the gap.
@@ -601,6 +618,12 @@ impl Default for Settings {
             support_air_below: 0,
             overhang_walls: false,
             even_walls: false,
+            wall_thinnest: 0.0,
+            wall_least_part: 0.0,
+            wall_change_length: 0.0,
+            wall_change_slack: 0.0,
+            wall_change_angle: 0.0,
+            wall_spread: 0,
             walls_reversed: false,
             overhang_reverse: false,
             firmware_retract: false,
