@@ -13,7 +13,7 @@ the person using the program. **Done** marks what is in the program.
 |---|------|---------|------|-------|
 | 1 | Less plastic on very short lines of a closed layer (small area flow compensation) | high | small |**done** (a switch, off unless asked) |
 | 2 | Closed tops filled from one side to the other (monotonic) | high | small | **done** |
-| 3 | Never more plastic a second than the hot end melts, and the flow changing gently (extrusion rate smoothing) | high | medium | **done** along a line, and climbing from the line before when the next one begins where it stopped (not yet slowing down ahead of a slower line) |
+| 3 | Never more plastic a second than the hot end melts, and the flow changing gently (extrusion rate smoothing) | high | medium | **done** along a line, and climbing from the line before when the next one begins where it stopped and coming down ahead of a slower line |
 | 4 | Print time as Klipper plans the moves | high | medium | **done** (acceleration and corners; not yet read from the printer) |
 | 5 | A few plain questions instead of settings, and a list of what was changed | high | medium | **done**: quick choices first, all settings behind one button, a row of what is switched on, a search box |
 | 6 | Outer wall not pushed out by the inner one (precise wall); inner, outer, inner order | high | small | **done** |

@@ -4,6 +4,30 @@ use crate::layers::Layer;
 use crate::{Kind, Settings, Sliced, P};
 use std::fmt::Write as _;
 
+/// A line of the part, each stretch with its speed and its plastic a mm.
+type Pieces = Vec<(P, P, f64, f64)>;
+
+/// A line held back until the next one is known: where in the text and
+/// among the moves it belongs.
+type Held = Option<(usize, usize, Pieces)>;
+
+/// Write a held line where it belongs.
+fn put(g: &mut String, moves: &mut Vec<Move>, held: &mut Held) {
+    if let Some((at, at_move, pieces)) = held.take() {
+        let (mut text, mut mine, mut speed_now) = (String::new(), Vec::with_capacity(pieces.len()), 0.0f64);
+        for (from, to, speed, per_mm) in pieces {
+            if (speed - speed_now).abs() > 0.008 {
+                let _ = writeln!(text, "G1 F{:.0}", speed * 60.0);
+                speed_now = speed;
+            }
+            let _ = writeln!(text, "G1 X{:.3} Y{:.3} E{:.5}", to[0], to[1], away(from, to) * per_mm);
+            mine.push(Move::line(from, to, speed));
+        }
+        g.insert_str(at, &text);
+        moves.splice(at_move..at_move, mine);
+    }
+}
+
 fn away(a: P, b: P) -> f64 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
 }
@@ -109,6 +133,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
     let (mut part_now, mut highest) = (None, 0.0f64);
     let mut fan_now = 0.0f64;
     let mut flow_before: Option<(P, f64)> = None;
+    let mut held: Held = None;
     let mut pressure_now = -1.0f64;
     for (n, only) in rounds {
         let layer = &layers[n];
@@ -157,6 +182,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
         for (_, change) in s.pauses.iter().filter(|(at, _)| *at > 0.0 && under < *at + 1e-6 && layer.z > *at + 1e-6 && n > 0) {
             let _ = writeln!(g, "{}", if *change { "M600 ; another filament" } else { "PAUSE ; wait here" });
         }
+        put(&mut g, &mut moves, &mut held);
         marks.push((g.len(), moves.len()));
         let own = |text: &str| {
             let mut text = text.to_string();
@@ -609,6 +635,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
             // round, so it never stops and has no seam. (The first time
             // round it also swells from nothing, on the closed bottom.)
             if layer.spiral && kind == Kind::OuterWall && path.closed {
+                flow_before = None;
                 let round: f64 = points.windows(2).map(|w| away(w[0], w[1])).sum();
                 let _ = writeln!(g, "G1 F{:.0}", speed * 60.0);
                 let mut gone = 0.0;
@@ -634,6 +661,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
             // over each other as two wedges.
             let round: f64 = points.windows(2).map(|w| away(w[0], w[1])).sum();
             if s.scarf && n > 0 && kind == Kind::OuterWall && path.closed && round > 12.0 && slow.iter().all(|&k| k == 0) {
+                flow_before = None;
                 const LOW: f64 = 0.2;
                 let ramp = 12.0f64.min(round / 3.0);
                 // The stretch in short steps, each with how far along it is.
@@ -780,7 +808,38 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                 }
                 pieces = short;
             }
+            // The line before this one was held back: where this one begins
+            // at its end and asks less plastic a second, that one comes
+            // down to it in steps. Then it is written.
+            if let (Some((_, _, was)), Some(first), true) = (held.as_mut(), pieces.first(), before.is_some()) {
+                let next = first.2 * first.3 * thread;
+                if was.last().is_some_and(|last| last.2 * last.3 * thread > next + 0.5) {
+                    let mut short: Pieces = Vec::new();
+                    for (a, b, speed, per_mm) in was.iter() {
+                        let count = (away(*a, *b) / 2.0).ceil().max(1.0) as usize;
+                        for c in 0..count {
+                            let at = |part: f64| [a[0] + (b[0] - a[0]) * part, a[1] + (b[1] - a[1]) * part];
+                            short.push((at(c as f64 / count as f64), at((c + 1) as f64 / count as f64), *speed, *per_mm));
+                        }
+                    }
+                    let mut there = next;
+                    for piece in short.iter_mut().rev() {
+                        let most = there + s.flow_slope * away(piece.0, piece.1) / piece.2.max(1.0);
+                        if piece.2 * piece.3 * thread <= most || piece.3 <= 0.0 {
+                            break;
+                        }
+                        piece.2 = (most / (piece.3 * thread)).max(piece.2.min(5.0));
+                        there = piece.2 * piece.3 * thread;
+                    }
+                    *was = short;
+                }
+            }
+            put(&mut g, &mut moves, &mut held);
             flow_before = pieces.last().filter(|_| s.flow_slope > 0.0 && !lifted).map(|last| (last.1, last.2 * last.3 * thread));
+            if s.flow_slope > 0.0 && !lifted {
+                filament += pieces.iter().map(|p| away(p.0, p.1) * p.3).sum::<f64>();
+                held = Some((g.len(), moves.len(), std::mem::take(&mut pieces)));
+            }
             for (k, (from, to, speed, per_mm)) in pieces.into_iter().enumerate() {
                 if (speed - speed_now).abs() > 0.008 {
                     let _ = writeln!(g, "G1 F{:.0}", speed * 60.0);
@@ -834,6 +893,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
         }
         spiral_before = layer.spiral;
     }
+    put(&mut g, &mut moves, &mut held);
     if retract > 0.0 {
         let _ = writeln!(g, "G1 E-{:.3} F{:.0}", retract, s.retract_speed * 60.0);
     }

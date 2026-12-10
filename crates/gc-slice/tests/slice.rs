@@ -2095,3 +2095,42 @@ fn layers_can_be_thinner_between_two_heights() {
     // The part is as tall as before.
     assert!((z - 10.0).abs() < 0.21, "{z}");
 }
+
+#[test]
+fn with_gentle_flow_a_fast_line_comes_down_before_a_slower_one_that_follows_it() {
+    // A block with an overhanging step: fast inner walls, a slow hanging outer one.
+    let mut part = block([0.0, 0.0, 0.0], [20.0, 20.0, 4.0]);
+    part.extend(block([0.0, 0.0, 4.0], [30.0, 20.0, 8.0]));
+    // The biggest fall in speed from one printing move to the next that begins where it ended.
+    let falls = |text: &str| -> (f64, usize) {
+        let (mut f, mut at, mut before, mut worst, mut count) = (0.0f64, [0.0f64; 2], None::<([f64; 2], f64)>, 0.0f64, 0usize);
+        for line in text.lines().skip_while(|l| !l.starts_with(";LAYER_CHANGE")) {
+            if let Some(v) = line.strip_prefix("G1 F") {
+                f = v.parse::<f64>().unwrap_or(f);
+            } else if line.starts_with("G1 X") {
+                let value = |c: char| line.split_whitespace().find_map(|w| w.strip_prefix(c)).and_then(|v| v.parse::<f64>().ok());
+                let to = [value('X').unwrap(), value('Y').unwrap()];
+                if line.contains(" E") && !line.contains(" Z") {
+                    if let Some((end, was)) = before {
+                        if (end[0] - at[0]).hypot(end[1] - at[1]) < 1e-6 && was - f > 0.0 {
+                            worst = worst.max(was - f);
+                            count += usize::from(was - f > 700.0);
+                        }
+                    }
+                    before = Some((to, f));
+                } else {
+                    before = None;
+                    if let Some(new) = value('F') {
+                        f = new;
+                    }
+                }
+                at = to;
+            }
+        }
+        (worst, count)
+    };
+    let sudden = falls(&slice(&part, &Settings::default()).unwrap().gcode);
+    let gentle = falls(&slice(&part, &Settings { flow_slope: 2.0, ..Settings::default() }).unwrap().gcode);
+    assert!(sudden.1 > 0, "{sudden:?}");
+    assert!(gentle.1 == 0 && gentle.0 < sudden.0, "{sudden:?} {gentle:?}");
+}

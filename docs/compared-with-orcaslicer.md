@@ -20,7 +20,7 @@ left out on purpose.
 | G-code of your own at every layer and at a filament change; scripts afterwards; name of the file | at every layer **done** (`before_layer_gcode`, `layer_gcode` with the layer's number and height); the rest not | small |
 | Layer heights set by hand | automatic, or a height of its own between two levels ("Different between two heights") **done**; no curve drawn by hand | medium |
 | Modifier bodies, settings per height range, bodies that take away | paint, a few values per part, and infill and walls between two heights **done**; modifier bodies not | medium |
-| Flow slowing down ahead of a slower line | climbing only | medium |
+| Flow slowing down ahead of a slower line | **done** (with "Slow down and speed up in steps"), where the next line begins where the last one stopped | |
 | Pressure advance by acceleration too, with its own tuning print | by flow, table written by hand | medium |
 | Line width per kind of line (first layer, infill, supports) | general, outer wall, top | small |
 | Cornering per kind of line, travel acceleration | not there | small |
