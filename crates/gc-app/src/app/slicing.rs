@@ -827,6 +827,9 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
     if turned {
         gcode.insert_str(0, "; the part was turned onto the side that prints best\n");
     }
+    if !painted.dabs.is_empty() {
+        gcode.push_str(&painted.written());
+    }
     gcode.push_str(tail);
     crate::document::write_atomically(out, gcode.as_bytes()).map_err(|e| format!("Could not save {}: {e}", out.display()))?;
     Ok(out.to_path_buf())
@@ -958,6 +961,39 @@ pub struct Patch {
 impl Default for Patch {
     fn default() -> Self {
         Patch { dabs: Vec::new(), painting: false, brush: 6.0, infill: 60.0, pattern: 0, walls: 0 }
+    }
+}
+
+impl Patch {
+    /// The patch as one line of a G-code file, so it is there again when
+    /// the file is opened.
+    pub fn written(&self) -> String {
+        let dabs: Vec<String> = self.dabs.iter().map(|(p, r)| format!("{:.2} {:.2} {:.2} {:.2}", p[0], p[1], p[2], r)).collect();
+        format!("; gcode-cad-paint: {:.1} {:.0} {} {} | {}\n", self.brush, self.infill, self.pattern, self.walls, dabs.join(", "))
+    }
+
+    /// The patch written in the end of a file, if there is one.
+    pub fn read(text: &[u8]) -> Option<Patch> {
+        let text = String::from_utf8_lossy(text);
+        let line = text.lines().rev().find_map(|l| l.strip_prefix("; gcode-cad-paint: "))?;
+        let (how, dabs) = line.split_once('|')?;
+        let how: Vec<f32> = how.split_whitespace().filter_map(|v| v.parse().ok()).collect();
+        let dabs: Vec<([f32; 3], f32)> = dabs
+            .split(',')
+            .filter_map(|dab| {
+                let n: Vec<f32> = dab.split_whitespace().filter_map(|v| v.parse().ok()).collect();
+                (n.len() == 4 && n.iter().all(|v| v.is_finite())).then(|| ([n[0], n[1], n[2]], n[3].clamp(1.0, 50.0)))
+            })
+            .take(4000)
+            .collect();
+        (how.len() == 4 && !dabs.is_empty()).then(|| Patch {
+            dabs,
+            painting: false,
+            brush: how[0].clamp(1.0, 50.0),
+            infill: how[1].clamp(0.0, 100.0),
+            pattern: (how[2] as u8).min(7),
+            walls: (how[3] as u8).min(12),
+        })
     }
 }
 
@@ -1802,6 +1838,15 @@ mod tests {
         let _ = std::fs::remove_file(&out);
         assert_eq!(text.matches(";LAYER_CHANGE").count(), 50);
         assert!(text.contains(";TYPE:External perimeter") && text.ends_with("; the design\n"));
+    }
+
+    #[test]
+    fn a_painted_patch_is_read_back_from_a_file() {
+        let patch = Patch { dabs: vec![([1.5, -2.0, 3.25], 6.0), ([4.0, 0.0, 3.0], 8.5)], painting: true, brush: 8.5, infill: 70.0, pattern: 4, walls: 5 };
+        let text = format!("G1 X1\n{}; gcode-cad-model-begin\n", patch.written());
+        let again = Patch::read(text.as_bytes()).unwrap();
+        assert_eq!((again.dabs, again.brush, again.infill, again.pattern, again.walls, again.painting), (patch.dabs, 8.5, 70.0, 4, 5, false));
+        assert!(Patch::read(b"G1 X1\n; nothing here\n").is_none());
     }
 
     #[test]

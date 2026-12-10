@@ -495,6 +495,10 @@ impl App {
         // A stored blueprint sits at the end of the file.
         let tail = &loaded.text[loaded.text.len().saturating_sub(256 * 1024)..];
         self.doc_blueprint = gc_blueprint::extract(tail);
+        // (And the patch painted on the part: that of this file, or none.)
+        if let Ok(mut patch) = slicing::patch().lock() {
+            *patch = slicing::Patch::read(tail).unwrap_or_default();
+        }
         self.doc_model = gc_model::extract(tail);
         // A file with a design but nothing to print opens in the designer.
         let design_only = loaded.print.moves.is_empty() && self.doc_model.is_some();
