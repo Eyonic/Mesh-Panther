@@ -693,6 +693,7 @@ impl App {
                         );
                     }
                     self.renderer.set_mesh(&triangles, &colors);
+                    (self.solid_shown, self.painted_shown) = ((triangles, colors), None);
                     self.generation += 1;
                     session.problems = built.problems;
                     session.bounds = built.bounds;

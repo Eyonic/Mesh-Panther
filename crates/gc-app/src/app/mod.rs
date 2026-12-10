@@ -171,6 +171,10 @@ pub struct App {
     bed_dark: Option<bool>,
     last_key: Option<RenderKey>,
     /// Bumped whenever GPU data changes, to force a redraw.
+    /// The part as it was last given to the renderer, and which paint
+    /// (if any) is on it there.
+    solid_shown: (Vec<[[f32; 3]; 3]>, Vec<[u8; 4]>),
+    painted_shown: Option<u64>,
     generation: u64,
     last_camera_motion: Instant,
     pending_fit: bool,
@@ -278,6 +282,8 @@ impl App {
             bed_dark: None,
             last_key: None,
             generation: 0,
+            solid_shown: (Vec::new(), Vec::new()),
+            painted_shown: None,
             last_camera_motion: Instant::now(),
             pending_fit: false,
             tab,

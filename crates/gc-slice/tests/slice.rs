@@ -1468,3 +1468,18 @@ fn a_spot_in_the_part_gets_its_own_infill_shape_and_walls() {
     let away = slice(&part, &Settings { spots: vec![Spot { at: [200.0, 0.0, 5.0], ..spot }], ..base }).unwrap().gcode;
     assert_eq!(away, plain);
 }
+
+#[test]
+fn very_short_lines_of_a_closed_layer_get_less_plastic() {
+    // A narrow strip: its closed layers are all short lines; a wide
+    // plate: hardly any.
+    let plastic = |part: &[Triangle], small_flow: bool| -> f64 {
+        let text = slice(part, &Settings { skirt: false, small_flow, ..Settings::default() }).unwrap().gcode;
+        text.lines().find_map(|l| l.strip_prefix("; filament used [mm] = ")).unwrap().parse().unwrap()
+    };
+    let (strip, plate) = (block([0.0; 3], [30.0, 5.0, 2.0]), block([0.0; 3], [40.0, 40.0, 2.0]));
+    let (less, usual) = (plastic(&strip, true), plastic(&strip, false));
+    assert!(less < usual * 0.99 && less > usual * 0.85, "{less} {usual}");
+    let (less, usual) = (plastic(&plate, true), plastic(&plate, false));
+    assert!(less <= usual && less > usual * 0.995, "{less} {usual}");
+}

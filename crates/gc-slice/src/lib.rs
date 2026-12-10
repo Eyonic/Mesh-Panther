@@ -274,6 +274,10 @@ pub struct Settings {
     /// one out that came loose while the others go on (needs
     /// `[exclude_object]` in the printer's settings).
     pub objects: Vec<[f64; 4]>,
+    /// Less plastic on the very short lines of a closed layer, where the
+    /// nozzle still pushes out what the line before left: no bulge in
+    /// narrow corners of a top.
+    pub small_flow: bool,
     /// Places where the part is made differently.
     pub spots: Vec<Spot>,
     /// The parts in `objects` printed one after the other, each from the
@@ -387,6 +391,7 @@ impl Default for Settings {
             bottom_thick: 0.0,
             accels: [0.0; 6],
             objects: Vec::new(),
+            small_flow: false,
             spots: Vec::new(),
             one_by_one: Vec::new(),
             pressure_advance: 0.0,

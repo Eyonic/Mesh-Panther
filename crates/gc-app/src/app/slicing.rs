@@ -99,6 +99,9 @@ pub struct SliceSettings {
     pub seam: u8,
     /// Its own slicer prints only the outer wall where a layer is a top.
     pub one_top_wall: bool,
+    /// Its own slicer gives the very short lines of a closed layer less
+    /// plastic.
+    pub small_flow: bool,
     /// Its own slicer prints round holes with flat sides, true to size.
     pub polyholes: bool,
     /// Its own slicer puts round pads under sharp corners.
@@ -155,6 +158,7 @@ impl Default for SliceSettings {
             fill_ways: 0,
             seam: 0,
             one_top_wall: false,
+            small_flow: false,
             polyholes: false,
             ears: false,
             sandwich: false,
@@ -338,6 +342,7 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         fill_ways: 0,
         seam: 0,
         one_top_wall: matches!(profile_value(ini, "top_one_perimeter_type"), Some("top") | Some("topmost")),
+        small_flow: false,
         polyholes: false,
         ears: false,
         sandwich: false,
@@ -529,6 +534,7 @@ impl SliceSettings {
         // First everything this touches back to plain.
         (self.layer, self.infill, self.pattern) = (usual.layer, usual.infill, usual.pattern);
         (self.walls, self.top_layers, self.bottom_layers, self.speed, self.fill_ways) = (-1, -1, -1, 100.0, 0);
+        self.small_flow = what == 3;
         (self.scarf, self.one_top_wall, self.fine, self.iron, self.under_roofs, self.adaptive, self.vault) = (false, false, false, false, false, false, false);
         match what {
             1 => (self.layer, self.infill, self.speed, self.under_roofs) = (0.28, 10.0, 130.0, true),
@@ -706,6 +712,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
             _ => None,
         },
         one_top_wall: s.one_top_wall,
+        small_flow: s.small_flow,
         pin_holes: if s.cut_pins && s.cut_at > 0.0 { if s.cut_upper { 2 } else { 1 } } else { 0 },
         xy_grow: number("xy_size_compensation", 0.0).clamp(-1.0, 1.0),
         fill_angle: number("fill_angle", 45.0),
@@ -848,6 +855,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "ears" => s.ears = true,
             "polyholes" => s.polyholes = true,
             "one-top-wall" => s.one_top_wall = true,
+            "tidy-corners" => s.small_flow = true,
             "seam-back" => s.seam = 1,
             "seam-front" => s.seam = 2,
             "seam-left" => s.seam = 3,
@@ -1449,6 +1457,9 @@ pub fn settings_ui(
             );
             ui.checkbox(&mut s.one_top_wall, "One wall on top").on_hover_text(
                 "Where a layer is the top of the part, only the outer wall is printed and the lines of the top run right up to it. The top then shows no rings of inner walls, and lettering and logos on it come out cleaner.",
+            );
+            ui.checkbox(&mut s.small_flow, "Tidy narrow corners of a top").on_hover_text(
+                "The very short lines of a closed layer, in a narrow corner or a thin strip, get a little less plastic. Without this they bulge, because the nozzle is still pushing out what the line before left. (Small area flow compensation.)",
             );
             ui.checkbox(&mut s.sandwich, "Outer wall between the inner ones").on_hover_text(
                 "The walls are printed inner, outer, inner (sandwich): the wall that shows is truer to size and smoother, and still rests on a wall that is already there on overhangs. Needs three walls or more.",

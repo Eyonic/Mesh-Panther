@@ -11,7 +11,7 @@ the person using the program. **Done** marks what is in the program.
 
 | # | What | Matters | Work | State |
 |---|------|---------|------|-------|
-| 1 | Less plastic on very short lines of a closed layer (small area flow compensation) | high | small | |
+| 1 | Less plastic on very short lines of a closed layer (small area flow compensation) | high | small |**done** (a switch, off unless asked) |
 | 2 | Closed tops filled from one side to the other (monotonic) | high | small | **done** |
 | 3 | Never more plastic a second than the hot end melts, and the flow changing gently (extrusion rate smoothing) | high | medium | first half **done** |
 | 4 | Print time as Klipper plans the moves | high | medium | **done** (acceleration and corners; not yet read from the printer) |

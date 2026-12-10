@@ -10,7 +10,7 @@ impl App {
     /// dabs, and the patch is drawn over the view. True when the pointer
     /// was used for it, so the view does not turn.
     pub(super) fn paint_on_part(&mut self, ui: &egui::Ui, response: &egui::Response, rect: egui::Rect, aspect: f32) -> bool {
-        let Some((mesh, offset)) = self.blueprint_solid().or_else(|| self.design_solid()) else {
+        let Some(offset) = self.blueprint_solid().or_else(|| self.design_solid()).map(|(_, offset)| offset) else {
             return false;
         };
         let camera = self.camera;
@@ -30,9 +30,40 @@ impl App {
         let Ok(mut patch) = slicing::patch().lock() else {
             return false;
         };
-        if !patch.painting && patch.dabs.is_empty() {
+        // The paint itself: the part's own skin coloured where a dab
+        // reaches, whenever the dabs or the part changed.
+        let now = (!patch.dabs.is_empty()).then(|| {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            for (p, r) in &patch.dabs {
+                (p.map(f32::to_bits), r.to_bits()).hash(&mut h);
+            }
+            h.finish()
+        });
+        if now != self.painted_shown && !self.solid_shown.0.is_empty() {
+            let (triangles, colours) = &self.solid_shown;
+            let mut colours = colours.clone();
+            let dabs: Vec<(glam::Vec3, f32)> = patch.dabs.iter().map(|(p, r)| (glam::Vec3::from(*p) + offset, *r)).collect();
+            let lo = dabs.iter().fold(glam::Vec3::splat(f32::MAX), |lo, (p, r)| lo.min(*p - glam::Vec3::splat(*r)));
+            let hi = dabs.iter().fold(glam::Vec3::splat(f32::MIN), |hi, (p, r)| hi.max(*p + glam::Vec3::splat(*r)));
+            for (t, colour) in triangles.iter().zip(colours.iter_mut()) {
+                let mid = (glam::Vec3::from(t[0]) + glam::Vec3::from(t[1]) + glam::Vec3::from(t[2])) / 3.0;
+                if mid.cmpge(lo).all() && mid.cmple(hi).all() && dabs.iter().any(|(p, r)| (mid - *p).length_squared() <= r * r) {
+                    // (Orange, as light or dark as the skin was there.)
+                    let shade = colour[2] as f32 / 235.0;
+                    *colour = [(255.0 * shade).min(255.0) as u8, (135.0 * shade).min(255.0) as u8, (30.0 * shade).min(255.0) as u8, 255];
+                }
+            }
+            self.renderer.set_mesh(triangles, &colours);
+            self.generation += 1;
+            self.painted_shown = now;
+        }
+        if !patch.painting {
             return false;
         }
+        let Some((mesh, _)) = self.blueprint_solid().or_else(|| self.design_solid()) else {
+            return false;
+        };
         let ray = |pos: egui::Pos2| {
             let ndc = glam::Vec2::new((pos.x - rect.left()) / rect.width() * 2.0 - 1.0, 1.0 - (pos.y - rect.top()) / rect.height() * 2.0);
             let back = camera.view_proj(aspect).inverse();
@@ -89,12 +120,6 @@ impl App {
             let (mid, edge) = (on_screen(p + offset)?, on_screen(p + offset + camera.right() * r)?);
             Some((mid, mid.distance(edge)))
         };
-        let colour = egui::Color32::from_rgba_unmultiplied(255, 150, 40, 70);
-        for (p, r) in patch.dabs.iter().take(4000) {
-            if let Some((mid, wide)) = size_at(glam::Vec3::from(*p), *r) {
-                painter.circle_filled(mid, wide, colour);
-            }
-        }
         if patch.painting {
             if let Some((mid, wide)) = ui.input(|i| i.pointer.hover_pos()).filter(|at| rect.contains(*at)).and_then(&hit).and_then(|at| size_at(at, patch.brush.clamp(1.0, 50.0))) {
                 painter.circle_stroke(mid, wide, egui::Stroke::new(1.5, egui::Color32::from_rgb(255, 170, 60)));

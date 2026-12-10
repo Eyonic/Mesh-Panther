@@ -572,11 +572,20 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                 continue;
             }
             let mut speed_now = 0.0;
+            let lengths: Vec<f64> = if s.small_flow && n > 0 && !path.closed && matches!(kind, Kind::Solid | Kind::Top) && path.width == 0.0 {
+                points.windows(2).map(|w| away(w[0], w[1])).collect()
+            } else {
+                Vec::new()
+            };
             for (k, pair) in points.windows(2).enumerate() {
                 let long = away(pair[0], pair[1]);
                 if long < 1e-6 {
                     continue;
                 }
+                // (A very short line of a closed layer: less plastic. Not
+                // the hop from one long line to the next.)
+                let link = k > 0 && k + 1 < lengths.len() && long < s.width * 1.6 && lengths[k - 1] > long * 2.0 && lengths[k + 1] > long * 2.0;
+                let per_mm = if !lengths.is_empty() && long < 10.0 && !link { per_mm * short_line(long) } else { per_mm };
                 // (A line that hangs out over the layer below: slower the
                 // further it hangs, down to well under the speed of a bridge
                 // where it lies in the air altogether.)
@@ -641,6 +650,19 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
         let _ = writeln!(g, "; (speeding up and slowing down counted, at {:.0} mm/s2)", s.accel);
     }
     Sliced { gcode: g, layers: layers.len(), filament_mm: filament, seconds, travel_mm: travel }
+}
+
+/// What part of its plastic a line of a closed layer of this length
+/// gets: measured values, straight in between.
+pub(crate) fn short_line(long: f64) -> f64 {
+    const TABLE: [(f64, f64); 10] =
+        [(0.0, 0.0), (0.2, 0.4444), (0.4, 0.6145), (0.6, 0.7059), (0.8, 0.7619), (1.5, 0.8571), (2.0, 0.8889), (3.0, 0.9231), (5.0, 0.952), (10.0, 1.0)];
+    for pair in TABLE.windows(2) {
+        if long <= pair[1].0 {
+            return pair[0].1 + (pair[1].1 - pair[0].1) * (long - pair[0].0) / (pair[1].0 - pair[0].0);
+        }
+    }
+    1.0
 }
 
 /// One move of the nozzle: how far, which way, how fast; or a wait.
