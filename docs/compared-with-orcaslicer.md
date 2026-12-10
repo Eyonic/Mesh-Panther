@@ -45,7 +45,10 @@ much on a few (a table, a holder). On those most of it is the move to
 where the sparse infill of a layer begins (18 m against 7 m on the
 table), and the move to the wall that shows. A first try (inner walls
 beginning beside the coming seam) changed next to nothing and was taken
-out again; where the extra moving comes from is still to be found.
+out again. Looked at layer by layer on the table: the walls follow each
+other without a move; the extra is two or three moves of about 30 mm a
+layer from the end of one piece of sparse infill to the beginning of the
+next. Joining those pieces along the wall is the thing to try next.
 
 Nothing of all this, done or not, has been proven on a real print yet.
 
