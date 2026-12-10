@@ -131,6 +131,16 @@ pub struct SliceSettings {
     pub seam_tuck: bool,
     /// Its own slicer climbs to full speed over this many layers.
     pub slow_layers: u8,
+    /// Trees: how far a branch leans (degrees) and how far apart they
+    /// begin (mm). 0: as the printer settings say, or the usual.
+    pub tree_angle: f32,
+    pub tree_apart: f32,
+    /// How fast moves without printing speed up (mm/s2), and how fast
+    /// the wall that shows and the other lines take a corner (mm/s).
+    /// 0: as the printer settings say.
+    pub travel_accel: f32,
+    pub corner_outer: f32,
+    pub corner_rest: f32,
     /// Its own slicer makes the part differently between two heights:
     /// from, to (mm above the bed), infill in percent, walls.
     pub band: bool,
@@ -218,6 +228,11 @@ impl Default for SliceSettings {
             tune_fast: false,
             seam_tuck: false,
             slow_layers: 0,
+            tree_angle: 0.0,
+            tree_apart: 0.0,
+            travel_accel: 0.0,
+            corner_outer: 0.0,
+            corner_rest: 0.0,
             band: false,
             band_from: 0.0,
             band_to: 5.0,
@@ -430,6 +445,11 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         tune_fast: false,
         seam_tuck: false,
         slow_layers: 0,
+        tree_angle: 0.0,
+        tree_apart: 0.0,
+        travel_accel: 0.0,
+        corner_outer: 0.0,
+        corner_rest: 0.0,
         band: false,
         band_from: 0.0,
         band_to: 5.0,
@@ -911,8 +931,8 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         even_walls: s.even_walls || profile_value(&ini, "wall_generator") == Some("arachne") || profile_value(&ini, "perimeter_generator") == Some("arachne"),
         overhang_walls: s.overhang_walls || number("extra_perimeters_on_overhangs", 0.0) > 0.5,
         walls_reversed: profile_value(&ini, "wall_direction").is_some_and(|v| matches!(v.trim(), "cw" | "clockwise")),
-        tree_angle: number("support_tree_angle", number("tree_support_branch_angle", 0.0)).clamp(0.0, 60.0),
-        tree_apart: number("support_tree_branch_distance", number("tree_support_branch_distance", 0.0)).clamp(0.0, 20.0),
+        tree_angle: if s.tree_angle > 0.0 { s.tree_angle as f64 } else { number("support_tree_angle", number("tree_support_branch_angle", 0.0)) }.clamp(0.0, 60.0),
+        tree_apart: if s.tree_apart > 0.0 { s.tree_apart as f64 } else { number("support_tree_branch_distance", number("tree_support_branch_distance", 0.0)) }.clamp(0.0, 20.0),
         tree_tip: number("support_tree_tip_diameter", number("tree_support_tip_diameter", 0.0)).clamp(0.0, 10.0),
         tree_thick: number("support_tree_branch_diameter", number("tree_support_branch_diameter", 0.0)).clamp(0.0, 30.0),
         support_air_below: match number("support_material_bottom_contact_distance", 0.0) {
@@ -928,9 +948,9 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         }
         .clamp(0.0, 0.5),
         infill_first: s.infill_first || number("infill_first", 0.0) > 0.5,
-        travel_accel: number("travel_acceleration", 0.0).clamp(0.0, 50000.0),
-        corner_outer: number("outer_wall_jerk", 0.0).clamp(0.0, 50.0),
-        corner: number("default_jerk", 0.0).clamp(0.0, 50.0),
+        travel_accel: if s.travel_accel > 0.0 { s.travel_accel as f64 } else { number("travel_acceleration", 0.0) }.clamp(0.0, 50000.0),
+        corner_outer: if s.corner_outer > 0.0 && s.corner_rest > 0.0 { s.corner_outer as f64 } else { number("outer_wall_jerk", 0.0) }.clamp(0.0, 50.0),
+        corner: if s.corner_outer > 0.0 && s.corner_rest > 0.0 { s.corner_rest as f64 } else { number("default_jerk", 0.0) }.clamp(0.0, 50.0),
         top_flow: number("top_solid_infill_flow_ratio", 0.0).clamp(0.0, 1.5),
         first_infill_speed: number("first_layer_infill_speed", 0.0).clamp(0.0, 300.0),
         filament: number("filament_diameter", base.filament).clamp(1.0, 3.5),
@@ -1934,6 +1954,20 @@ pub fn settings_ui(
                     "All printing speeds, in percent of what your printer settings say. Slower gives a cleaner part; the first layer and the moves without printing stay as they are. The printer is never asked for more plastic a second than its settings allow.",
                 );
             });
+            ui.horizontal(|ui| {
+                ui.label("Moves speed up at");
+                ui.add(egui::DragValue::new(&mut s.travel_accel).speed(50.0).range(0.0..=50000.0).suffix(" mm/s²")).on_hover_text(
+                    "How fast the moves without printing speed up. Higher saves time on parts with many small moves; too high and the printer shakes. Only written when your printer settings let the slicer set accelerations. 0: as my printer settings say.",
+                );
+            });
+            ui.horizontal(|ui| {
+                ui.label("Corners: outer wall");
+                ui.add(egui::DragValue::new(&mut s.corner_outer).speed(0.1).range(0.0..=50.0).suffix(" mm/s")).on_hover_text(
+                    "How fast the nozzle goes through a sharp corner of the wall that shows (Klipper's square corner velocity). Lower gives sharper corners with less ringing. Both this and the next must be set; 0: as the printer has it.",
+                );
+                ui.label("the rest");
+                ui.add(egui::DragValue::new(&mut s.corner_rest).speed(0.1).range(0.0..=50.0).suffix(" mm/s")).on_hover_text("And through corners of all other lines, where speed matters more than looks. Klipper only.");
+            });
         });
         egui::CollapsingHeader::new("Inside the part").default_open(shown).open(found("Inside the part", "between heights height range modifier band slice stronger infill fill density pattern shape combination combine every other thick lines grid squares triangles gyroid cubic cubes honeycomb concentric rings adaptive lightning vault roof ways angle rotation light sparse")).show(ui, |ui| {
             ui.checkbox(&mut s.band, "Different between two heights").on_hover_text(
@@ -2349,6 +2383,15 @@ pub fn settings_ui(
                 ui.checkbox(&mut s.trees, "As trees").on_hover_text(
                     "A thin plate under what hangs, on trunks that lean together as they go down and keep off the part. Takes less plastic than a block under everything and touches the part in fewer places. New and not yet proven on a real print.",
                 );
+                if s.trees {
+                    ui.horizontal(|ui| {
+                        ui.add_space(18.0);
+                        ui.label("lean");
+                        ui.add(egui::DragValue::new(&mut s.tree_angle).speed(0.5).range(0.0..=60.0).suffix("°")).on_hover_text("How far a branch may lean from upright as it goes down (usual: 40). More reaches further under the part with fewer trunks; too much and a branch sags. 0: as my printer settings say.");
+                        ui.label("apart");
+                        ui.add(egui::DragValue::new(&mut s.tree_apart).speed(0.1).range(0.0..=20.0).suffix(" mm")).on_hover_text("How far apart the branches begin under what they carry (usual: 6 mm). Closer carries better and takes more plastic. 0: as my printer settings say.");
+                    });
+                }
                 ui.checkbox(&mut s.support_loose, "Come off easier").on_hover_text(
                     "Two layers of air between a support and what it carries, instead of one. The support breaks away with less force and leaves fewer marks, but the underside it carried sags a little more and looks rougher. (Top Z distance.)",
                 );
