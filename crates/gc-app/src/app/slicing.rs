@@ -44,6 +44,15 @@ pub struct SliceSettings {
     pub hole_grow: f32,
     /// Its own slicer prints this many of the part side by side.
     pub copies: u32,
+    /// Its own slicer makes the part this many percent of its size.
+    pub size: f32,
+    /// Its own slicer turns the part this many degrees on the bed.
+    pub turn: f32,
+    /// Which side its own slicer lays down: 0 as it is, 1 its front, 2
+    /// its back, 3 its left, 4 its right, 5 its top.
+    pub side_down: u8,
+    /// Its own slicer prints the part's mirror image.
+    pub mirror: bool,
     /// Its own slicer prints round holes with flat sides, true to size.
     pub polyholes: bool,
     /// Its own slicer puts round pads under sharp corners.
@@ -77,6 +86,10 @@ impl Default for SliceSettings {
             fuzzy: false,
             hole_grow: 0.0,
             copies: 1,
+            size: 100.0,
+            turn: 0.0,
+            side_down: 0,
+            mirror: false,
             polyholes: false,
             ears: false,
             sandwich: false,
@@ -237,6 +250,10 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         fuzzy: matches!(profile_value(ini, "fuzzy_skin"), Some("external") | Some("all")),
         hole_grow: tuned("hole_grow").clamp(0.0, 1.0) as f32,
         copies: 1,
+        size: 100.0,
+        turn: 0.0,
+        side_down: 0,
+        mirror: false,
         polyholes: false,
         ears: false,
         sandwich: false,
@@ -339,9 +356,41 @@ pub fn slice_own(stl: &[u8], out: &Path, s: SliceSettings, bed: Bed, tail: &str)
     slice_triangles(gc_slice::read_stl(stl)?, out, s, bed, tail, None)
 }
 
+/// The part as it was asked to lie: another side down, turned on the
+/// bed, mirrored, bigger or smaller.
+fn placed(mut triangles: Vec<gc_slice::Triangle>, s: &SliceSettings) -> Vec<gc_slice::Triangle> {
+    let size = if s.size.is_finite() && s.size > 0.0 { (s.size / 100.0).clamp(0.01, 100.0) } else { 1.0 };
+    let (sin, cos) = if s.turn.is_finite() { s.turn.to_radians().sin_cos() } else { (0.0, 1.0) };
+    if size == 1.0 && s.turn == 0.0 && s.side_down == 0 && !s.mirror {
+        return triangles;
+    }
+    for triangle in &mut triangles {
+        for p in triangle.iter_mut() {
+            let [x, y, z] = *p;
+            // (A quarter or half turn about a line along the bed.)
+            let [x, y, z] = match s.side_down {
+                1 => [x, z, -y],
+                2 => [x, -z, y],
+                3 => [z, y, -x],
+                4 => [-z, y, x],
+                5 => [x, -y, -z],
+                _ => [x, y, z],
+            };
+            let x = if s.mirror { -x } else { x };
+            *p = [(x * cos - y * sin) * size, (x * sin + y * cos) * size, z * size];
+        }
+        if s.mirror {
+            // (Still the outside out.)
+            triangle.swap(1, 2);
+        }
+    }
+    triangles
+}
+
 /// The same from triangles; with `tune`, as a tuning print: hollow, and
 /// one setting changing step by step.
 fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSettings, bed: Bed, tail: &str, tune: Option<gc_slice::Tune>) -> Result<PathBuf, String> {
+    let triangles = placed(triangles, &s);
     let (triangles, turned) = if s.best_side { gc_slice::best_side_down(&triangles) } else { (triangles, false) };
     let triangles = if s.copies > 1 { side_by_side(&triangles, s.copies.min(100) as usize, bed)? } else { triangles };
     // A part bigger than the bed is not sliced: it would be printed off
@@ -542,13 +591,21 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "adaptive" => s.adaptive = true,
             "slanted-seam" => s.scarf = true,
             "rough" => s.fuzzy = true,
+            "mirror" => s.mirror = true,
+            "on-front" => s.side_down = 1,
+            "on-back" => s.side_down = 2,
+            "on-left" => s.side_down = 3,
+            "on-right" => s.side_down = 4,
+            "upside-down" => s.side_down = 5,
+            size if size.strip_prefix("size").is_some_and(|n| n.parse::<f32>().is_ok_and(|n| (1.0..=10000.0).contains(&n))) => s.size = size[4..].parse().unwrap_or(100.0),
+            turn if turn.strip_prefix("turn").is_some_and(|n| n.parse::<f32>().is_ok_and(|n| (-360.0..=360.0).contains(&n))) => s.turn = turn[4..].parse().unwrap_or(0.0),
             copies if copies.strip_prefix('x').is_some_and(|n| n.parse::<u32>().is_ok_and(|n| (1..=100).contains(&n))) => s.copies = copies[1..].parse().unwrap_or(1),
             holes if holes.strip_prefix("holes+").is_some_and(|n| n.parse::<f32>().is_ok_and(|n| (0.0..=1.0).contains(&n))) => {
                 s.hole_grow = holes[6..].parse().unwrap_or(0.0)
             }
             other => match other.strip_suffix('%').and_then(|n| n.parse::<f32>().ok()) {
                 Some(infill) => s.infill = infill.clamp(0.0, 100.0),
-                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, vase, ears, polyholes, sandwich, inside-travel, light-inside, adaptive, slanted-seam, rough, x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
+                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, vase, ears, polyholes, sandwich, inside-travel, light-inside, adaptive, slanted-seam, rough, mirror, on-front, on-back, on-left, on-right, upside-down, size150 (percent), turn90 (degrees), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
             },
         }
     }
@@ -900,6 +957,22 @@ pub fn settings_ui(
             "The outer wall of every layer begins thin and low and ends thinning out over its own beginning, so the seam is a long overlap and no bump or groove. New and not yet proven on a real print.",
         );
         ui.horizontal(|ui| {
+            ui.label("Size");
+            ui.add(egui::DragValue::new(&mut s.size).speed(0.5).range(1.0..=10000.0).suffix(" %")).on_hover_text("The whole part bigger or smaller: 200 % is twice as long, wide and high.");
+            ui.label("Turned");
+            ui.add(egui::DragValue::new(&mut s.turn).speed(1.0).range(-360.0..=360.0).suffix("°")).on_hover_text("The part turned this far on the bed, seen from above. A long part can fit corner to corner at 45°.");
+            ui.checkbox(&mut s.mirror, "Mirrored").on_hover_text("The mirror image of the part: a left-hand piece from a right-hand one.");
+        });
+        ui.horizontal(|ui| {
+            ui.label("Lying on");
+            const SIDES: [&str; 6] = ["As it is", "Its front", "Its back", "Its left side", "Its right side", "Its top"];
+            egui::ComboBox::from_id_salt("side-down").selected_text(SIDES[s.side_down.min(5) as usize]).show_ui(ui, |ui| {
+                for (n, side) in SIDES.iter().enumerate() {
+                    ui.selectable_value(&mut s.side_down, n as u8, *side);
+                }
+            });
+        });
+        ui.horizontal(|ui| {
             ui.label("Copies");
             ui.add(egui::DragValue::new(&mut s.copies).speed(0.1).range(1..=100)).on_hover_text("So many of the part side by side on the bed, in one print.");
             ui.label("Holes wider by");
@@ -958,6 +1031,38 @@ pub fn settings_ui(
 #[cfg(test)]
 mod tuned_tests {
     use super::*;
+
+    #[test]
+    fn a_part_is_laid_down_turned_mirrored_and_made_bigger() {
+        // A sliver with its long side along x, 1 thick, 4 high.
+        let part: Vec<gc_slice::Triangle> = vec![[[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 1.0, 4.0]]];
+        let size = |t: &[gc_slice::Triangle]| -> [f32; 3] {
+            [0, 1, 2].map(|a| {
+                let all = t.iter().flatten().map(|p| p[a]);
+                all.clone().fold(f32::MIN, f32::max) - all.fold(f32::MAX, f32::min)
+            })
+        };
+        let with = |change: &dyn Fn(&mut SliceSettings)| {
+            let mut s = SliceSettings::default();
+            change(&mut s);
+            placed(part.clone(), &s)
+        };
+        let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-4);
+        assert_eq!(with(&|_| {}), part);
+        assert!(near(size(&with(&|s| s.size = 200.0)), [20.0, 2.0, 8.0]));
+        assert!(near(size(&with(&|s| s.turn = 90.0)), [1.0, 10.0, 4.0]));
+        assert!(near(size(&with(&|s| s.side_down = 1)), [10.0, 4.0, 1.0]));
+        assert!(near(size(&with(&|s| s.side_down = 3)), [4.0, 1.0, 10.0]));
+        assert!(near(size(&with(&|s| s.side_down = 5)), [10.0, 1.0, 4.0]));
+        // Mirrored: the same size, the other way round, and still facing out.
+        let facing = |t: &gc_slice::Triangle| {
+            let (u, v) = ([t[1][0] - t[0][0], t[1][1] - t[0][1], t[1][2] - t[0][2]], [t[2][0] - t[0][0], t[2][1] - t[0][1], t[2][2] - t[0][2]]);
+            u[0] * v[1] - u[1] * v[0]
+        };
+        let mirrored = with(&|s| s.mirror = true);
+        assert!(near(size(&mirrored), [10.0, 1.0, 4.0]) && mirrored[0].iter().any(|p| p[0] == -10.0));
+        assert!(facing(&mirrored[0]) * facing(&part[0]) > 0.0);
+    }
 
     #[test]
     fn a_value_is_set_in_a_file_of_settings_or_added_to_it() {

@@ -640,6 +640,8 @@ What it does:
 - infill as rings that follow the walls;
 - from your profile too: how fast the printer speeds up (M204, gentler
   on bridges), lifting the nozzle on a hop, supports only from the bed;
+- the part bigger or smaller, turned on the bed, mirrored, or lying on
+  another side, without changing the design;
 - "Round holes with flat sides, true to size" (polyholes);
 - "Pads under sharp corners" (mouse ears), and "Outer wall between the
   inner ones" (inner, outer, inner);
@@ -705,7 +707,7 @@ What it does not do yet: more than one material. It has not
 been proven on a real print yet, so PrusaSlicer stays the standard.
 
 From a terminal, with your printer profile: `gcode-cad --slice part.stl
-part.gcode [20%] [supports|trees] [raft] [best-side] [smooth] [fine] [lines|squares|triangles|gyroid|cubes|honeycomb|rings] [vase] [ears] [polyholes] [sandwich] [inside-travel] [light-inside|adaptive] [slanted-seam] [rough] [x3] [holes+0.1]`.
+part.gcode [20%] [supports|trees] [raft] [best-side] [smooth] [fine] [lines|squares|triangles|gyroid|cubes|honeycomb|rings] [vase] [ears] [polyholes] [sandwich] [inside-travel] [light-inside|adaptive] [slanted-seam] [rough] [x3] [holes+0.1] [size150] [turn90] [mirror] [on-front|on-back|on-left|on-right|upside-down]`.
 
 Two tools to judge what it makes, both in `crates/gc-slice/examples`:
 
