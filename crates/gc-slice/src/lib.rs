@@ -157,6 +157,11 @@ pub struct Settings {
     /// The wall that shows stops this many mm short of its own beginning,
     /// so the two ends do not pile up into a bump (0: closes fully).
     pub seam_gap: f64,
+    /// The top that shows filled with rings that follow its edge,
+    /// instead of straight lines.
+    pub top_rings: bool,
+    /// Rough skin also inside holes.
+    pub fuzzy_holes: bool,
     /// When the wall that shows has gone round, the nozzle steps a
     /// little inward before it leaves, so the last drop lands inside.
     pub seam_tuck: bool,
@@ -429,6 +434,8 @@ impl Default for Settings {
             nozzle_hole: 0.4,
             bridge_speed: 25.0,
             seam_gap: 0.0,
+            top_rings: false,
+            fuzzy_holes: false,
             seam_tuck: false,
             curl_slow: false,
             iron: false,

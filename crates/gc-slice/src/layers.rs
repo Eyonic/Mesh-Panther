@@ -821,7 +821,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                             })
                             .collect()
                     };
-                    let contour = if s.fuzzy > 0.0 && k == 0 && i > 0 && !hole {
+                    let contour = if s.fuzzy > 0.0 && k == 0 && i > 0 && (!hole || s.fuzzy_holes) {
                         rough(&contour, s.fuzzy, s.fuzzy_step, i as u64, &[])
                     } else if !rough_here.is_empty() {
                         rough(&contour, 0.3, s.fuzzy_step, i as u64, &rough_here)
@@ -1096,7 +1096,22 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             }
             best.map_or(0.0, |d| d.clamp(-h / 2.0, h / 2.0))
         };
-        for points in fill::monotonic(&shows, sp + top_wide - w, angle) {
+        let top_lines = if s.top_rings {
+            // Rings from the edge inward; the last one closes the middle.
+            let room = sp + top_wide - w;
+            let (mut rings, mut left) = (Vec::new(), grown(&shows, -room / 2.0));
+            for _ in 0..2000 {
+                if left.is_empty() {
+                    break;
+                }
+                rings.extend(left.iter().flatten().filter(|c| c.len() > 2).map(|c| c.iter().copied().chain([c[0]]).collect::<Vec<P>>()));
+                left = grown(&left, -room);
+            }
+            rings
+        } else {
+            fill::monotonic(&shows, sp + top_wide - w, angle)
+        };
+        for points in top_lines {
             tops.push(Path { kind: Kind::Top, points, closed: false, slow: Vec::new(), width: if top_wide != w { top_wide } else { 0.0 }, lift: Vec::new() });
         }
         // Spots with infill of their own: each its patch of the open

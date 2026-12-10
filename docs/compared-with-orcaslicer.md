@@ -25,9 +25,9 @@ left out on purpose.
 | Line width per kind of line (first layer, infill, supports) | general, outer wall, top | small |
 | Cornering per kind of line, travel acceleration | not there | small |
 | Speeds: first-layer infill, number of slow layers, where supports touch | slow layers **done** ("Full speed from layer"); the rest not | small |
-| Pattern of top and bottom, flow of the top, overlap of infill and wall | lines from one side only | small |
+| Pattern of top and bottom, flow of the top, overlap of infill and wall | lines from one side, or rings (`top_fill_pattern = concentric` in the profile) **done**; the rest not | small |
 | More infill shapes (about 20) | 8 (stars added), plus adaptive and the vault | small each |
-| Rough skin: kinds of noise, on holes, on all walls | one kind, outside or painted | small |
+| Rough skin: kinds of noise, on holes, on all walls | one kind; outside, painted, or in holes too (`fuzzy_skin = all`) **done** | small |
 | Brim: inside only, gap to the part, painted ears | width, automatic ears, and the gap **done** (`brim_separation` in the profile) | small |
 | Vase: smooth spiral, flow at begin and end | plain spiral | small |
 | Fan for where supports touch and for ironing, kick-start | not there | small |

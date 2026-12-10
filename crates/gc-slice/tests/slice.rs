@@ -2045,3 +2045,33 @@ fn the_seam_can_be_tucked_in_with_a_step_towards_the_inside() {
     let plastic = |text: &str| -> f64 { text.lines().find_map(|l| l.strip_prefix("; filament used [mm] = ")).unwrap().parse().unwrap() };
     assert!((plastic(&plain) - plastic(&tucked)).abs() < 1e-6);
 }
+
+#[test]
+fn the_top_can_be_filled_with_rings_with_about_as_much_plastic() {
+    let part = block([0.0; 3], [30.0, 20.0, 3.0]);
+    let top = |rings: bool| -> (f64, usize) {
+        let text = slice(&part, &Settings { top_rings: rings, ..Settings::default() }).unwrap().gcode;
+        let last = text.matches(";LAYER_CHANGE").count() - 1;
+        let (mut on, mut e, mut turns, mut at, mut way) = (false, 0.0, 0usize, [0.0f64; 2], [0.0f64; 2]);
+        for line in layer_of(&text, last).lines() {
+            if let Some(name) = line.strip_prefix(";TYPE:") {
+                on = name == "Top solid infill";
+            } else if line.starts_with("G1 X") {
+                let value = |c: char| line.split_whitespace().find_map(|w| w.strip_prefix(c)).and_then(|v| v.parse::<f64>().ok());
+                let to = [value('X').unwrap(), value('Y').unwrap()];
+                if on && line.contains(" E") {
+                    e += value('E').unwrap();
+                    let now = [to[0] - at[0], to[1] - at[1]];
+                    if (now[0] * way[1] - now[1] * way[0]).abs() > 1e-3 {
+                        turns += 1;
+                    }
+                    way = now;
+                }
+                at = to;
+            }
+        }
+        (e, turns)
+    };
+    let ((lines, _), (rings, _)) = (top(false), top(true));
+    assert!(lines > 1.0 && (rings / lines - 1.0).abs() < 0.08, "{lines} {rings}");
+}

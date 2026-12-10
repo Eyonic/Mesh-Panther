@@ -914,6 +914,8 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         retract_speed: number("retract_speed", base.retract_speed).clamp(5.0, 200.0),
         retract_least: number("retract_before_travel", 2.0).clamp(0.0, 50.0),
         seam_gap: number("seam_gap", 0.0).clamp(0.0, 1.0),
+        top_rings: profile_value(&ini, "top_fill_pattern") == Some("concentric"),
+        fuzzy_holes: profile_value(&ini, "fuzzy_skin") == Some("all"),
         raft_gap: number("raft_contact_distance", 0.1).clamp(0.0, 0.5),
         brim_gap: number("brim_separation", 0.0).clamp(0.0, 2.0),
         iron_spacing: number("ironing_spacing", base.iron_spacing).clamp(0.05, 0.5),
