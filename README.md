@@ -59,7 +59,6 @@ The lid that closes it, with slots for air and an opening over the pins:
 
 ![The lid of the Raspberry Pi case](docs/img/pi-case.png)
 
-![The design screen](docs/img/design.png)
 
 ## The slicer
 
