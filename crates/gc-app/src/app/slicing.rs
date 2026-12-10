@@ -106,6 +106,8 @@ pub struct SliceSettings {
     pub precise_wall: bool,
     /// Its own slicer lets a wall slow down and speed up in steps.
     pub gentle_flow: bool,
+    /// Its own slicer lets sloping tops follow the true shape.
+    pub contour_tops: bool,
     /// Its own slicer lays the infill every other layer, twice as thick.
     pub infill_combine: bool,
     /// All settings of its own slicer are in view, not only the few
@@ -170,6 +172,7 @@ impl Default for SliceSettings {
             small_flow: false,
             precise_wall: false,
             gentle_flow: false,
+            contour_tops: false,
             infill_combine: false,
             all_settings: false,
             polyholes: false,
@@ -358,6 +361,7 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         small_flow: false,
         precise_wall: false,
         gentle_flow: false,
+        contour_tops: false,
         infill_combine: false,
         all_settings: false,
         polyholes: false,
@@ -791,6 +795,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         },
         one_top_wall: s.one_top_wall,
         small_flow: s.small_flow,
+        contour_tops: s.contour_tops,
         infill_combine: s.infill_combine,
         precise_wall: s.precise_wall,
         pin_holes: if s.cut_pins && s.cut_at > 0.0 { if s.cut_upper { 2 } else { 1 } } else { 0 },
@@ -962,6 +967,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "tidy-corners" => s.small_flow = true,
             "exact-outside" => s.precise_wall = true,
             "gentle-flow" => s.gentle_flow = true,
+            "follow-shape" => s.contour_tops = true,
             "thick-infill" => s.infill_combine = true,
             "seam-back" => s.seam = 1,
             "seam-front" => s.seam = 2,
@@ -1557,10 +1563,11 @@ pub fn settings_ui(
         // What is switched on, in one place: a click switches it off
         // again, without looking for it in the groups below.
         {
-            let switches: [(&mut bool, &str); 20] = [
+            let switches: [(&mut bool, &str); 21] = [
                 (&mut s.scarf, "Slanted seam"),
                 (&mut s.one_top_wall, "One wall on top"),
                 (&mut s.gentle_flow, "Slow down and speed up in steps"),
+                (&mut s.contour_tops, "Sloping tops without steps"),
                 (&mut s.infill_combine, "Infill every other layer"),
                 (&mut s.small_flow, "Tidy narrow corners of a top"),
                 (&mut s.sandwich, "Outer wall between the inner ones"),
@@ -1666,7 +1673,7 @@ pub fn settings_ui(
                     .on_hover_text("The way the lines of the fill and of the closed layers run, one layer after the other. More ways make the part about as strong whichever way it is pulled.");
             });
         });
-        egui::CollapsingHeader::new("How it looks").default_open(shown).open(found("How it looks", "seam scarf slanted back front random nearest aligned one wall top ironing iron smooth fuzzy rough skin fine adaptive layers variable layer height sandwich inner outer order travel inside avoid crossing vase spiral extrusion rate smoothing pressure small area flow compensation tidy corners steps overhang")).show(ui, |ui| {
+        egui::CollapsingHeader::new("How it looks").default_open(shown).open(found("How it looks", "contouring nonplanar non-planar slope slopes steps follow seam scarf slanted back front random nearest aligned one wall top ironing iron smooth fuzzy rough skin fine adaptive layers variable layer height sandwich inner outer order travel inside avoid crossing vase spiral extrusion rate smoothing pressure small area flow compensation tidy corners steps overhang")).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label("Seam");
                 const SEAMS: [&str; 7] = ["As my printer settings say", "At the back", "At the front", "On the left", "On the right", "The nearest corner", "Scattered"];
@@ -1688,6 +1695,9 @@ pub fn settings_ui(
             );
             ui.checkbox(&mut s.gentle_flow, "Slow down and speed up in steps").on_hover_text(
                 "Where a wall slows for an overhang and speeds up again after it, it does so over a few short steps instead of all at once. The pressure in the nozzle cannot change at once, and without this it leaves a thicker or thinner spot on the wall. (Extrusion rate smoothing.)",
+            );
+            ui.checkbox(&mut s.contour_tops, "Sloping tops without steps").on_hover_text(
+                "Where the top of the part slopes gently or bulges, the nozzle rises and falls along each line to follow the true shape, by at most half a layer, instead of leaving steps. Printed slowly. Not together with smoothing the top. New and not yet tried on a real printer. (Z contouring, non-planar top.)",
             );
             ui.checkbox(&mut s.small_flow, "Tidy narrow corners of a top").on_hover_text(
                 "The very short lines of a closed layer, in a narrow corner or a thin strip, get a little less plastic. Without this they bulge, because the nozzle is still pushing out what the line before left. (Small area flow compensation.)",

@@ -37,7 +37,7 @@ that slopes or bulges has no steps in it.
 
 **For this slicer.**
 1. Z contouring on tops: much gained, moderate work, no risk of hitting
-   the part. **To build.**
+   the part. **Built**: "Sloping tops without steps" (`follow-shape`).
 2. Following the surface over several layers: much work, and a blunt
    print head allows only a small angle (to be measured on the real
    head, *unverified* 8 to 15 degrees).

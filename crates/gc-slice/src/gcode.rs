@@ -334,7 +334,12 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
             let kind = path.kind;
             let mut points: Vec<P> = path.points.clone();
             let mut slow = path.slow.clone();
+            let mut lift = path.lift.clone();
             if path.closed {
+                if lift.len() == points.len() {
+                    lift.rotate_left(begin);
+                    lift.push(lift[0]);
+                }
                 points.rotate_left(begin);
                 points.push(points[0]);
                 if !slow.is_empty() {
@@ -343,6 +348,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
             } else if begin != 0 {
                 points.reverse();
                 slow.reverse();
+                lift.reverse();
             }
             if points.len() < 2 {
                 continue;
@@ -641,6 +647,14 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                 Vec::new()
             };
             // Every stretch with its speed and plastic, before any is written.
+            // (A top that follows a slope: the height at each end of
+            // every stretch, and slowly.)
+            let lifted = matches!(kind, Kind::Top | Kind::Solid) && n > 0 && lift.len() == points.len() && !layer.spiral;
+            let speed = if lifted { speed.min(25.0) } else { speed };
+            let mut rises: Vec<[f64; 2]> = Vec::new();
+            if lifted {
+                let _ = writeln!(g, "G1 Z{:.3} F600", layer.z + lift[0]);
+            }
             let mut pieces: Vec<(P, P, f64, f64)> = Vec::new();
             for (k, pair) in points.windows(2).enumerate() {
                 let long = away(pair[0], pair[1]);
@@ -660,12 +674,19 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                     Some(3) if n > 0 => speed.min(s.bridge_speed * 0.6),
                     _ => speed,
                 };
+                if lifted {
+                    // (As much plastic as the line is high there.)
+                    let per_mm = per_mm * ((h + (lift[k] + lift[k + 1]) / 2.0) / h).clamp(0.3, 1.6);
+                    pieces.push((pair[0], pair[1], speed, per_mm));
+                    rises.push([lift[k], lift[k + 1]]);
+                    continue;
+                }
                 pieces.push((pair[0], pair[1], speed, per_mm));
             }
             // The plastic a second changing gently: where a slow stretch
             // and a fast one meet, the fast one in short steps that climb
             // to its speed, or come down from it.
-            if s.flow_slope > 0.0 && pieces.windows(2).any(|w| (w[0].2 * w[0].3 - w[1].2 * w[1].3).abs() * thread > 0.5) {
+            if s.flow_slope > 0.0 && !lifted && pieces.windows(2).any(|w| (w[0].2 * w[0].3 - w[1].2 * w[1].3).abs() * thread > 0.5) {
                 let mut short: Vec<(P, P, f64, f64)> = Vec::new();
                 for (a, b, speed, per_mm) in &pieces {
                     let count = (away(*a, *b) / 2.0).ceil().max(1.0) as usize;
@@ -690,15 +711,22 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                 }
                 pieces = short;
             }
-            for (from, to, speed, per_mm) in pieces {
+            for (k, (from, to, speed, per_mm)) in pieces.into_iter().enumerate() {
                 if (speed - speed_now).abs() > 0.008 {
                     let _ = writeln!(g, "G1 F{:.0}", speed * 60.0);
                     speed_now = speed;
                 }
                 let e = away(from, to) * per_mm;
-                let _ = writeln!(g, "G1 X{:.3} Y{:.3} E{:.5}", to[0], to[1], e);
+                if let Some(rise) = rises.get(k) {
+                    let _ = writeln!(g, "G1 X{:.3} Y{:.3} Z{:.3} E{:.5}", to[0], to[1], layer.z + rise[1], e);
+                } else {
+                    let _ = writeln!(g, "G1 X{:.3} Y{:.3} E{:.5}", to[0], to[1], e);
+                }
                 filament += e;
                 moves.push(Move::line(from, to, speed));
+            }
+            if lifted {
+                let _ = writeln!(g, "G1 Z{:.3} F600", layer.z);
             }
             at = points.last().copied();
             // (Wiped back along an open line; along a round one, on over

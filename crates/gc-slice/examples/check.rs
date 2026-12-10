@@ -112,10 +112,19 @@ fn main() {
                         }
                         // (A slanted seam begins a little under its layer:
                         // by less than the layer is high.)
-                        if to[2] < last_layer_z - 1e-6 && !(kind.contains("external perimeter") && last_layer_z - to[2] < layer_high * 0.9) {
+                        // (A slanted seam dips under its layer; a top that follows a
+                        // slope goes half a layer up and down.)
+                        if to[2] < last_layer_z - 1e-6
+                            && !(kind.contains("external perimeter") && last_layer_z - to[2] < layer_high * 0.9)
+                            && !(kind.contains("solid infill") && last_layer_z - to[2] < layer_high * 1.1)
+                        {
                             z_drops += 1;
                         }
-                        last_layer_z = last_layer_z.max(to[2]);
+                        // (What such a top rises above its layer does not count
+                        // as where the layer is.)
+                        if !kind.contains("solid infill") {
+                            last_layer_z = last_layer_z.max(to[2]);
+                        }
                         // Walls and closed layers lie on the layer below;
                         // bridges, overhangs, supports and the thin infill
                         // (which spans its own lines) are let off.

@@ -310,6 +310,10 @@ pub struct Settings {
     /// nozzle still pushes out what the line before left: no bulge in
     /// narrow corners of a top.
     pub small_flow: bool,
+    /// Tops that slope follow the true shape of the part instead of
+    /// going up in steps: the nozzle rises and falls along each line,
+    /// by at most half a layer. Not together with smoothing the top.
+    pub contour_tops: bool,
     /// With thin layers, the infill laid only every other layer and twice
     /// as thick: the same plastic in about half the moves. Only where two
     /// layers have the same inside, and where the nozzle can lay a line
@@ -438,6 +442,7 @@ impl Default for Settings {
             objects: Vec::new(),
             flow_slope: 0.0,
             precise_wall: false,
+            contour_tops: false,
             infill_combine: false,
             small_flow: false,
             spots: Vec::new(),
@@ -658,6 +663,9 @@ pub struct Path {
     pub slow: Vec<u8>,
     /// As wide as this in mm (0: as wide as every line).
     pub width: f64,
+    /// Of each point, how far above (or, under 0, below) the layer the
+    /// nozzle is there: a top that follows a slope. Empty: level.
+    pub lift: Vec<f64>,
 }
 
 /// What came of slicing.

@@ -24,7 +24,7 @@ the person using the program. **Done** marks what is in the program.
 | 11 | Overhang speed blended by how much hangs | medium | small | in steps **done** |
 | 12 | Closed skin kept thick enough on slopes; tiny infill islands made solid | medium | medium | partly |
 | 13 | Infill ends hooked along the wall; thick infill every few layers | medium | small |thick infill every other layer **done** |
-| 14 | Top surfaces following the true shape between layers (Z contouring) | medium | large | |
+| 14 | Top surfaces following the true shape between layers (Z contouring) | medium | large |**done** (a switch, off unless asked; walls are not lowered yet) |
 | 15 | Nozzle lifted along a slope or spiral; height made exact; slanted seam only where it helps | low | small | lift along a slope **done** |
 
 ## Notes for building them

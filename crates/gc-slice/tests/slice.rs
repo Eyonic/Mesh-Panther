@@ -1711,3 +1711,40 @@ fn thin_layers_can_get_their_infill_every_other_layer_twice_as_thick() {
     let thick = Settings { layer: 0.2, first_layer: 0.2, ..base };
     assert_eq!(slice(&part, &thick).unwrap().gcode, slice(&part, &Settings { infill_combine: true, ..thick.clone() }).unwrap().gcode);
 }
+
+#[test]
+fn a_sloping_top_follows_the_true_shape_instead_of_going_up_in_steps() {
+    // A wedge: 2 mm high at the left, 6 mm at the right, over 30 mm.
+    let (b, t) = ([[0.0f32, 0.0, 0.0], [30.0, 0.0, 0.0], [30.0, 20.0, 0.0], [0.0, 20.0, 0.0]], [[0.0f32, 0.0, 2.0], [30.0, 0.0, 6.0], [30.0, 20.0, 6.0], [0.0, 20.0, 2.0]]);
+    let part: Vec<Triangle> = vec![
+        [b[0], b[2], b[1]], [b[0], b[3], b[2]], [t[0], t[1], t[2]], [t[0], t[2], t[3]],
+        [b[0], b[1], t[1]], [b[0], t[1], t[0]], [b[1], b[2], t[2]], [b[1], t[2], t[1]],
+        [b[2], b[3], t[3]], [b[2], t[3], t[2]], [b[3], b[0], t[0]], [b[3], t[0], t[3]],
+    ];
+    let base = Settings { skirt: false, ..Settings::default() };
+    let (stepped, smooth) = (slice(&part, &base).unwrap().gcode, slice(&part, &Settings { contour_tops: true, ..base.clone() }).unwrap().gcode);
+    // Every point of a top line that was given a height lies on the
+    // slope, within a few hundredths of a mm.
+    let (mut on, mut seen, mut off) = (false, 0, 0);
+    for line in smooth.lines() {
+        if let Some(kind) = line.strip_prefix(";TYPE:") {
+            on = kind == "Top solid infill" || kind == "Solid infill";
+        }
+        let value = |c: char| line.split_whitespace().find_map(|w| w.strip_prefix(c)).and_then(|v| v.parse::<f64>().ok());
+        if let (true, true, Some(x), Some(z), Some(_)) = (on, line.starts_with("G1 X"), value('X'), value('Z'), value('E')) {
+            // (Points under the layers above stay level, at a whole layer.)
+            if (z - (z / 0.2).round() * 0.2).abs() > 0.005 {
+                seen += 1;
+                off += ((z - (2.0 + 4.0 * (x - 95.0) / 30.0)).abs() > 0.03) as usize;
+            }
+        }
+    }
+    assert!(seen > 300 && off * 20 < seen, "{seen} {off}");
+    // In steps there is no such move at all, and the plastic is about the same.
+    assert!(!stepped.lines().any(|l| l.starts_with("G1 X") && l.contains(" Z") && l.contains(" E")));
+    let plastic = |text: &str| -> f64 { text.lines().find_map(|l| l.strip_prefix("; filament used [mm] = ")).unwrap().parse().unwrap() };
+    assert!((plastic(&stepped) - plastic(&smooth)).abs() < plastic(&stepped) * 0.03, "{} {}", plastic(&stepped), plastic(&smooth));
+    // A level top is left alone.
+    let flat = block([0.0; 3], [20.0, 20.0, 3.0]);
+    assert_eq!(slice(&flat, &base).unwrap().gcode, slice(&flat, &Settings { contour_tops: true, ..base }).unwrap().gcode);
+}
