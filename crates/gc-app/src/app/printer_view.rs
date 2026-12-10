@@ -61,6 +61,8 @@ pub struct PrinterPanel {
     tune_range: [[f64; 2]; 9],
     /// The value that came out best, to keep for new prints.
     tune_best: [f64; 9],
+    /// Which tuning prints had their value kept, since the program started.
+    tune_done: [bool; 9],
 }
 
 impl PrinterPanel {
@@ -89,6 +91,7 @@ impl PrinterPanel {
             tune_what: 0,
             tune_range: [[220.0, 190.0], [0.0, 0.1], [1.0, 5.0], [0.91, 1.09], [5.0, 25.0], [0.0, 0.0], [2.0, 11.0], [20.0, 70.0], [40.0, 140.0]],
             tune_best: [205.0, 0.04, 3.0, 1.0, 12.0, 0.1, 5.0, 40.0, 60.0],
+            tune_done: [false; 9],
         }
     }
 
@@ -638,10 +641,22 @@ impl App {
                     ];
                     let now = panel.tune_what.min(8);
                     ui.label("A small print on which one setting changes step by step. Print it, look which step came out best, and keep that value.");
+                    // The order that works: each builds on the ones before it.
+                    const ORDER: [usize; 9] = [0, 3, 1, 2, 4, 5, 6, 7, 8];
+                    let step_of = |what: usize| ORDER.iter().position(|n| *n == what).unwrap_or(0) + 1;
+                    let name = |what: usize, done: bool| format!("{}. {}{}", step_of(what), WHAT[what].0, if done { "  ✓" } else { "" });
                     ui.horizontal(|ui| {
-                        egui::ComboBox::from_id_salt("tune-what").selected_text(WHAT[now].0).show_ui(ui, |ui| {
-                            for (n, what) in WHAT.iter().enumerate() {
-                                ui.selectable_value(&mut panel.tune_what, n, what.0);
+                        ui.weak(format!("Step {} of 9, best done in this order.", step_of(now)));
+                        if let Some(next) = ORDER.iter().copied().find(|n| !panel.tune_done[*n] && *n != now).filter(|_| panel.tune_done[now]) {
+                            if ui.small_button(format!("Next: {}", WHAT[next].0)).clicked() {
+                                panel.tune_what = next;
+                            }
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        egui::ComboBox::from_id_salt("tune-what").selected_text(name(now, panel.tune_done[now])).show_ui(ui, |ui| {
+                            for n in ORDER {
+                                ui.selectable_value(&mut panel.tune_what, n, name(n, panel.tune_done[n]));
                             }
                         });
                         if now != 5 {
@@ -680,6 +695,7 @@ impl App {
                             .clicked()
                         {
                             keep = Some((WHAT[now].1, panel.tune_best[now]));
+                            panel.tune_done[now] = true;
                         }
                     });
                 });

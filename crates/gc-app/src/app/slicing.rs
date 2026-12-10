@@ -106,6 +106,9 @@ pub struct SliceSettings {
     pub precise_wall: bool,
     /// Its own slicer lets a wall slow down and speed up in steps.
     pub gentle_flow: bool,
+    /// All settings of its own slicer are in view, not only the few
+    /// plain choices.
+    pub all_settings: bool,
     /// Its own slicer prints round holes with flat sides, true to size.
     pub polyholes: bool,
     /// Its own slicer puts round pads under sharp corners.
@@ -165,6 +168,7 @@ impl Default for SliceSettings {
             small_flow: false,
             precise_wall: false,
             gentle_flow: false,
+            all_settings: false,
             polyholes: false,
             ears: false,
             sandwich: false,
@@ -351,6 +355,7 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         small_flow: false,
         precise_wall: false,
         gentle_flow: false,
+        all_settings: false,
         polyholes: false,
         ears: false,
         sandwich: false,
@@ -1460,12 +1465,14 @@ pub fn settings_ui(
         static SOUGHT: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
         let sought = {
             let mut sought = SOUGHT.lock().map(|s| s.clone()).unwrap_or_default();
-            ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut sought).hint_text("🔍 Find a setting").desired_width(170.0));
-                if !sought.is_empty() && ui.small_button("✕").on_hover_text("Stop looking").clicked() {
-                    sought.clear();
-                }
-            });
+            if s.all_settings || shown {
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut sought).hint_text("🔍 Find a setting").desired_width(170.0));
+                    if !sought.is_empty() && ui.small_button("✕").on_hover_text("Stop looking").clicked() {
+                        sought.clear();
+                    }
+                });
+            }
             if let Ok(mut kept) = SOUGHT.lock() {
                 kept.clone_from(&sought);
             }
@@ -1529,6 +1536,11 @@ pub fn settings_ui(
                 });
             }
         }
+        // Only the few plain choices above, until more is asked for.
+        if ui.selectable_label(s.all_settings, if s.all_settings { "▾ All settings" } else { "▸ All settings" }).on_hover_text("Everything its own slicer can do, in groups. Not needed for an ordinary print: the choices above set what matters.").clicked() {
+            s.all_settings = !s.all_settings;
+        }
+        if s.all_settings || shown {
         egui::CollapsingHeader::new("Walls and speed").default_open(shown).open(found("Walls and speed", "walls perimeters shells closed layers top bottom solid speed faster slower percent thickness")).show(ui, |ui| {
             // (A number, or "as my printer": the box ticked means your own.)
             let own_number = |ui: &mut egui::Ui, label: &str, value: &mut i16, usual: i16, lowest: i16, hover: &str| {
@@ -1857,6 +1869,7 @@ pub fn settings_ui(
                     );
                 });
             });
+        }
         }
     }
     // What may go wrong with this part as it is set now, each with what
