@@ -104,6 +104,8 @@ pub struct SliceSettings {
     pub small_flow: bool,
     /// Its own slicer keeps the inner walls clear of the outer one.
     pub precise_wall: bool,
+    /// Its own slicer lets a wall slow down and speed up in steps.
+    pub gentle_flow: bool,
     /// Its own slicer prints round holes with flat sides, true to size.
     pub polyholes: bool,
     /// Its own slicer puts round pads under sharp corners.
@@ -162,6 +164,7 @@ impl Default for SliceSettings {
             one_top_wall: false,
             small_flow: false,
             precise_wall: false,
+            gentle_flow: false,
             polyholes: false,
             ears: false,
             sandwich: false,
@@ -347,6 +350,7 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         one_top_wall: matches!(profile_value(ini, "top_one_perimeter_type"), Some("top") | Some("topmost")),
         small_flow: false,
         precise_wall: false,
+        gentle_flow: false,
         polyholes: false,
         ears: false,
         sandwich: false,
@@ -539,6 +543,7 @@ impl SliceSettings {
         (self.layer, self.infill, self.pattern) = (usual.layer, usual.infill, usual.pattern);
         (self.walls, self.top_layers, self.bottom_layers, self.speed, self.fill_ways) = (-1, -1, -1, 100.0, 0);
         self.small_flow = what == 3;
+        self.gentle_flow = what == 3;
         (self.scarf, self.one_top_wall, self.fine, self.iron, self.under_roofs, self.adaptive, self.vault) = (false, false, false, false, false, false, false);
         match what {
             1 => (self.layer, self.infill, self.speed, self.under_roofs) = (0.28, 10.0, 130.0, true),
@@ -809,6 +814,13 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
     // (Faster or slower all round, as asked; not a tuning print.)
     let pace = if tune.is_none() && s.speed.is_finite() { (s.speed as f64 / 100.0).clamp(0.1, 3.0) } else { 1.0 };
     let settings = gc_slice::Settings {
+        // (Six tenths of what the printer's acceleration would do to the
+        // flow of a wall anyway: below that it does something.)
+        flow_slope: if s.gentle_flow && tune.is_none() {
+            0.6 * settings.width * settings.layer * if settings.accels[1] > 0.0 { settings.accels[1] } else if settings.accel > 0.0 { settings.accel } else { 1000.0 }
+        } else {
+            0.0
+        },
         wall_speed: (settings.wall_speed * pace).clamp(5.0, 500.0),
         outer_wall_speed: (settings.outer_wall_speed * pace).clamp(5.0, 500.0),
         infill_speed: (settings.infill_speed * pace).clamp(5.0, 500.0),
@@ -867,6 +879,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "one-top-wall" => s.one_top_wall = true,
             "tidy-corners" => s.small_flow = true,
             "exact-outside" => s.precise_wall = true,
+            "gentle-flow" => s.gentle_flow = true,
             "seam-back" => s.seam = 1,
             "seam-front" => s.seam = 2,
             "seam-left" => s.seam = 3,
@@ -1501,6 +1514,9 @@ pub fn settings_ui(
             );
             ui.checkbox(&mut s.one_top_wall, "One wall on top").on_hover_text(
                 "Where a layer is the top of the part, only the outer wall is printed and the lines of the top run right up to it. The top then shows no rings of inner walls, and lettering and logos on it come out cleaner.",
+            );
+            ui.checkbox(&mut s.gentle_flow, "Slow down and speed up in steps").on_hover_text(
+                "Where a wall slows for an overhang and speeds up again after it, it does so over a few short steps instead of all at once. The pressure in the nozzle cannot change at once, and without this it leaves a thicker or thinner spot on the wall. (Extrusion rate smoothing.)",
             );
             ui.checkbox(&mut s.small_flow, "Tidy narrow corners of a top").on_hover_text(
                 "The very short lines of a closed layer, in a narrow corner or a thin strip, get a little less plastic. Without this they bulge, because the nozzle is still pushing out what the line before left. (Small area flow compensation.)",

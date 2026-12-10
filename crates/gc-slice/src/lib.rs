@@ -279,6 +279,10 @@ pub struct Settings {
     /// one out that came loose while the others go on (needs
     /// `[exclude_object]` in the printer's settings).
     pub objects: Vec<[f64; 4]>,
+    /// How fast the plastic a second may change along a line, in mm³/s²
+    /// (0: as fast as the speeds ask): a wall that slows for an overhang
+    /// does so in steps, so the pressure in the nozzle can follow.
+    pub flow_slope: f64,
     /// The inner walls laid just clear of the wall that shows instead of
     /// pressed a little into it: the outside of the part keeps its size.
     pub precise_wall: bool,
@@ -401,6 +405,7 @@ impl Default for Settings {
             bottom_thick: 0.0,
             accels: [0.0; 6],
             objects: Vec::new(),
+            flow_slope: 0.0,
             precise_wall: false,
             small_flow: false,
             spots: Vec::new(),

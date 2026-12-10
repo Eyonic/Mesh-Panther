@@ -1533,3 +1533,34 @@ fn the_inner_wall_can_be_kept_clear_of_the_wall_that_shows() {
     let apart = leftmost(&clear, "Perimeter") - leftmost(&clear, "External perimeter");
     assert!((apart - base.width).abs() < 0.01, "{apart}");
 }
+
+#[test]
+fn a_wall_that_slows_for_an_overhang_does_so_in_steps_when_asked() {
+    let mut part = block([0.0, 0.0, 0.0], [20.0, 20.0, 4.0]);
+    part.extend(block([0.0, 0.0, 4.0], [30.0, 20.0, 8.0]));
+    let speeds = |text: &str| {
+        let (mut on, mut out) = (false, Vec::new());
+        for line in layer_of(text, 20).lines() {
+            if let Some(name) = line.strip_prefix(";TYPE:") {
+                on = name == "External perimeter";
+            } else if let (true, Some(f)) = (on, line.strip_prefix("G1 F")) {
+                out.push(f.parse::<f64>().unwrap());
+            }
+        }
+        out
+    };
+    let plastic = |text: &str| -> f64 { text.lines().find_map(|l| l.strip_prefix("; filament used [mm] = ")).unwrap().parse().unwrap() };
+    let sudden = slice(&part, &Settings::default()).unwrap().gcode;
+    let gentle = slice(&part, &Settings { flow_slope: 2.0, ..Settings::default() }).unwrap().gcode;
+    let (was, now) = (speeds(&sudden), speeds(&gentle));
+    assert!(was.iter().all(|f| *f == 900.0 || *f == 1800.0), "{was:?}");
+    // Steps in between, never under the slow speed nor over the fast one,
+    // and no step bigger than the plastic may change.
+    assert!(now.iter().filter(|f| **f > 900.0 && **f < 1800.0).count() >= 4, "{now:?}");
+    assert!(now.iter().all(|f| (900.0..=1800.0).contains(f)) && now.contains(&900.0) && now.contains(&1800.0), "{now:?}");
+    assert!(now.windows(2).all(|w| (w[0] - w[1]).abs() < 400.0), "{now:?}");
+    // The same plastic, in the same places.
+    assert!((plastic(&sudden) - plastic(&gentle)).abs() < 0.2);
+    // Other layers are untouched.
+    assert_eq!(layer_of(&sudden, 10), layer_of(&gentle, 10));
+}

@@ -600,6 +600,8 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
             } else {
                 Vec::new()
             };
+            // Every stretch with its speed and plastic, before any is written.
+            let mut pieces: Vec<(P, P, f64, f64)> = Vec::new();
             for (k, pair) in points.windows(2).enumerate() {
                 let long = away(pair[0], pair[1]);
                 if long < 1e-6 {
@@ -618,14 +620,45 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                     Some(3) if n > 0 => speed.min(s.bridge_speed * 0.6),
                     _ => speed,
                 };
-                if speed != speed_now {
+                pieces.push((pair[0], pair[1], speed, per_mm));
+            }
+            // The plastic a second changing gently: where a slow stretch
+            // and a fast one meet, the fast one in short steps that climb
+            // to its speed, or come down from it.
+            if s.flow_slope > 0.0 && pieces.windows(2).any(|w| (w[0].2 * w[0].3 - w[1].2 * w[1].3).abs() * thread > 0.5) {
+                let mut short: Vec<(P, P, f64, f64)> = Vec::new();
+                for (a, b, speed, per_mm) in &pieces {
+                    let count = (away(*a, *b) / 2.0).ceil().max(1.0) as usize;
+                    for c in 0..count {
+                        let at = |part: f64| [a[0] + (b[0] - a[0]) * part, a[1] + (b[1] - a[1]) * part];
+                        short.push((at(c as f64 / count as f64), at((c + 1) as f64 / count as f64), *speed, *per_mm));
+                    }
+                }
+                let flow = |p: &(P, P, f64, f64)| p.2 * p.3 * thread;
+                let limit = |short: &mut Vec<(P, P, f64, f64)>, k: usize, beside: usize| {
+                    let (here, there) = (flow(&short[k]), flow(&short[beside]));
+                    let most = there + s.flow_slope * away(short[k].0, short[k].1) / short[k].2.max(1.0);
+                    if here > most && short[k].3 > 0.0 {
+                        short[k].2 = (most / (short[k].3 * thread)).max(short[k].2.min(5.0));
+                    }
+                };
+                for k in 1..short.len() {
+                    limit(&mut short, k, k - 1);
+                }
+                for k in (0..short.len().saturating_sub(1)).rev() {
+                    limit(&mut short, k, k + 1);
+                }
+                pieces = short;
+            }
+            for (from, to, speed, per_mm) in pieces {
+                if (speed - speed_now).abs() > 0.008 {
                     let _ = writeln!(g, "G1 F{:.0}", speed * 60.0);
                     speed_now = speed;
                 }
-                let e = long * per_mm;
-                let _ = writeln!(g, "G1 X{:.3} Y{:.3} E{:.5}", pair[1][0], pair[1][1], e);
+                let e = away(from, to) * per_mm;
+                let _ = writeln!(g, "G1 X{:.3} Y{:.3} E{:.5}", to[0], to[1], e);
                 filament += e;
-                moves.push(Move::line(pair[0], pair[1], speed));
+                moves.push(Move::line(from, to, speed));
             }
             at = points.last().copied();
             // (Wiped back along an open line; along a round one, on over
