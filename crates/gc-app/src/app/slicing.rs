@@ -112,6 +112,10 @@ pub struct SliceSettings {
     pub infill_combine: bool,
     /// Its own slicer leaves two layers of air over supports instead of one.
     pub support_loose: bool,
+    /// A layer of air under a support that stands on the part.
+    pub support_air_below: bool,
+    /// Rings where a support touches the part.
+    pub support_rings: bool,
     /// Its own slicer slows the wall above an edge that hung out.
     pub curl_slow: bool,
     /// Two walls more where a layer hangs over the one below.
@@ -202,6 +206,8 @@ impl Default for SliceSettings {
             contour_tops: false,
             infill_combine: false,
             support_loose: false,
+            support_air_below: false,
+            support_rings: false,
             curl_slow: false,
             overhang_walls: false,
             infill_first: false,
@@ -411,6 +417,8 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         contour_tops: false,
         infill_combine: false,
         support_loose: false,
+        support_air_below: false,
+        support_rings: false,
         curl_slow: false,
         overhang_walls: false,
         infill_first: false,
@@ -904,9 +912,10 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         tree_thick: number("support_tree_branch_diameter", number("tree_support_branch_diameter", 0.0)).clamp(0.0, 30.0),
         support_air_below: match number("support_material_bottom_contact_distance", 0.0) {
             d if d > 0.0 => (d / (s.layer as f64).max(0.05)).round().clamp(1.0, 3.0) as usize,
+            _ if s.support_air_below => 1,
             _ => 0,
         },
-        support_roof_rings: profile_value(&ini, "support_material_interface_pattern").is_some_and(|v| v.trim() == "concentric"),
+        support_roof_rings: s.support_rings || profile_value(&ini, "support_material_interface_pattern").is_some_and(|v| v.trim() == "concentric"),
         infill_overlap: match number("infill_overlap", 25.0) {
             // (In percent of a line, or in mm.)
             v if v > 1.0 => v / 100.0,
@@ -1157,6 +1166,8 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "follow-shape" => s.contour_tops = true,
             "thick-infill" => s.infill_combine = true,
             "loose-supports" => s.support_loose = true,
+            "air-under-supports" => s.support_air_below = true,
+            "support-rings" => s.support_rings = true,
             "mind-curl" => s.curl_slow = true,
             "overhang-walls" => s.overhang_walls = true,
             "infill-first" => s.infill_first = true,
@@ -1808,7 +1819,7 @@ pub fn settings_ui(
         // What is switched on, in one place: a click switches it off
         // again, without looking for it in the groups below.
         {
-            let switches: [(&mut bool, &str); 28] = [
+            let switches: [(&mut bool, &str); 30] = [
                 (&mut s.scarf, "Slanted seam"),
                 (&mut s.one_top_wall, "One wall on top"),
                 (&mut s.gentle_flow, "Slow down and speed up in steps"),
@@ -1831,6 +1842,8 @@ pub fn settings_ui(
                 (&mut s.trees, "Supports as trees"),
                 (&mut s.support_from_bed, "Supports only standing on the bed"),
                 (&mut s.support_loose, "Supports come off easier"),
+                (&mut s.support_air_below, "Air under supports on the part"),
+                (&mut s.support_rings, "Supports touch in rings"),
                 (&mut s.curl_slow, "Slower over edges that curl up"),
                 (&mut s.overhang_walls, "More walls where it hangs over"),
                 (&mut s.infill_first, "Infill before the walls"),
@@ -2297,6 +2310,12 @@ pub fn settings_ui(
                 );
                 ui.checkbox(&mut s.support_loose, "Come off easier").on_hover_text(
                     "Two layers of air between a support and what it carries, instead of one. The support breaks away with less force and leaves fewer marks, but the underside it carried sags a little more and looks rougher. (Top Z distance.)",
+                );
+                ui.checkbox(&mut s.support_air_below, "Air under supports on the part").on_hover_text(
+                    "A support that stands on the part itself gets a layer of air under it too, so it also breaks away cleanly at its foot and leaves less of a mark there.",
+                );
+                ui.checkbox(&mut s.support_rings, "Touch in rings").on_hover_text(
+                    "Where a support touches the part, its close layer is laid in rings that follow its outline instead of straight lines. Holds the edge of a round overhang better.",
                 );
                 ui.checkbox(&mut s.support_from_bed, "Only standing on the bed").on_hover_text(
                     "No supports that would stand on the part itself: those leave marks where they stood. What hangs over another piece of the part is then printed without.",
