@@ -2778,3 +2778,41 @@ fn one_wall_more_every_other_layer_and_bridges_less_close() {
     let (close, apart) = (bridge(1.0), bridge(0.5));
     assert!(close > 0.0 && (0.4..0.65).contains(&(apart / close)), "{close} {apart}");
 }
+
+#[test]
+fn inner_seams_do_not_lie_in_one_line() {
+    let part = block([0.0; 3], [30.0, 30.0, 3.0]);
+    let base = Settings { skirt: false, walls: 3, ..Settings::default() };
+    // Where each wall of a layer begins: the point the nozzle is at when
+    // a line is laid that does not go on from the one before.
+    let begins = |text: &str| -> Vec<[f64; 2]> {
+        let (mut at, mut walls, mut out) = ([0.0f64; 2], false, Vec::new());
+        let mut last = [f64::MAX; 2];
+        for line in layer_of(text, 8).lines() {
+            if line.starts_with(";TYPE:") {
+                walls = line.contains("erimeter");
+            } else if line.starts_with("G1 X") {
+                let get = |c: char| line.split_whitespace().find_map(|w| w.strip_prefix(c)).and_then(|v| v.parse::<f64>().ok());
+                let to = [get('X').unwrap(), get('Y').unwrap()];
+                let prints = get('E').is_some_and(|e| e > 0.0);
+                if prints && walls && (at[0] - last[0]).hypot(at[1] - last[1]) > 0.3 {
+                    out.push(at);
+                }
+                if prints {
+                    last = to;
+                }
+                at = to;
+            }
+        }
+        out
+    };
+    let (plain, apart) = (slice(&part, &base).unwrap().gcode, slice(&part, &Settings { seam_stagger: true, ..base.clone() }).unwrap().gcode);
+    let (was, now) = (begins(&plain), begins(&apart));
+    assert!(was.len() >= 3 && now.len() >= 3, "{was:?} {now:?}");
+    // (The two inner walls come first; the wall that shows keeps its seam.)
+    let apart_by = |b: &[[f64; 2]]| (b[0][0] - b[1][0]).hypot(b[0][1] - b[1][1]);
+    assert!(apart_by(&was) < 0.7 && apart_by(&now) > 1.0, "{was:?} {now:?}");
+    assert_eq!(was[2], now[2]);
+    // As much plastic in the walls as before.
+    assert!((printed_plastic(&apart) / printed_plastic(&plain) - 1.0).abs() < 0.01);
+}

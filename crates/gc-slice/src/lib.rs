@@ -206,6 +206,9 @@ pub struct Settings {
     /// How close the lines of a bridge lie (1: side by side; less:
     /// apart, so air gets between them).
     pub bridge_density: f64,
+    /// The inner walls begin a little further along than the wall
+    /// before them: their seams do not lie in one line through the wall.
+    pub seam_stagger: bool,
     /// One wall more on every other layer: the infill grips the walls
     /// better.
     pub alternate_wall: bool,
@@ -549,6 +552,7 @@ impl Default for Settings {
             fan_face: -1.0,
             bridge_density: 1.0,
             alternate_wall: false,
+            seam_stagger: false,
             thin_speed: 0.0,
             small_speed: 0.0,
             top_speed: 30.0,

@@ -132,6 +132,10 @@ pub struct SliceSettings {
     /// One wall more on every other layer; how wide support lines are
     /// (mm; 0: as the printer settings say); and lifting only between
     /// two heights (mm; 0: everywhere).
+    /// Inner seams not in one line; a photo asked of the printer at
+    /// every layer.
+    pub seam_stagger: bool,
+    pub timelapse: bool,
     pub alternate_wall: bool,
     pub support_width: f32,
     pub lift_above: f32,
@@ -238,6 +242,8 @@ impl Default for SliceSettings {
             infill_first: false,
             even_walls: false,
             tune_fast: false,
+            seam_stagger: false,
+            timelapse: false,
             alternate_wall: false,
             support_width: 0.0,
             lift_above: 0.0,
@@ -462,6 +468,8 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         infill_first: false,
         even_walls: false,
         tune_fast: false,
+        seam_stagger: false,
+        timelapse: false,
         alternate_wall: false,
         support_width: 0.0,
         lift_above: 0.0,
@@ -1069,6 +1077,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         },
         bridge_density: if number("bridge_density", 0.0) > 0.0 { (number("bridge_density", 100.0) / 100.0).clamp(0.4, 1.2) } else { 1.0 },
         alternate_wall: s.alternate_wall || number("alternate_extra_wall", 0.0) > 0.5,
+        seam_stagger: s.seam_stagger || number("staggered_inner_seams", 0.0) > 0.5,
         thin_speed: number("gap_fill_speed", 0.0).clamp(0.0, 500.0),
         small_speed: number("small_perimeter_speed", 0.0).clamp(0.0, 500.0),
         first_shrink: number("elefant_foot_compensation", 0.0).clamp(0.0, 0.5),
@@ -1192,7 +1201,9 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         let plain = ["[layer_num]", "{layer_num}", "[layer_z]", "{layer_z}"].iter().fold(text.clone(), |t, name| t.replace(name, ""));
         if plain.contains(['{', '[']) || plain.lines().all(|l| l.trim().is_empty() || l.trim_start().starts_with(';')) { String::new() } else { text }
     };
-    let settings = gc_slice::Settings { start, end, before_layer: own("before_layer_gcode"), at_layer: own("layer_gcode"), ..settings };
+    // (A photo at every layer: the macro of Klipper's timelapse.)
+    let at_layer = if s.timelapse && tune.is_none() { format!("{}\nTIMELAPSE_TAKE_FRAME", own("layer_gcode")).trim().to_string() } else { own("layer_gcode") };
+    let settings = gc_slice::Settings { start, end, before_layer: own("before_layer_gcode"), at_layer, ..settings };
     let sliced = gc_slice::slice(&triangles, &settings)?;
     let mut gcode = sliced.gcode;
     if let Some(note) = note {
@@ -1942,7 +1953,7 @@ pub fn settings_ui(
         // What is switched on, in one place: a click switches it off
         // again, without looking for it in the groups below.
         {
-            let switches: [(&mut bool, &str); 33] = [
+            let switches: [(&mut bool, &str); 35] = [
                 (&mut s.scarf, "Slanted seam"),
                 (&mut s.one_top_wall, "One wall on top"),
                 (&mut s.gentle_flow, "Slow down and speed up in steps"),
@@ -1971,6 +1982,8 @@ pub fn settings_ui(
                 (&mut s.overhang_walls, "More walls where it hangs over"),
                 (&mut s.infill_first, "Infill before the walls"),
                 (&mut s.alternate_wall, "One wall more every other layer"),
+                (&mut s.seam_stagger, "Inner seams not in one line"),
+                (&mut s.timelapse, "A photo at every layer"),
                 (&mut s.bottom_rings, "Underside in rings"),
                 (&mut s.walls_reversed, "Walls the other way round"),
                 (&mut s.even_walls, "Even walls where the part is narrow"),
@@ -2135,6 +2148,12 @@ pub fn settings_ui(
                 ui.label("to");
                 ui.add(egui::DragValue::new(&mut s.lift_below).speed(0.1).range(0.0..=500.0).suffix(" mm")).on_hover_text("And only below this height. 0: to the top. Useful when only one stretch of a part has fine things that a passing nozzle would knock over.");
             });
+            ui.checkbox(&mut s.seam_stagger, "Inner seams not in one line").on_hover_text(
+                "Each inner wall begins a little further along than the wall before it. The seams then do not lie behind each other through the wall: stronger, and tighter against water.",
+            );
+            ui.checkbox(&mut s.timelapse, "A photo at every layer").on_hover_text(
+                "Asks the printer for a photo after every layer (TIMELAPSE_TAKE_FRAME), for a film of the print. Works only when the timelapse add-on is set up on the printer (Klipper with Moonraker); otherwise leave it off, or the printer stops on a command it does not know.",
+            );
             ui.checkbox(&mut s.seam_tuck, "Tuck the seam in").on_hover_text(
                 "When the wall that shows has gone round, the nozzle takes a small step inward before it leaves, so the last drop of plastic lands inside the part and not on the outside. (Wipe on loops.)",
             );

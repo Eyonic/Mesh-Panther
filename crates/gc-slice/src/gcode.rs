@@ -145,6 +145,8 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
     let mut lifted = false;
     // The line just printed, from where the nozzle is: wiped along.
     let mut trail: Vec<P> = Vec::new();
+    // (How many inner walls in a row were laid: for seams not in one line.)
+    let mut walls_run = 0usize;
     // Every move the nozzle makes, for working out how long it all takes.
     let mut moves: Vec<Move> = Vec::new();
     // Where each layer begins in the text, and at which move: for telling
@@ -449,6 +451,31 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                 slow.reverse();
                 more.reverse();
                 lift.reverse();
+            }
+            // (An inner wall begins a little further along its round.)
+            walls_run = if path.closed && kind == Kind::Wall { walls_run + 1 } else { 0 };
+            if s.seam_stagger && path.closed && kind == Kind::Wall && lift.is_empty() && points.len() > 3 {
+                let step = s.width * 3.0 * (1 + (walls_run - 1) % 3) as f64;
+                let round: f64 = points.windows(2).map(|l| away(l[0], l[1])).sum();
+                let (mut gone, count) = (0.0, points.len() - 1);
+                if round > s.width * 24.0 {
+                    for k in 0..count {
+                        let long = away(points[k], points[k + 1]);
+                        if gone + long > step {
+                            let t = ((step - gone) / long.max(1e-9)).clamp(0.0, 1.0);
+                            let q = [points[k][0] + (points[k + 1][0] - points[k][0]) * t, points[k][1] + (points[k + 1][1] - points[k][1]) * t];
+                            let mut turned = vec![q];
+                            turned.extend_from_slice(&points[k + 1..count]);
+                            turned.extend_from_slice(&points[..=k]);
+                            turned.push(q);
+                            points = turned;
+                            slow.turn(k, count);
+                            more.turn(k, count);
+                            break;
+                        }
+                        gone += long;
+                    }
+                }
             }
             if points.len() < 2 {
                 continue;
@@ -1213,4 +1240,19 @@ fn inside_way(shapes: &crate::Shapes, a: P, b: P) -> Option<Vec<P>> {
         return None;
     }
     Some(way)
+}
+
+/// A list with a value per piece of a round, begun anew inside piece
+/// `k`: that piece comes first and last.
+trait Turn {
+    fn turn(&mut self, k: usize, count: usize);
+}
+
+impl<T: Copy> Turn for Vec<T> {
+    fn turn(&mut self, k: usize, count: usize) {
+        if self.len() == count {
+            self.rotate_left(k);
+            self.push(self[0]);
+        }
+    }
 }
