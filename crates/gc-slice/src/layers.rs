@@ -1152,7 +1152,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             }
             best.map_or(0.0, |d| d.clamp(-h / 2.0, h / 2.0))
         };
-        let top_lines = if s.top_rings {
+        let top_lines = if (i > 0 && s.top_rings) || (i == 0 && s.bottom_rings) {
             // Rings from the edge inward; the last one closes the middle.
             let room = sp + top_wide - w;
             let (mut rings, mut left) = (Vec::new(), grown(&shows, -room / 2.0));
@@ -1356,6 +1356,16 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             };
             for points in fill::lines(&top, s.iron_spacing.clamp(0.05, 0.5), angle + std::f64::consts::FRAC_PI_2) {
                 paths.push(Path { kind: Kind::Iron, points, closed: false, slow: Vec::new(), width: 0.0, lift: Vec::new() });
+            }
+        }
+        if s.walls_reversed && !s.vase {
+            // (From the same place, the other way round.)
+            for path in paths.iter_mut().filter(|p| p.closed && matches!(p.kind, Kind::Wall | Kind::OuterWall) && p.points.len() > 2) {
+                path.points[1..].reverse();
+                path.slow.reverse();
+                if !path.lift.is_empty() {
+                    path.lift[1..].reverse();
+                }
             }
         }
         let inside = if s.avoid_crossing { grown(&outlines[i], -w * 0.3) } else { Shapes::new() };

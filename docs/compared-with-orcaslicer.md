@@ -25,7 +25,7 @@ left out on purpose.
 | Line width per kind of line (first layer, infill, supports) | general, outer wall, top, infill and supports **done** (`infill_extrusion_width`, `support_material_extrusion_width` in the profile); first layer not | small |
 | Cornering per kind of line, travel acceleration | travel acceleration (`travel_acceleration`) and cornering on the outer wall against the rest (`outer_wall_jerk`, `default_jerk`, written as Klipper's square corner velocity) **done**, from the profile | small |
 | Speeds: first-layer infill, number of slow layers, where supports touch | slow layers ("Full speed from layer") and the filling of the first layer (`first_layer_infill_speed`) **done**; where supports touch not | small |
-| Pattern of top and bottom, flow of the top, overlap of infill and wall | lines from one side, or rings (`top_fill_pattern = concentric`), flow of the top (`top_solid_infill_flow_ratio`) and the overlap (`infill_overlap`) **done**, all from the profile; a pattern for the bottom not | small |
+| Pattern of top and bottom, flow of the top, overlap of infill and wall | lines from one side, or rings (`top_fill_pattern = concentric`), flow of the top (`top_solid_infill_flow_ratio`) and the overlap (`infill_overlap`) and rings for the underside (`bottom_fill_pattern = concentric`) **done**, all from the profile | small |
 | More infill shapes (about 20) | 12 (stars, lines all one way, spiral, cross hatch and lattice added), plus adaptive and the vault | small each |
 | Rough skin: kinds of noise, on holes, on all walls | one kind; outside, painted, or in holes too (`fuzzy_skin = all`) **done** | small |
 | Brim: inside only, gap to the part, painted ears | width, automatic ears, and the gap **done** (`brim_separation` in the profile) | small |
@@ -33,7 +33,7 @@ left out on purpose.
 | Fan for where supports touch and for ironing, kick-start | not there | small |
 | Raft: gap and how much wider | gap **done** (`raft_contact_distance` in the profile) | small |
 | Bed mesh only under the print | not there (little gain) | small |
-| Exact Z height, one extra wall every other layer, infill first, direction of the walls, timelapse | infill first **done** (`infill_first` in the profile); the rest not | small each |
+| Exact Z height, one extra wall every other layer, infill first, direction of the walls, timelapse | infill first (`infill_first`) and the direction of the walls (`wall_direction = cw`) **done**, from the profile; the rest not | small each |
 | Arcs (G2/G3), pull-back by the firmware | not there (little gain on Klipper) | small |
 
 Nothing of all this, done or not, has been proven on a real print yet.

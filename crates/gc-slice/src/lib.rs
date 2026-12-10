@@ -166,6 +166,8 @@ pub struct Settings {
     /// The top that shows filled with rings that follow its edge,
     /// instead of straight lines.
     pub top_rings: bool,
+    /// And the underside on the bed.
+    pub bottom_rings: bool,
     /// Rough skin also inside holes.
     pub fuzzy_holes: bool,
     /// When the wall that shows has gone round, the nozzle steps a
@@ -318,6 +320,9 @@ pub struct Settings {
     pub tree_apart: f64,
     pub tree_tip: f64,
     pub tree_thick: f64,
+    /// The walls are laid the other way round (clockwise round the
+    /// outside of the part).
+    pub walls_reversed: bool,
     /// Where a layer sticks out over the one below, two walls more:
     /// rings that each lean on the one before reach further out than
     /// lines of filling laid across the gap.
@@ -491,6 +496,7 @@ impl Default for Settings {
             seam_gap: 0.0,
             layer_between: None,
             top_rings: false,
+            bottom_rings: false,
             fuzzy_holes: false,
             seam_tuck: false,
             curl_slow: false,
@@ -552,6 +558,7 @@ impl Default for Settings {
             support_width: 0.0,
             support_air_below: 0,
             overhang_walls: false,
+            walls_reversed: false,
             tree_angle: 0.0,
             tree_apart: 0.0,
             tree_tip: 0.0,

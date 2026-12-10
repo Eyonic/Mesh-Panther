@@ -2452,3 +2452,45 @@ fn a_solid_of_its_own_marks_where_the_part_is_made_differently() {
     // Above and below the solid: as everywhere.
     assert_eq!(halves(&plain, 27), halves(&text, 27));
 }
+
+#[test]
+fn the_underside_can_be_laid_in_rings_of_its_own() {
+    let part = block([0.0; 3], [30.0, 20.0, 3.0]);
+    let plain = slice(&part, &Settings::default()).unwrap().gcode;
+    let under = slice(&part, &Settings { bottom_rings: true, ..Settings::default() }).unwrap().gcode;
+    let top = slice(&part, &Settings { top_rings: true, ..Settings::default() }).unwrap().gcode;
+    let last = plain.matches(";LAYER_CHANGE").count() - 1;
+    assert_ne!(layer_of(&plain, 0), layer_of(&under, 0));
+    // (Higher up only where a layer begins may differ.)
+    assert_eq!(layer_of(&plain, last).lines().count(), layer_of(&under, last).lines().count());
+    assert_eq!(layer_of(&plain, 0), layer_of(&top, 0));
+    assert_ne!(layer_of(&plain, last), layer_of(&top, last));
+}
+
+#[test]
+fn the_walls_can_go_the_other_way_round() {
+    let part = block([0.0; 3], [30.0, 20.0, 3.0]);
+    // Which way round the wall that shows goes on a layer: over 0 is
+    // against the clock.
+    let round = |reversed: bool| -> f64 {
+        let text = slice(&part, &Settings { walls_reversed: reversed, skirt: false, ..Settings::default() }).unwrap().gcode;
+        let (mut on, mut points, mut at) = (false, Vec::new(), [0.0f64; 2]);
+        for line in layer_of(&text, 5).lines() {
+            if let Some(name) = line.strip_prefix(";TYPE:") {
+                on = name == "External perimeter";
+                if on {
+                    points.push(at);
+                }
+            } else if line.starts_with("G1 X") {
+                let value = |c: char| line.split_whitespace().find_map(|w| w.strip_prefix(c)).and_then(|v| v.parse::<f64>().ok());
+                at = [value('X').unwrap(), value('Y').unwrap()];
+                if on && line.contains(" E") {
+                    points.push(at);
+                }
+            }
+        }
+        (0..points.len()).map(|k| (points[k], points[(k + 1) % points.len()])).map(|(a, b)| a[0] * b[1] - b[0] * a[1]).sum::<f64>() / 2.0
+    };
+    let (usual, other) = (round(false), round(true));
+    assert!(usual > 500.0 && other < -500.0, "{usual} {other}");
+}
