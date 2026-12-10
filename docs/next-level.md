@@ -25,7 +25,7 @@ the person using the program. **Done** marks what is in the program.
 | 12 | Closed skin kept thick enough on slopes; tiny infill islands made solid | medium | medium | partly |
 | 13 | Infill ends hooked along the wall; thick infill every few layers | medium | small | |
 | 14 | Top surfaces following the true shape between layers (Z contouring) | medium | large | |
-| 15 | Nozzle lifted along a slope or spiral; height made exact; slanted seam only where it helps | low | small | |
+| 15 | Nozzle lifted along a slope or spiral; height made exact; slanted seam only where it helps | low | small | lift along a slope **done** |
 
 ## Notes for building them
 

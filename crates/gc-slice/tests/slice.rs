@@ -1564,3 +1564,36 @@ fn a_wall_that_slows_for_an_overhang_does_so_in_steps_when_asked() {
     // Other layers are untouched.
     assert_eq!(layer_of(&sudden, 10), layer_of(&gentle, 10));
 }
+
+#[test]
+fn the_nozzle_can_be_lifted_up_a_slope_while_it_goes() {
+    // Two posts: every layer has a travel from one to the other.
+    let mut part = block([0.0; 3], [8.0, 8.0, 3.0]);
+    part.extend(block([30.0, 0.0, 0.0], [38.0, 8.0, 3.0]));
+    let base = Settings { skirt: false, lift: 0.4, ..Settings::default() };
+    let straight = slice(&part, &base).unwrap().gcode;
+    let sloped = slice(&part, &Settings { lift_slope: 15.0, ..base }).unwrap().gcode;
+    let ups = |text: &str| -> (usize, usize) {
+        let layer = layer_of(text, 8);
+        let z_only = layer.lines().filter(|l| l.starts_with("G1 Z") && l.ends_with("F600")).count();
+        let climbing = layer.lines().filter(|l| l.starts_with("G1 X") && l.contains(" Z") && !l.contains(" E")).count();
+        (z_only, climbing)
+    };
+    // Straight up: a move up and one down for each travel (and the one to
+    // the layer itself). Up a slope: only the moves down, and as many
+    // climbing travels.
+    let ((up_down, none), (down, climbing)) = (ups(&straight), ups(&sloped));
+    assert!(none == 0 && climbing >= 1 && up_down > down, "{up_down} {none} {down} {climbing}");
+    // The climb is as long as the slope asks: 0.4 mm up at 15 degrees.
+    let (mut at, mut found) = ([0.0f64; 2], false);
+    for line in layer_of(&sloped, 8).lines().filter(|l| l.starts_with("G1 X")) {
+        let value = |c: char| line.split_whitespace().find_map(|w| w.strip_prefix(c)).and_then(|v| v.parse::<f64>().ok());
+        let to = [value('X').unwrap(), value('Y').unwrap()];
+        if line.contains(" Z") && !line.contains(" E") {
+            assert!(((to[0] - at[0]).hypot(to[1] - at[1]) - 0.4 / 15f64.to_radians().tan()).abs() < 0.01);
+            found = true;
+        }
+        at = to;
+    }
+    assert!(found);
+}

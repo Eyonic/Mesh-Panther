@@ -204,6 +204,10 @@ pub struct Settings {
     /// The nozzle is lifted this many mm while it goes somewhere with the
     /// plastic pulled back (0: not).
     pub lift: f64,
+    /// The lift made while already going, up a slope of this many
+    /// degrees, instead of straight up first (0: straight up). No stop
+    /// over the wall, so no blob there.
+    pub lift_slope: f64,
     /// Supports only where they can stand on the bed, never on the part.
     pub support_bed_only: bool,
     /// A vase: after the closed bottom, one wall that climbs round and
@@ -383,6 +387,7 @@ impl Default for Settings {
             set_accel: false,
             bridge_accel: 0.0,
             lift: 0.0,
+            lift_slope: 0.0,
             support_bed_only: false,
             vase: false,
             avoid_crossing: false,

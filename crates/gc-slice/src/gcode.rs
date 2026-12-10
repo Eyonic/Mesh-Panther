@@ -399,8 +399,10 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                     }
                     pulled_back = true;
                     if s.lift > 0.0 {
-                        let _ = writeln!(g, "G1 Z{:.3} F600", layer.z + s.lift);
-                        moves.push(Move::still(s.lift / 10.0));
+                        if s.lift_slope <= 0.0 {
+                            let _ = writeln!(g, "G1 Z{:.3} F600", layer.z + s.lift);
+                            moves.push(Move::still(s.lift / 10.0));
+                        }
                         lifted = true;
                     }
                 }
@@ -411,7 +413,21 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                     _ => Vec::new(),
                 };
                 let mut here = at;
+                // (Lifted up a slope: the first stretch of the way climbs.)
+                let mut climb = if lifted && s.lift_slope > 0.0 { s.lift / s.lift_slope.clamp(1.0, 89.0).to_radians().tan() } else { 0.0 };
                 for to in round.into_iter().chain([points[0]]) {
+                    if let (true, Some(from)) = (climb > 0.0, here) {
+                        let long = away(from, to);
+                        let d = long.min(climb);
+                        let top = if long > 1e-6 { [from[0] + (to[0] - from[0]) * d / long, from[1] + (to[1] - from[1]) * d / long] } else { to };
+                        let _ = writeln!(g, "G1 X{:.3} Y{:.3} Z{:.3} F{:.0}", top[0], top[1], layer.z + s.lift, s.travel_speed * 60.0);
+                        moves.push(Move::line(from, top, s.travel_speed));
+                        travel += d;
+                        (climb, here) = (0.0, Some(top));
+                        if long - d < 1e-6 {
+                            continue;
+                        }
+                    }
                     let _ = writeln!(g, "G1 X{:.3} Y{:.3} F{:.0}", to[0], to[1], s.travel_speed * 60.0);
                     if let Some(here) = here {
                         moves.push(Move::line(here, to, s.travel_speed));
