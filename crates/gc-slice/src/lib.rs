@@ -53,6 +53,9 @@ pub struct Spot {
     pub supports: Option<bool>,
     /// The skin of the part is rough in there.
     pub rough: bool,
+    /// Where it reaches the bed, a pad lies on the bed against the part:
+    /// a corner that would curl up is held down there.
+    pub pad: bool,
     /// Not a ball but a box at every height, this far each way from
     /// `at` along x and y: one whole part among others on the bed.
     pub flat: Option<[f64; 2]>,
@@ -67,7 +70,7 @@ pub struct Spot {
 
 impl Default for Spot {
     fn default() -> Self {
-        Spot { at: [0.0; 3], radius: 0.0, infill: None, pattern: None, walls: None, seam: false, supports: None, rough: false, flat: None, between: None, body: Vec::new(), away: false }
+        Spot { at: [0.0; 3], radius: 0.0, infill: None, pattern: None, walls: None, seam: false, supports: None, rough: false, pad: false, flat: None, between: None, body: Vec::new(), away: false }
     }
 }
 
@@ -76,6 +79,9 @@ pub struct Settings {
     /// Layer height in mm, and that of the first layer.
     pub layer: f64,
     pub first_layer: f64,
+    /// How wide the lines of the first layer are, in mm (0: as wide as
+    /// the others). Wider lines hold on to the bed better.
+    pub first_width: f64,
     /// Width of a printed line in mm.
     pub width: f64,
     pub filament: f64,
@@ -540,6 +546,7 @@ impl Default for Settings {
         Settings {
             layer: 0.2,
             first_layer: 0.2,
+            first_width: 0.0,
             width: 0.44,
             filament: 1.75,
             walls: 3,

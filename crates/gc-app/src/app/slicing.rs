@@ -779,6 +779,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
             radius: (r * grown_by) as f64,
             seam: kind == 1,
             rough: kind == 4,
+            pad: kind == 5,
             supports: match kind {
                 2 => Some(false),
                 3 => Some(true),
@@ -922,6 +923,13 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
     let settings = gc_slice::Settings {
         layer: s.layer as f64,
         first_layer: s.layer as f64,
+        // (In mm, or as so much of the layer's height.)
+        first_width: match profile_value(&ini, "first_layer_extrusion_width").or_else(|| profile_value(&ini, "initial_layer_line_width")) {
+            Some(text) if text.trim().ends_with('%') => first_number(text).map_or(0.0, |v| v as f64 / 100.0 * s.layer as f64),
+            Some(text) => first_number(text).map_or(0.0, |v| v as f64),
+            None => 0.0,
+        }
+        .clamp(0.0, 1.2),
         supports: s.supports,
         tree_supports: s.trees,
         iron: s.iron,
@@ -1414,7 +1422,8 @@ pub struct Patch {
     /// how big.
     pub dabs: Vec<([f32; 3], f32)>,
     /// What each dab is for: 0 stronger, 1 the seam here, 2 no supports
-    /// here, 3 supports here, 4 rough skin. (A dab without one: stronger.)
+    /// here, 3 supports here, 4 rough skin, 5 a pad on the bed. (A dab
+    /// without one: stronger.)
     pub kinds: Vec<u8>,
     /// What the brush paints now.
     pub kind: u8,
@@ -1452,7 +1461,7 @@ impl Patch {
         let line = text.lines().rev().find_map(|l| l.strip_prefix("; gcode-cad-paint: "))?;
         let (how, dabs) = line.split_once('|')?;
         let (dabs, kinds) = dabs.split_once('|').unwrap_or((dabs, ""));
-        let kinds: Vec<u8> = kinds.split_whitespace().filter_map(|v| v.parse().ok()).map(|k: u8| k.min(4)).collect();
+        let kinds: Vec<u8> = kinds.split_whitespace().filter_map(|v| v.parse().ok()).map(|k: u8| k.min(5)).collect();
         let how: Vec<f32> = how.split_whitespace().filter_map(|v| v.parse().ok()).collect();
         let dabs: Vec<([f32; 3], f32)> = dabs
             .split(',')
@@ -2286,7 +2295,7 @@ pub fn settings_ui(
                 "A round hole that stands upright is printed with a few flat sides that just clear the circle (a polyhole). The nozzle cuts the corners of a round hole, which leaves it too small; flat sides come out as drawn, so a shaft or a screw of that size goes in.",
             );
         });
-        egui::CollapsingHeader::new("Paint on the part").default_open(shown).open(found("Paint on the part", "paint brush stronger modifier seam painting support blocker enforcer supports here no supports patch")).show(ui, |ui| {
+        egui::CollapsingHeader::new("Paint on the part").default_open(shown).open(found("Paint on the part", "paint brush stronger modifier seam painting support blocker enforcer supports here no supports patch pad ear ears brim corner curl warp")).show(ui, |ui| {
             let Ok(mut patch) = PATCH.lock() else {
                 return;
             };
@@ -2298,6 +2307,7 @@ pub fn settings_ui(
                     ("No supports", "Red. Nothing is built up under what you paint, also where supports would otherwise come: a thread or a hole that must stay clean."),
                     ("Supports here", "Blue. What you paint is held up, also with supports switched off or where the slope would print by itself."),
                     ("Rough skin", "Yellow. The outside is printed rough where you paint, for grip on a handle say; the rest stays smooth."),
+                    ("Pad on the bed", "Light blue. Paint a corner or an end of the part where it stands on the bed: a thin round pad is printed on the bed there, as big as your brush, which keeps that corner from curling up. Cut it off afterwards. (Brim ears.)"),
                 ]
                 .into_iter()
                 .enumerate()

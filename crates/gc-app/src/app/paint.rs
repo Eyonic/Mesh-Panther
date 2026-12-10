@@ -22,7 +22,7 @@ impl App {
                     let n: Vec<f32> = dab.split(',').filter_map(|v| v.trim().parse().ok()).collect();
                     if n.len() >= 4 {
                         patch.dabs.push(([n[0], n[1], n[2]], n[3]));
-                        patch.kinds.push(n.get(4).map_or(0, |k| (*k as u8).min(4)));
+                        patch.kinds.push(n.get(4).map_or(0, |k| (*k as u8).min(5)));
                     }
                 }
                 patch.painting = !patch.dabs.is_empty();
@@ -70,7 +70,7 @@ impl App {
                     // the skin was there.)
                     if let Some(n) = (0..dabs.len()).rev().filter(|_| near).find(|n| (mid - dabs[*n].0).length_squared() <= dabs[*n].1 * dabs[*n].1) {
                         let shade = colour[2] as f32 / 235.0;
-                        let paint = [[255.0, 135.0, 30.0], [60.0, 210.0, 90.0], [235.0, 60.0, 60.0], [150.0, 110.0, 255.0], [240.0, 215.0, 50.0]][kinds[n].min(4) as usize];
+                        let paint = [[255.0, 135.0, 30.0], [60.0, 210.0, 90.0], [235.0, 60.0, 60.0], [150.0, 110.0, 255.0], [240.0, 215.0, 50.0], [70.0, 205.0, 235.0]][kinds[n].min(5) as usize];
                         colour = [(paint[0] * shade).min(255.0) as u8, (paint[1] * shade).min(255.0) as u8, (paint[2] * shade).min(255.0) as u8, 255];
                     }
                     triangles.push(t.map(|p| p.to_array()));

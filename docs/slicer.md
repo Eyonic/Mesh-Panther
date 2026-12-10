@@ -12,9 +12,11 @@ brim), a row that shows what is switched on, and warnings that come with
 a button that does what helps.
 
 **Painting on the part.** With the brush ("Paint on the part") you drag
-over the part in the 3D view. Five kinds of paint: stronger (more infill,
+over the part in the 3D view. Six kinds of paint: stronger (more infill,
 another infill shape or more walls only there), the seam here, no
-supports, supports here, and rough skin. The paint is kept in the file.
+supports, supports here, rough skin, and a pad on the bed (a thin round
+pad as big as the brush, where you paint a corner that stands on the
+bed: it keeps the corner from curling up). The paint is kept in the file.
 
 **Pressure advance that follows the flow** (Klipper). In `tuned.ini`
 beside the printer settings, a line like

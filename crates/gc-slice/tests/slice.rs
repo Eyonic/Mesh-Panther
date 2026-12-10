@@ -3045,3 +3045,54 @@ fn a_narrow_hole_on_a_wide_one_gets_a_skin_across_the_wide_hole() {
     let through = frame(6.0, 0.0, 6.0);
     assert_eq!(slice(&through, &base).unwrap().gcode, slice(&through, &Settings { hole_skin: true, ..base.clone() }).unwrap().gcode);
 }
+
+#[test]
+fn the_first_layer_can_have_wider_lines() {
+    let part = block([0.0; 3], [30.0, 30.0, 2.0]);
+    let base = Settings { skirt: false, ..Settings::default() };
+    for even in [false, true] {
+        let base = Settings { even_walls: even, ..base.clone() };
+        let plain = slice(&part, &base).unwrap().gcode;
+        let wide = slice(&part, &Settings { first_width: 0.6, ..base.clone() }).unwrap().gcode;
+        // The first layer says so, takes about the same plastic (it
+        // fills the same square) in fewer lines, and its outside stays
+        // where it was: the middle of the outer line 0.3 mm in.
+        assert!(layer_of(&wide, 0).contains(";WIDTH:0.600") && !layer_of(&wide, 1).contains(";WIDTH:0.600"));
+        let (was, now) = (printed_plastic(layer_of(&plain, 0)), printed_plastic(layer_of(&wide, 0)));
+        assert!((now / was - 1.0).abs() < 0.04, "{was} {now}");
+        let lines = |text: &str| layer_of(text, 0).lines().filter(|l| l.starts_with("G1 X") && l.contains(" E")).count();
+        assert!(lines(&wide) < lines(&plain) * 9 / 10, "{} {}", lines(&wide), lines(&plain));
+        let far = |text: &str| printed(layer_of(text, 0), "External perimeter").iter().map(|l| l.0[0].max(l.1[0])).fold(0.0, f64::max) - base.centre[0];
+        assert!((far(&plain) - (15.0 - base.width / 2.0)).abs() < 0.02 && (far(&wide) - 14.7).abs() < 0.02, "{} {}", far(&plain), far(&wide));
+        // The layers above are as they were.
+        assert!((printed_plastic(layer_of(&plain, 3)) / printed_plastic(layer_of(&wide, 3)) - 1.0).abs() < 1e-9);
+    }
+}
+
+#[test]
+fn a_pad_painted_down_to_the_bed_is_printed_on_the_bed_there() {
+    let part = block([0.0; 3], [30.0, 30.0, 4.0]);
+    let base = Settings { skirt: false, ..Settings::default() };
+    let plain = slice(&part, &base).unwrap().gcode;
+    // A dab of 6 mm round at one corner of the foot, and one high up the
+    // part that does not reach the bed.
+    let pad = |at: [f64; 3]| gc_slice::Spot { at, radius: 6.0, pad: true, ..gc_slice::Spot::default() };
+    let padded = slice(&part, &Settings { spots: vec![pad([30.0, 30.0, 0.5]), pad([0.0, 0.0, 12.0])], ..base.clone() }).unwrap().gcode;
+    let rings = |text: &str| printed(layer_of(text, 0), "Skirt/Brim");
+    assert!(rings(&plain).is_empty());
+    let lines = rings(&padded);
+    assert!(!lines.is_empty());
+    // All of it within 6 mm of that corner, outside the part, and some
+    // of it right against the part.
+    let corner = [base.centre[0] + 15.0, base.centre[1] + 15.0];
+    let outside = |p: [f64; 2]| p[0] > corner[0] + 0.1 || p[1] > corner[1] + 0.1;
+    for (a, b) in &lines {
+        for p in [a, b] {
+            assert!(((p[0] - corner[0]).powi(2) + (p[1] - corner[1]).powi(2)).sqrt() < 6.0 && outside(*p), "{p:?}");
+        }
+    }
+    assert!(lines.iter().any(|(a, _)| (a[0] - corner[0]).min(a[1] - corner[1]) < 0.5));
+    // Only on the bed, and the part itself is as it was.
+    assert!(printed(&padded.split(";LAYER_CHANGE").skip(2).collect::<String>(), "Skirt/Brim").is_empty());
+    assert!((printed_plastic(layer_of(&padded, 1)) - printed_plastic(layer_of(&plain, 1))).abs() < 1e-9);
+}

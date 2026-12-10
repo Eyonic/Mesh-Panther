@@ -511,10 +511,17 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
     }
     // The room inside the walls, with the infill a quarter line into them.
     let overlap = s.infill_overlap.clamp(0.0, 0.5);
+    // (The first layer may have lines of a width of its own.)
+    let first_wide = if s.first_width > 0.0 && s.raft_layers == 0 { Some(s.first_width.clamp(0.2, 1.5)) } else { None };
+    let round_of = |h: f64| h * (1.0 - std::f64::consts::FRAC_PI_4);
     let mut inner: Vec<Shapes> = outlines
         .iter()
         .zip(&heights)
-        .map(|(o, (_, h))| grown(o, -(w / 2.0 + (s.walls as f64 - overlap) * room_of(*h))))
+        .enumerate()
+        .map(|(i, (o, (_, h)))| match first_wide.filter(|_| i == 0) {
+            Some(w) => grown(o, -(w / 2.0 + (s.walls as f64 - overlap) * (w - round_of(*h)))),
+            None => grown(o, -(w / 2.0 + (s.walls as f64 - overlap) * room_of(*h))),
+        })
         .collect();
     // The walls of every island of every layer, where the lines across a
     // narrow part share its width: worked out beforehand, as what is left
@@ -523,6 +530,10 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
     let real: Vec<Vec<Option<(Vec<RealWall>, Shapes)>>> = if s.even_walls && !s.vase && s.walls > 0 {
         let layer_walls = |i: usize| -> Vec<Option<(Vec<RealWall>, Shapes)>> {
             let ends = i == 0 || i + 1 == outlines.len();
+            let (outer_wide, w) = match first_wide.filter(|_| i == 0) {
+                Some(w) => (w, w),
+                None => (outer_wide, w),
+            };
             outlines[i].iter().map(|shape| real_walls(&vec![shape.clone()], heights[i].1, outer_wide, w, s, ends)).collect()
         };
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(outlines.len().max(1));
@@ -544,8 +555,13 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         if layer.iter().all(|made| made.is_none()) || layer.len() != outlines[i].len() {
             continue;
         }
-        let (h, sp) = (heights[i].1, room_of(heights[i].1));
+        let h = heights[i].1;
         let round = h * (1.0 - std::f64::consts::FRAC_PI_4);
+        let (outer_wide, w) = match first_wide.filter(|_| i == 0) {
+            Some(w) => (w, w),
+            None => (outer_wide, w),
+        };
+        let sp = w - round;
         // (How far in the walls end, and how far in the infill begins.)
         let walls_end = if s.precise_wall && !s.outer_first { round * 1.5 } else { round / 2.0 } + (outer_wide - round) + (s.walls as f64 - 1.0) * sp;
         let deeper = w / 2.0 + (s.walls as f64 - overlap) * sp - walls_end;
@@ -797,7 +813,11 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
     let mut open_before: Option<(usize, Shapes)> = None;
     for i in 0..n {
         let mut paths = Vec::new();
-        let sp = room_of(heights[i].1);
+        let (outer_wide, w) = match first_wide.filter(|_| i == 0) {
+            Some(w) => (w, w),
+            None => (outer_wide, w),
+        };
+        let sp = w - round_of(heights[i].1);
         if s.vase && i >= s.bottom.max(1) {
             // Only the outside of the biggest piece, as one wall.
             let biggest = outlines[i].iter().max_by(|a, b| area(&vec![(*a).clone()]).total_cmp(&area(&vec![(*b).clone()])));
@@ -816,11 +836,23 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             // every layer.)
             paths.extend(skirt(&shield, s.skirt_distance + s.width / 2.0 + s.brim, s, i == 0));
         }
-        if i == 0 && s.ears > 0.0 && s.raft_layers == 0 {
+        if i == 0 && (s.ears > 0.0 || s.spots.iter().any(|spot| spot.pad)) && s.raft_layers == 0 {
             // A pad under every sharp corner that sticks out: rings from
             // the outside in, against the part.
             let mut pads = Shapes::new();
-            for contour in outlines[0].iter().filter_map(|shape| shape.first()) {
+            let round = |at: P, r: f64| -> Shapes { vec![vec![(0..32).map(|k| (k as f64 * std::f64::consts::TAU / 32.0).sin_cos()).map(|(sin, cos)| [at[0] + r * cos, at[1] + r * sin]).collect()]] };
+            // And one where a pad was painted down to the bed, as big as
+            // the paint is there, when it lies against the part.
+            for spot in s.spots.iter().filter(|spot| spot.pad) {
+                let dz = heights[0].0 - (spot.at[2] + shift[2] as f64);
+                if dz.abs() < spot.radius {
+                    let pad = round([spot.at[0] + shift[0] as f64, spot.at[1] + shift[1] as f64], (spot.radius * spot.radius - dz * dz).sqrt().max(w * 2.0));
+                    if !both(&pad, &grown(&outlines[0], w)).is_empty() {
+                        pads = either(&pads, &pad);
+                    }
+                }
+            }
+            for contour in outlines[0].iter().filter_map(|shape| shape.first()).filter(|_| s.ears > 0.0) {
                 let count = contour.len();
                 let way = (0..count).map(|a| contour[a][0] * contour[(a + 1) % count][1] - contour[(a + 1) % count][0] * contour[a][1]).sum::<f64>().signum();
                 for a in 0..count {
@@ -1051,7 +1083,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                 // two lines on top of each other are worse than none.)
                 // (The wall that shows may be narrower: its middle then lies
                 // half of its own width inside the outline.)
-                let own = if k == 0 && s.outer_width > 0.0 { s.outer_width.clamp(w * 0.6, w * 1.5) } else { w };
+                let own = if k == 0 { outer_wide } else { w };
                 // (Kept clear of the wall that shows: by as much as lines
                 // side by side otherwise press into each other.)
                 let clear = if s.precise_wall && k > 0 {

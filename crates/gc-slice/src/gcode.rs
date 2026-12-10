@@ -296,7 +296,9 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
         }
         // A line is a flat strip with round sides.
         let h = layer.height;
-        let per_mm = ((s.width - h) * h + std::f64::consts::PI * (h / 2.0).powi(2)) / thread * s.flow;
+        // (The first layer may have lines of a width of its own.)
+        let wide = if n == 0 && s.first_width > 0.0 && s.raft_layers == 0 { s.first_width.clamp(0.2, 1.5) } else { s.width };
+        let per_mm = ((wide - h) * h + std::f64::consts::PI * (h / 2.0).powi(2)) / thread * s.flow;
         // (Over open air the line is a round thread, as thick as the hole.)
         let bridge_per_mm = std::f64::consts::PI * (s.nozzle_hole / 2.0).powi(2) / thread * s.flow * s.bridge_flow;
         let mut left: Vec<&crate::Path> = layer.paths.iter().filter(|p| mine(p)).collect();
@@ -618,7 +620,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                     Kind::Support => "Support material",
                     Kind::SupportFace => "Support material interface",
                 };
-                let _ = writeln!(g, ";TYPE:{name}\n;WIDTH:{:.3}", s.width);
+                let _ = writeln!(g, ";TYPE:{name}\n;WIDTH:{:.3}", wide);
                 kind_now = Some(kind);
                 // (A bridge speeds up and slows down gentler.)
                 let own = match kind {
@@ -929,7 +931,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                 // (Wider here: it takes up a thin strip beside it.)
                 let per_mm = match more.get(k) {
                     Some(extra) if *extra != 0.0 && per_mm > 0.0 => {
-                        let wide = if path.width > 0.0 { path.width } else { s.width };
+                        let wide = if path.width > 0.0 { path.width } else { wide };
                         per_mm * (1.0 + extra * h / ((wide - h).max(0.0) * h + std::f64::consts::PI * (h / 2.0).powi(2))).max(0.3)
                     }
                     _ => per_mm,
