@@ -109,6 +109,8 @@ enum DialogPurpose {
     DesignSave,
     /// A sliced G-code file to take the printer's slicer settings from.
     SliceProfile,
+    /// An STL file to print on the same bed as the part.
+    PlatePart,
 }
 
 /// Everything that decides what the 3D image looks like. A frame is only
@@ -615,6 +617,10 @@ impl App {
         match self.profile_action.take() {
             Some(slicing::ProfileAction::Pick) => {
                 self.dialog_purpose = DialogPurpose::SliceProfile;
+                self.file_dialog.pick_file();
+            }
+            Some(slicing::ProfileAction::AddPart) => {
+                self.dialog_purpose = DialogPurpose::PlatePart;
                 self.file_dialog.pick_file();
             }
             Some(slicing::ProfileAction::Forget) => {
@@ -1649,6 +1655,10 @@ impl App {
                 DialogPurpose::DesignStl => self.design_export_stl(&path),
                 DialogPurpose::DesignSave => self.design_save_only(&path),
                 DialogPurpose::SliceProfile => self.take_profile(&path),
+                DialogPurpose::PlatePart => match slicing::add_to_plate(&path) {
+                    Ok(done) => self.say(&done),
+                    Err(why) => self.say(&why),
+                },
                 DialogPurpose::Open | DialogPurpose::Photo(_) => self.request_open(&path, ctx),
             }
         }

@@ -461,7 +461,21 @@ fn cut_level(triangles: Vec<gc_slice::Triangle>, s: &SliceSettings) -> Vec<gc_sl
 fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSettings, bed: Bed, tail: &str, tune: Option<gc_slice::Tune>) -> Result<PathBuf, String> {
     let triangles = placed(triangles, &s);
     let (triangles, turned) = if s.best_side { gc_slice::best_side_down(&triangles) } else { (triangles, false) };
-    let (triangles, objects) = if s.copies > 1 { side_by_side(&triangles, s.copies.min(100) as usize, bed)? } else { (triangles, Vec::new()) };
+    let others = if tune.is_none() && s.own { plate() } else { Vec::new() };
+    let (triangles, objects) = if !others.is_empty() {
+        // Other parts on the same bed: the copies of this one, then each
+        // of those, laid out in rows.
+        let mut parts = vec![triangles; s.copies.clamp(1, 100) as usize];
+        for path in &others {
+            let bytes = std::fs::read(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+            parts.push(gc_slice::read_stl(&bytes).map_err(|e| format!("{}: {e}", path.display()))?);
+        }
+        in_rows(parts, bed)?
+    } else if s.copies > 1 {
+        side_by_side(&triangles, s.copies.min(100) as usize, bed)?
+    } else {
+        (triangles, Vec::new())
+    };
     // A part bigger than the bed is not sliced: it would be printed off
     // the edge.
     let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
@@ -686,6 +700,9 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "slanted-seam" => s.scarf = true,
             "rough" => s.fuzzy = true,
             "mirror" => s.mirror = true,
+            also if also.starts_with("also=") => {
+                add_to_plate(Path::new(&also[5..]))?;
+            }
             "pins" => s.cut_pins = true,
             cut if cut.strip_prefix("below").is_some_and(|n| n.parse::<f32>().is_ok_and(|n| n > 0.0)) => (s.cut_at, s.cut_upper) = (cut[5..].parse().unwrap_or(0.0), false),
             cut if cut.strip_prefix("above").is_some_and(|n| n.parse::<f32>().is_ok_and(|n| n > 0.0)) => (s.cut_at, s.cut_upper) = (cut[5..].parse().unwrap_or(0.0), true),
@@ -704,7 +721,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             }
             other => match other.strip_suffix('%').and_then(|n| n.parse::<f32>().ok()) {
                 Some(infill) => s.infill = infill.clamp(0.0, 100.0),
-                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, vase, ears, polyholes, one-top-wall, seam-back, seam-front, seam-left, seam-right, seam-nearest, seam-scattered, sandwich, inside-travel, light-inside, roof-only, adaptive, slanted-seam, rough, three-ways, four-ways, mirror, on-front, on-back, on-left, on-right, upside-down, size150 (percent), turn90 (degrees), below20 or above20 (only the piece under or over that height in mm), pins (holes for pins in the cut), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
+                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, vase, ears, polyholes, one-top-wall, seam-back, seam-front, seam-left, seam-right, seam-nearest, seam-scattered, sandwich, inside-travel, light-inside, roof-only, adaptive, slanted-seam, rough, three-ways, four-ways, mirror, on-front, on-back, on-left, on-right, upside-down, size150 (percent), turn90 (degrees), below20 or above20 (only the piece under or over that height in mm), pins (holes for pins in the cut), also=OTHER.stl (another part on the same bed), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
             },
         }
     }
@@ -730,6 +747,62 @@ fn bed_of(ini: &str) -> Bed {
         bed.height = high;
     }
     bed
+}
+
+/// The other parts printed on the same bed as the one being sliced
+/// (STL files), until the program closes.
+static PLATE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// Those parts.
+pub fn plate() -> Vec<PathBuf> {
+    PLATE.lock().map(|p| p.clone()).unwrap_or_default()
+}
+
+/// One more of them; it must be an STL that can be read.
+pub fn add_to_plate(path: &Path) -> Result<String, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+    let triangles = gc_slice::read_stl(&bytes).map_err(|e| format!("{}: {e} (other parts on the bed must be STL files)", path.display()))?;
+    if triangles.is_empty() {
+        return Err(format!("{} holds no part", path.display()));
+    }
+    if let Ok(mut plate) = PLATE.lock() {
+        plate.push(path.to_path_buf());
+    }
+    Ok(format!("{} is printed on the same bed", path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())))
+}
+
+/// Different parts in rows on the bed, 6 mm apart, the deepest first;
+/// and the box round each, from the middle of them all.
+fn in_rows(parts: Vec<Vec<gc_slice::Triangle>>, bed: Bed) -> Result<(Vec<gc_slice::Triangle>, Vec<[f64; 4]>), String> {
+    const GAP: f32 = 6.0;
+    let room = [bed.max[0] - bed.min[0], bed.max[1] - bed.min[1]];
+    // Each from its own lowest corner, with its size.
+    let mut sized: Vec<(Vec<gc_slice::Triangle>, [f32; 2])> = parts
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let lo = [0, 1, 2].map(|a| part.iter().flatten().map(|p| p[a]).fold(f32::MAX, f32::min));
+            let hi = [0, 1].map(|a| part.iter().flatten().map(|p| p[a]).fold(f32::MIN, f32::max));
+            (part.into_iter().map(|t| t.map(|p| [p[0] - lo[0], p[1] - lo[1], p[2] - lo[2]])).collect(), [hi[0] - lo[0], hi[1] - lo[1]])
+        })
+        .collect();
+    sized.sort_by(|a, b| b.1[1].total_cmp(&a.1[1]));
+    let (mut x, mut y, mut row_deep) = (0.0f32, 0.0f32, 0.0f32);
+    let (mut all, mut boxes, mut reach) = (Vec::new(), Vec::new(), [0.0f32; 2]);
+    for (part, size) in sized {
+        if x > 0.0 && x + size[0] > room[0] {
+            (x, y, row_deep) = (0.0, y + row_deep + GAP, 0.0);
+        }
+        if size[0] > room[0] || y + size[1] > room[1] {
+            return Err("These parts do not all fit on the bed together. Take one off, or print them one after the other.".to_string());
+        }
+        all.extend(part.into_iter().map(|t| t.map(|p| [p[0] + x, p[1] + y, p[2]])));
+        boxes.push([x, y, x + size[0], y + size[1]]);
+        reach = [reach[0].max(x + size[0]), reach[1].max(y + size[1])];
+        (x, row_deep) = (x + size[0] + GAP, row_deep.max(size[1]));
+    }
+    let boxes = boxes.into_iter().map(|b| [(b[0] - reach[0] / 2.0) as f64, (b[1] - reach[1] / 2.0) as f64, (b[2] - reach[0] / 2.0) as f64, (b[3] - reach[1] / 2.0) as f64]).collect();
+    Ok((all, boxes))
 }
 
 /// So many of a part in rows on the bed, 6 mm apart: as square a block
@@ -959,6 +1032,8 @@ pub fn own_start_and_end(ini: &str, s: &gc_slice::Settings, bed: Bed, top: f64, 
 pub enum ProfileAction {
     /// Pick a G-code file to take the printer's settings from.
     Pick,
+    /// Pick an STL file to print on the same bed.
+    AddPart,
     Forget,
 }
 
@@ -1179,6 +1254,25 @@ pub fn settings_ui(
                 ui.label("Copies");
                 ui.add(egui::DragValue::new(&mut s.copies).speed(0.1).range(1..=100)).on_hover_text("So many of the part side by side on the bed, in one print.");
             });
+            // Other parts on the same bed.
+            let others = plate();
+            let mut off: Option<usize> = None;
+            for (n, path) in others.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.label(format!("+ {}", path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned())));
+                    if ui.small_button("×").on_hover_text("Take this part off the bed").clicked() {
+                        off = Some(n);
+                    }
+                });
+            }
+            if let (Some(n), Ok(mut plate)) = (off, PLATE.lock()) {
+                if n < plate.len() {
+                    plate.remove(n);
+                }
+            }
+            if ui.button("Another part on the bed…").on_hover_text("Pick an STL file: it is printed beside this part, in the same print and with the same settings. Klipper can leave out one that came loose while the others go on.").clicked() {
+                action = Some(ProfileAction::AddPart);
+            }
             ui.checkbox(&mut s.best_side, "Lay it on its best side").on_hover_text(
                 "Before slicing, the part is turned onto the side where the least of it hangs in the air and the most of it lies on the bed. Only when that is clearly better than how it lies now.",
             );
@@ -1210,6 +1304,27 @@ pub fn settings_ui(
 #[cfg(test)]
 mod tuned_tests {
     use super::*;
+
+    #[test]
+    fn different_parts_are_laid_in_rows_and_none_over_another() {
+        let slab = |wide: f32, deep: f32| -> Vec<gc_slice::Triangle> { vec![[[5.0, 5.0, 2.0], [5.0 + wide, 5.0, 2.0], [5.0, 5.0 + deep, 3.0]]] };
+        let bed = Bed { min: [0.0, 0.0], max: [100.0, 100.0], height: 100.0 };
+        let (all, boxes) = in_rows(vec![slab(40.0, 10.0), slab(50.0, 30.0), slab(40.0, 20.0)], bed).unwrap();
+        assert_eq!((all.len(), boxes.len()), (3, 3));
+        // The deepest first; the third does not fit beside the other two
+        // and begins a new row. All within the bed, none touching.
+        let wide = boxes.iter().map(|b| b[2]).fold(f64::MIN, f64::max) - boxes.iter().map(|b| b[0]).fold(f64::MAX, f64::min);
+        let deep = boxes.iter().map(|b| b[3]).fold(f64::MIN, f64::max) - boxes.iter().map(|b| b[1]).fold(f64::MAX, f64::min);
+        assert!((wide - 96.0).abs() < 1e-4 && (deep - 46.0).abs() < 1e-4, "{wide} x {deep}");
+        for (n, a) in boxes.iter().enumerate() {
+            for b in &boxes[n + 1..] {
+                assert!(a[2] + 5.9 < b[0] || b[2] + 5.9 < a[0] || a[3] + 5.9 < b[1] || b[3] + 5.9 < a[1], "{a:?} {b:?}");
+            }
+        }
+        // Each on the bed's level, whatever height it came at.
+        assert!(all.iter().all(|t| t.iter().map(|p| p[2]).fold(f32::MAX, f32::min) == 0.0));
+        assert!(in_rows(vec![slab(60.0, 60.0), slab(60.0, 60.0)], bed).is_err());
+    }
 
     #[test]
     fn a_part_is_laid_down_turned_mirrored_and_made_bigger() {
