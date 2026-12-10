@@ -146,7 +146,10 @@ pub fn as_circle(outline: &[Point], size: [f32; 2]) -> Option<(Point, f32)> {
         .collect();
     let radius = radii.iter().sum::<f32>() / n as f32;
     let off = radii.iter().map(|r| (r - radius).abs()).fold(0.0, f32::max);
-    (radius > 0.0 && off < radius * 0.01 + 0.005).then_some((centre, radius))
+    // (A box with small round corners has all its points about as far
+    // from its middle too: a circle also fills its round.)
+    let filled = area2(&mm).abs() / 2.0 > 0.9 * std::f32::consts::PI * radius * radius;
+    (radius > 0.0 && off < radius * 0.01 + 0.005 && filled).then_some((centre, radius))
 }
 
 /// A circle with its centre and radius in mm, kept inside the view.

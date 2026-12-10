@@ -422,3 +422,24 @@ mod tests {
         assert!(found.iter().all(|n| (n.radius - 4.0).abs() < 0.02));
     }
 }
+
+#[cfg(test)]
+mod small_rounds {
+    use super::*;
+    use crate::tidy::{self, Basic};
+
+    #[test]
+    fn a_small_round_on_a_box_stays_a_box() {
+        let size = [92.4, 62.9];
+        for r in [0.5f32, 1.0, 1.7, 2.0, 3.0] {
+            let b = tidy::basic(Basic::Box, [2.0, 2.0], [90.4, 60.9], size);
+            let o = rounded(&b, r, size);
+            let again = nodes(&o, size);
+            let (lo, hi) = o.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min(p[0] * size[0]), hi.max(p[0] * size[0])));
+            assert!(lo > 1.9 && hi < 90.5, "r {r}: {lo}..{hi}");
+            assert!(tidy::as_circle(&o, size).is_none(), "r {r} is taken for a circle");
+            assert_eq!(again.len(), 4, "r {r}: {} points, {again:?}", o.len());
+            assert!(again.iter().all(|n| (n.radius - r).abs() < 0.02), "r {r}: {again:?}");
+        }
+    }
+}

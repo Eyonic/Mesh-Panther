@@ -453,7 +453,7 @@ impl Board {
             holes: Vec::new(),
             ports: Vec::new(),
             lid_openings: Vec::new(),
-            corner: 2.3,
+            corner: 1.0,
             beyond: [0.0; 4],
         }
     }
