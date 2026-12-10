@@ -106,6 +106,8 @@ pub struct SliceSettings {
     pub precise_wall: bool,
     /// Its own slicer lets a wall slow down and speed up in steps.
     pub gentle_flow: bool,
+    /// Its own slicer lays the infill every other layer, twice as thick.
+    pub infill_combine: bool,
     /// All settings of its own slicer are in view, not only the few
     /// plain choices.
     pub all_settings: bool,
@@ -168,6 +170,7 @@ impl Default for SliceSettings {
             small_flow: false,
             precise_wall: false,
             gentle_flow: false,
+            infill_combine: false,
             all_settings: false,
             polyholes: false,
             ears: false,
@@ -355,6 +358,7 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         small_flow: false,
         precise_wall: false,
         gentle_flow: false,
+        infill_combine: false,
         all_settings: false,
         polyholes: false,
         ears: false,
@@ -549,6 +553,7 @@ impl SliceSettings {
         (self.walls, self.top_layers, self.bottom_layers, self.speed, self.fill_ways) = (-1, -1, -1, 100.0, 0);
         self.small_flow = what == 3;
         self.gentle_flow = what == 3;
+        self.infill_combine = what == 3;
         (self.scarf, self.one_top_wall, self.fine, self.iron, self.under_roofs, self.adaptive, self.vault) = (false, false, false, false, false, false, false);
         match what {
             1 => (self.layer, self.infill, self.speed, self.under_roofs) = (0.28, 10.0, 130.0, true),
@@ -762,6 +767,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         },
         one_top_wall: s.one_top_wall,
         small_flow: s.small_flow,
+        infill_combine: s.infill_combine,
         precise_wall: s.precise_wall,
         pin_holes: if s.cut_pins && s.cut_at > 0.0 { if s.cut_upper { 2 } else { 1 } } else { 0 },
         xy_grow: number("xy_size_compensation", 0.0).clamp(-1.0, 1.0),
@@ -932,6 +938,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "tidy-corners" => s.small_flow = true,
             "exact-outside" => s.precise_wall = true,
             "gentle-flow" => s.gentle_flow = true,
+            "thick-infill" => s.infill_combine = true,
             "seam-back" => s.seam = 1,
             "seam-front" => s.seam = 2,
             "seam-left" => s.seam = 3,
@@ -1518,10 +1525,11 @@ pub fn settings_ui(
         // What is switched on, in one place: a click switches it off
         // again, without looking for it in the groups below.
         {
-            let switches: [(&mut bool, &str); 19] = [
+            let switches: [(&mut bool, &str); 20] = [
                 (&mut s.scarf, "Slanted seam"),
                 (&mut s.one_top_wall, "One wall on top"),
                 (&mut s.gentle_flow, "Slow down and speed up in steps"),
+                (&mut s.infill_combine, "Infill every other layer"),
                 (&mut s.small_flow, "Tidy narrow corners of a top"),
                 (&mut s.sandwich, "Outer wall between the inner ones"),
                 (&mut s.fuzzy, "Rough skin"),
@@ -1582,7 +1590,10 @@ pub fn settings_ui(
                 );
             });
         });
-        egui::CollapsingHeader::new("Inside the part").default_open(shown).open(found("Inside the part", "infill fill density pattern shape lines grid squares triangles gyroid cubic cubes honeycomb concentric rings adaptive lightning vault roof ways angle rotation light sparse")).show(ui, |ui| {
+        egui::CollapsingHeader::new("Inside the part").default_open(shown).open(found("Inside the part", "infill fill density pattern shape combination combine every other thick lines grid squares triangles gyroid cubic cubes honeycomb concentric rings adaptive lightning vault roof ways angle rotation light sparse")).show(ui, |ui| {
+            ui.checkbox(&mut s.infill_combine, "Infill every other layer, twice as thick").on_hover_text(
+                "With thin layers (0.16 mm or less on a 0.4 mm nozzle) and squares or triangles as infill shape, the infill is laid only every other layer, with the plastic of two. As strong, and quicker. Thicker layers are left as they are. (Infill combination.)",
+            );
             const NAMES: [&str; 7] = ["Lines", "Squares", "Triangles", "Gyroid waves", "Cubes", "Honeycomb", "Rings"];
             ui.horizontal(|ui| {
                 ui.label("Infill shape");

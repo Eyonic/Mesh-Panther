@@ -23,7 +23,7 @@ the person using the program. **Done** marks what is in the program.
 | 10 | Pressure advance that follows flow and acceleration (adaptive) | medium | small |by flow **done** (the table is written by hand in tuned.ini: `pressure_advance_by_flow = 2:0.045, 8:0.036`) |
 | 11 | Overhang speed blended by how much hangs | medium | small | in steps **done** |
 | 12 | Closed skin kept thick enough on slopes; tiny infill islands made solid | medium | medium | partly |
-| 13 | Infill ends hooked along the wall; thick infill every few layers | medium | small | |
+| 13 | Infill ends hooked along the wall; thick infill every few layers | medium | small |thick infill every other layer **done** |
 | 14 | Top surfaces following the true shape between layers (Z contouring) | medium | large | |
 | 15 | Nozzle lifted along a slope or spiral; height made exact; slanted seam only where it helps | low | small | lift along a slope **done** |
 

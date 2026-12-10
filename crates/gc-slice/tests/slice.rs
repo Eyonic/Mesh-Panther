@@ -1672,3 +1672,42 @@ fn pressure_advance_can_follow_how_much_plastic_a_line_asks() {
     let (outer, infill) = (before("External perimeter"), before("Internal infill"));
     assert!(outer > infill, "{outer} {infill}");
 }
+
+#[test]
+fn thin_layers_can_get_their_infill_every_other_layer_twice_as_thick() {
+    let part = block([0.0; 3], [30.0, 30.0, 8.0]);
+    let base = Settings { skirt: false, layer: 0.12, first_layer: 0.12, pattern: gc_slice::Pattern::Grid, ..Settings::default() };
+    let (usual, combined) = (slice(&part, &base).unwrap().gcode, slice(&part, &Settings { infill_combine: true, ..base.clone() }).unwrap().gcode);
+    let infill = |text: &str, layer: usize| -> (f64, f64) {
+        let (mut on, mut long, mut plastic, mut at) = (false, 0.0, 0.0, [0.0f64; 2]);
+        for line in layer_of(text, layer).lines() {
+            if let Some(kind) = line.strip_prefix(";TYPE:") {
+                on = kind == "Internal infill";
+            }
+            if !line.starts_with("G1 X") {
+                continue;
+            }
+            let value = |c: char| line.split_whitespace().find_map(|w| w.strip_prefix(c)).and_then(|v| v.parse::<f64>().ok());
+            let to = [value('X').unwrap(), value('Y').unwrap()];
+            if let (true, Some(e)) = (on, value('E').filter(|e| *e > 0.0)) {
+                long += (to[0] - at[0]).hypot(to[1] - at[1]);
+                plastic += e;
+            }
+            at = to;
+        }
+        (long, plastic)
+    };
+    // Two layers in the middle: one without infill, the other with the
+    // plastic of both.
+    let (a, b) = (infill(&combined, 30), infill(&combined, 31));
+    let (none, both) = if a.0 < 1.0 { (a, b) } else { (b, a) };
+    let one = infill(&usual, 30);
+    assert!(none.0 < 1.0 && (both.0 - one.0).abs() < one.0 * 0.05, "{none:?} {both:?} {one:?}");
+    assert!((both.1 - 2.0 * one.1).abs() < one.1 * 0.06, "{both:?} {one:?}");
+    // The whole part: the same plastic, within a hundredth.
+    let plastic = |text: &str| -> f64 { text.lines().find_map(|l| l.strip_prefix("; filament used [mm] = ")).unwrap().parse().unwrap() };
+    assert!((plastic(&usual) - plastic(&combined)).abs() < plastic(&usual) * 0.01, "{} {}", plastic(&usual), plastic(&combined));
+    // Layers of 0.2 mm are too thick for it: nothing changes.
+    let thick = Settings { layer: 0.2, first_layer: 0.2, ..base };
+    assert_eq!(slice(&part, &thick).unwrap().gcode, slice(&part, &Settings { infill_combine: true, ..thick.clone() }).unwrap().gcode);
+}

@@ -307,6 +307,11 @@ pub struct Settings {
     /// nozzle still pushes out what the line before left: no bulge in
     /// narrow corners of a top.
     pub small_flow: bool,
+    /// With thin layers, the infill laid only every other layer and twice
+    /// as thick: the same plastic in about half the moves. Only where two
+    /// layers have the same inside, and where the nozzle can lay a line
+    /// that thick.
+    pub infill_combine: bool,
     /// Places where the part is made differently.
     pub spots: Vec<Spot>,
     /// The parts in `objects` printed one after the other, each from the
@@ -430,6 +435,7 @@ impl Default for Settings {
             objects: Vec::new(),
             flow_slope: 0.0,
             precise_wall: false,
+            infill_combine: false,
             small_flow: false,
             spots: Vec::new(),
             one_by_one: Vec::new(),

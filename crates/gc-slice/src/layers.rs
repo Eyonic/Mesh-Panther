@@ -638,6 +638,9 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         }
     }
     let mut open_below = Shapes::new();
+    // (For infill every other layer: the open inside of the layer before,
+    // when its infill may still be taken away.)
+    let mut open_before: Option<(usize, Shapes)> = None;
     for i in 0..n {
         let mut paths = Vec::new();
         let sp = room_of(heights[i].1);
@@ -1120,8 +1123,22 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                     .collect();
                 fill::chained(&open, pieces, room * apart * 1.5)
             };
+            // Infill every other layer, twice as thick: when this layer's
+            // inside is that of the one below, that one's infill is taken
+            // away and this one's carries the plastic of both.
+            let plain = s.infill_combine && zones.len() == 1 && hollow[i].is_empty() && painted.is_empty() && under_roof.is_empty() && matches!(s.pattern, Pattern::Grid | Pattern::Triangles);
+            let fits = i > 0 && (heights[i].1 - heights[i - 1].1).abs() < 1e-6 && heights[i].1 * 2.0 <= s.nozzle_hole * 0.8 + 1e-9;
+            let doubled = match (&open_before, layers.last_mut()) {
+                (Some((at, before)), Some(below)) if *at + 1 == i && plain && fits && !open.is_empty() && area(&without(&open, before)) < 0.5 && area(&without(before, &open)) < 0.5 => {
+                    below.paths.retain(|p| p.kind != Kind::Infill);
+                    true
+                }
+                _ => false,
+            };
+            open_before = (plain && !doubled && !open.is_empty()).then(|| (i, open.clone()));
+            let thick = if doubled { 2.0 * w - heights[i].1 * (1.0 - std::f64::consts::FRAC_PI_4) } else { 0.0 };
             for points in runs {
-                fills.push(Path { kind: Kind::Infill, points, closed: false, slow: Vec::new(), width: 0.0 });
+                fills.push(Path { kind: Kind::Infill, points, closed: false, slow: Vec::new(), width: thick });
             }
             for (there, percent, shape) in &painted {
                 if *percent > 0.5 {
