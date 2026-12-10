@@ -601,16 +601,20 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
     };
     let mut spots: Vec<gc_slice::Spot> = Vec::new();
     let others = if tune.is_none() && s.own { plate() } else { Vec::new() };
+    // (Laid out among other parts, the dabs go along as specks on each
+    // copy of this one, and are picked out again where they ended up.)
+    let speck = |t: &gc_slice::Triangle| t[0] == t[1] && t[1] == t[2];
+    let with_specks: Vec<gc_slice::Triangle> = if dabs.is_empty() { Vec::new() } else { triangles.iter().copied().chain(dabs.iter().map(|at| [*at; 3])).collect() };
     let mut one_by_one: Vec<usize> = Vec::new();
     let (triangles, objects) = if s.one_by_one && tune.is_none() && s.own && (!others.is_empty() || s.copies > 1) {
         // One after the other: far enough apart for the print head to
         // pass what already stands, the lowest first, and nothing that
         // was printed earlier higher than the bar the head hangs from.
         let (round, under) = (s.head_round.clamp(5.0, 200.0), s.head_under.clamp(1.0, 500.0));
-        let mut parts = vec![triangles; s.copies.clamp(1, 100) as usize];
+        let mut parts = vec![if dabs.is_empty() { triangles } else { with_specks }; s.copies.clamp(1, 100) as usize];
         for path in &others {
             let bytes = std::fs::read(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
-            parts.push(gc_slice::read_stl(&bytes).map_err(|e| format!("{}: {e}", path.display()))?);
+            parts.push(gc_slice::read_stl(&bytes).map_err(|e| format!("{}: {e}", path.display()))?.into_iter().filter(|t| !speck(t)).collect());
         }
         let (all, boxes, high) = in_rows_apart(parts, bed, round + 3.0).map_err(|_| {
             format!("Printed one after the other, the parts must lie {round:.0} mm apart for the print head to pass, and so they do not fit on the bed. Print them together layer by layer, or take one off.")
@@ -623,16 +627,28 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
             ));
         }
         one_by_one = order;
+        let mut all = all;
+        if !dabs.is_empty() {
+            let specks: Vec<[f32; 3]> = all.iter().filter(|t| speck(t)).map(|t| t[0]).collect();
+            all.retain(|t| !speck(t));
+            spots.extend(specks.iter().enumerate().map(|(n, at)| spot_at(n % dabs.len(), *at, painted.dabs[n % dabs.len()].1, 0.0, 0.0)));
+        }
         (all, boxes)
     } else if !others.is_empty() {
         // Other parts on the same bed: the copies of this one, then each
         // of those, laid out in rows.
-        let mut parts = vec![triangles; s.copies.clamp(1, 100) as usize];
+        let mut parts = vec![if dabs.is_empty() { triangles } else { with_specks }; s.copies.clamp(1, 100) as usize];
         for path in &others {
             let bytes = std::fs::read(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
-            parts.push(gc_slice::read_stl(&bytes).map_err(|e| format!("{}: {e}", path.display()))?);
+            parts.push(gc_slice::read_stl(&bytes).map_err(|e| format!("{}: {e}", path.display()))?.into_iter().filter(|t| !speck(t)).collect());
         }
-        in_rows(parts, bed)?
+        let (mut all, boxes) = in_rows(parts, bed)?;
+        if !dabs.is_empty() {
+            let specks: Vec<[f32; 3]> = all.iter().filter(|t| speck(t)).map(|t| t[0]).collect();
+            all.retain(|t| !speck(t));
+            spots.extend(specks.iter().enumerate().map(|(n, at)| spot_at(n % dabs.len(), *at, painted.dabs[n % dabs.len()].1, 0.0, 0.0)));
+        }
+        (all, boxes)
     } else if s.copies > 1 {
         let (all, boxes) = side_by_side(&triangles, s.copies.min(100) as usize, bed)?;
         // (The patch on every copy.)
@@ -2062,6 +2078,33 @@ mod tests {
         assert!((flat[0] - plain[0]).abs() > 2.0 && (flat[1] - plain[1]).abs() < 1.0, "{plain:?} {flat:?}");
         // ...and with the bar a quarter turned, across the bed instead.
         assert!((turned[1] - plain_turned[1]).abs() > 2.0 && (turned[0] - plain_turned[0]).abs() < 1.0, "{plain_turned:?} {turned:?}");
+        // With another part on the bed the paint goes along to where this
+        // part is laid: more infill is printed than without paint.
+        let other = std::env::temp_dir().join(format!("gcode-cad-patch-other-{}.stl", std::process::id()));
+        std::fs::write(&other, stl.replace("vertex 40 ", "vertex 12 ")).unwrap();
+        PLATE.lock().unwrap().push(other.clone());
+        let infill = |painted: bool| -> f64 {
+            *patch().lock().unwrap() = Patch { dabs: if painted { vec![([6.0, 10.0, 5.0], 6.0)] } else { Vec::new() }, infill: 80.0, ..Patch::default() };
+            let out = std::env::temp_dir().join(format!("gcode-cad-patch-two-{}-{painted}.gcode", std::process::id()));
+            let result = slice_own(stl.as_bytes(), &out, SliceSettings { own: true, ..SliceSettings::default() }, Bed::default(), "");
+            *patch().lock().unwrap() = Patch::default();
+            result.unwrap();
+            let text = std::fs::read_to_string(&out).unwrap();
+            let _ = std::fs::remove_file(&out);
+            let (mut on, mut all) = (false, 0.0);
+            for line in text.lines() {
+                if let Some(kind) = line.strip_prefix(";TYPE:") {
+                    on = kind == "Internal infill";
+                } else if let (true, Some(e)) = (on && line.starts_with("G1 X"), line.split_whitespace().find_map(|w| w.strip_prefix('E'))) {
+                    all += e.parse::<f64>().unwrap_or(0.0).max(0.0);
+                }
+            }
+            all
+        };
+        let (plain, painted) = (infill(false), infill(true));
+        PLATE.lock().unwrap().retain(|p| *p != other);
+        let _ = std::fs::remove_file(&other);
+        assert!(painted > plain * 1.2, "{plain} {painted}");
     }
 
     /// With the profile on this computer, when there is one: its start
