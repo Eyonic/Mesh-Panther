@@ -657,6 +657,8 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         nozzle: s.nozzle as f64,
         bed: s.bed as f64,
         width: number("extrusion_width", base.width).clamp(0.2, 1.2),
+        outer_width: number("external_perimeter_extrusion_width", 0.0).clamp(0.0, 1.2),
+        top_width: number("top_infill_extrusion_width", 0.0).clamp(0.0, 1.2),
         filament: number("filament_diameter", base.filament).clamp(1.0, 3.5),
         walls: if s.walls >= 1 { (s.walls as usize).min(10) } else { number("perimeters", 3.0).clamp(1.0, 10.0) as usize },
         top: if s.top_layers >= 0 { (s.top_layers as usize).min(30) } else { number("top_solid_layers", 5.0).clamp(0.0, 30.0) as usize },

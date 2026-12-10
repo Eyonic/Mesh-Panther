@@ -1390,3 +1390,40 @@ fn parts_can_be_printed_one_after_the_other_each_from_the_bed_up() {
     let together = slice(&both, &Settings { objects: settings.objects.clone(), ..Settings::default() }).unwrap();
     assert!((together.filament_mm - slice(&both, &settings).unwrap().filament_mm).abs() < 1.0);
 }
+
+#[test]
+fn the_wall_that_shows_and_the_top_can_be_laid_narrower() {
+    let part = block([0.0; 3], [30.0, 30.0, 3.0]);
+    let base = Settings { skirt: false, ..Settings::default() };
+    let per_mm = |text: &str, kind: &str| {
+        let mut sum = (0.0f64, 0.0f64);
+        let (mut now, mut at) = (String::new(), [0.0f64; 2]);
+        for line in text.lines() {
+            let num = |tag: char| line.split_whitespace().find_map(|w| w.strip_prefix(tag)).and_then(|n| n.parse::<f64>().ok());
+            if let Some(k) = line.strip_prefix(";TYPE:") {
+                now = k.to_string();
+            } else if line.starts_with("G1 X") {
+                let to = [num('X').unwrap(), num('Y').unwrap()];
+                if let Some(e) = num('E').filter(|e| *e > 0.0 && now == kind) {
+                    sum = (sum.0 + e, sum.1 + (to[0] - at[0]).hypot(to[1] - at[1]));
+                }
+                at = to;
+            }
+        }
+        sum.0 / sum.1
+    };
+    let (plain, narrow) = (slice(&part, &base).unwrap().gcode, slice(&part, &Settings { outer_width: 0.40, top_width: 0.38, ..base.clone() }).unwrap().gcode);
+    // Less plastic for every mm of it, by as much as it is narrower.
+    let h = 0.2;
+    let strip = |w: f64| (w - h) * h + std::f64::consts::PI * h * h / 4.0;
+    for (kind, wide) in [("External perimeter", 0.40), ("Top solid infill", 0.38)] {
+        let (was, now) = (per_mm(layer_of(&plain, 14), kind), per_mm(layer_of(&narrow, 14), kind));
+        assert!((now / was - strip(wide) / strip(base.width)).abs() < 0.01, "{kind}: {now} of {was}");
+    }
+    // Its outside still on the outline: its middle 0.20 in.
+    let reach = printed(layer_of(&narrow, 8), "External perimeter").iter().map(|(a, _)| a[0]).fold(0.0, f64::max);
+    assert!((reach - 124.80).abs() < 0.01, "{reach}");
+    // More top lines, closer together; the walls inside as they were.
+    assert!(printed(layer_of(&narrow, 14), "Top solid infill").len() > printed(layer_of(&plain, 14), "Top solid infill").len());
+    assert!((per_mm(layer_of(&narrow, 8), "Perimeter") - per_mm(layer_of(&plain, 8), "Perimeter")).abs() < 1e-6);
+}

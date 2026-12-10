@@ -207,6 +207,11 @@ pub struct Settings {
     /// How wide those holes are and how deep, in mm. 2 mm takes a bit of
     /// 1.75 mm filament as the pin.
     pub pin_hole: [f64; 2],
+    /// How wide the wall that shows is laid, and the lines of a top that
+    /// shows, in mm (0: as wide as every line). A little narrower gives
+    /// truer sizes and a smoother top.
+    pub outer_width: f64,
+    pub top_width: f64,
     /// Round holes that stand upright are printed as holes with a few
     /// flat sides that just clear the circle (polyholes): the nozzle cuts
     /// the corners of a round hole and leaves it too small, and does not
@@ -349,6 +354,8 @@ impl Default for Settings {
             one_top_wall: false,
             pin_holes: 0,
             pin_hole: [2.0, 6.0],
+            outer_width: 0.0,
+            top_width: 0.0,
             polyholes: false,
             outer_first: false,
             sandwich: false,

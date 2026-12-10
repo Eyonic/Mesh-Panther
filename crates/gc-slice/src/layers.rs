@@ -718,7 +718,10 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                 let kind = if k == 0 { Kind::OuterWall } else { Kind::Wall };
                 // (Only where there is room for the line on both sides of a strip:
                 // two lines on top of each other are worse than none.)
-                let rings = grown_sharp(&grown(&island, -(w * 0.95 + k as f64 * sp)), w * 0.45);
+                // (The wall that shows may be narrower: its middle then lies
+                // half of its own width inside the outline.)
+                let own = if k == 0 && s.outer_width > 0.0 { s.outer_width.clamp(w * 0.6, w * 1.5) } else { w };
+                let rings = grown_sharp(&grown(&island, -(w * 0.95 + (own - w) / 2.0 + k as f64 * sp)), w * 0.45);
                 for (hole, contour) in rings.into_iter().flat_map(|shape| shape.into_iter().enumerate().map(|(c, contour)| (c > 0, contour))) {
                     // (A rough skin on the outside that shows, not in holes
                     // and not on the bed.)
@@ -757,7 +760,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                                 continue;
                             }
                         }
-                        mine.push(Path { kind, points: contour, closed: true, slow, width: 0.0 });
+                        mine.push(Path { kind, points: contour, closed: true, slow, width: if own != w { own } else { 0.0 } });
                     }
                 }
             }
@@ -938,8 +941,10 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         for points in fill::lines(&hidden, sp, angle) {
             fills.push(Path { kind: Kind::Solid, points, closed: false, slow: Vec::new(), width: 0.0 });
         }
-        for points in fill::monotonic(&shows, sp, angle) {
-            tops.push(Path { kind: Kind::Top, points, closed: false, slow: Vec::new(), width: 0.0 });
+        // (A top may be laid in narrower lines, closer together.)
+        let top_wide = if i > 0 && s.top_width > 0.0 { s.top_width.clamp(w * 0.6, w * 1.5) } else { w };
+        for points in fill::monotonic(&shows, sp + top_wide - w, angle) {
+            tops.push(Path { kind: Kind::Top, points, closed: false, slow: Vec::new(), width: if top_wide != w { top_wide } else { 0.0 } });
         }
         if s.infill > 0.5 {
             let room = sp / (s.infill / 100.0).min(1.0);
