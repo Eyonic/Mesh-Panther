@@ -279,6 +279,9 @@ pub struct Settings {
     /// one out that came loose while the others go on (needs
     /// `[exclude_object]` in the printer's settings).
     pub objects: Vec<[f64; 4]>,
+    /// The inner walls laid just clear of the wall that shows instead of
+    /// pressed a little into it: the outside of the part keeps its size.
+    pub precise_wall: bool,
     /// Less plastic on the very short lines of a closed layer, where the
     /// nozzle still pushes out what the line before left: no bulge in
     /// narrow corners of a top.
@@ -398,6 +401,7 @@ impl Default for Settings {
             bottom_thick: 0.0,
             accels: [0.0; 6],
             objects: Vec::new(),
+            precise_wall: false,
             small_flow: false,
             spots: Vec::new(),
             one_by_one: Vec::new(),

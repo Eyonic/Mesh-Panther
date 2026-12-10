@@ -1517,3 +1517,19 @@ fn a_small_layer_slows_its_inside_first_and_the_fan_follows_the_layer_time() {
     let plate = fans(&block([0.0; 3], [80.0, 80.0, 1.0]));
     assert!(plate.iter().all(|l| l[6..].parse::<f64>().unwrap() < 200.0) && !plate.is_empty(), "{plate:?}");
 }
+
+#[test]
+fn the_inner_wall_can_be_kept_clear_of_the_wall_that_shows() {
+    let part = block([0.0; 3], [30.0, 30.0, 4.0]);
+    let base = Settings { skirt: false, ..Settings::default() };
+    let leftmost = |text: &str, kind: &str| printed(layer_of(text, 10), kind).iter().flat_map(|(a, b)| [a[0], b[0]]).fold(f64::MAX, f64::min);
+    let (usual, clear) = (slice(&part, &base).unwrap().gcode, slice(&part, &Settings { precise_wall: true, ..base.clone() }).unwrap().gcode);
+    // The wall that shows stays where it is; the inner one moves in, by
+    // a few hundredths of a mm.
+    assert_eq!(leftmost(&usual, "External perimeter"), leftmost(&clear, "External perimeter"));
+    let moved = leftmost(&clear, "Perimeter") - leftmost(&usual, "Perimeter");
+    assert!((0.02..0.08).contains(&moved), "{moved}");
+    // Then the two lie a whole line apart.
+    let apart = leftmost(&clear, "Perimeter") - leftmost(&clear, "External perimeter");
+    assert!((apart - base.width).abs() < 0.01, "{apart}");
+}

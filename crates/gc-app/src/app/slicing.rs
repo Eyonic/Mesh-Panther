@@ -102,6 +102,8 @@ pub struct SliceSettings {
     /// Its own slicer gives the very short lines of a closed layer less
     /// plastic.
     pub small_flow: bool,
+    /// Its own slicer keeps the inner walls clear of the outer one.
+    pub precise_wall: bool,
     /// Its own slicer prints round holes with flat sides, true to size.
     pub polyholes: bool,
     /// Its own slicer puts round pads under sharp corners.
@@ -159,6 +161,7 @@ impl Default for SliceSettings {
             seam: 0,
             one_top_wall: false,
             small_flow: false,
+            precise_wall: false,
             polyholes: false,
             ears: false,
             sandwich: false,
@@ -343,6 +346,7 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         seam: 0,
         one_top_wall: matches!(profile_value(ini, "top_one_perimeter_type"), Some("top") | Some("topmost")),
         small_flow: false,
+        precise_wall: false,
         polyholes: false,
         ears: false,
         sandwich: false,
@@ -715,6 +719,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         },
         one_top_wall: s.one_top_wall,
         small_flow: s.small_flow,
+        precise_wall: s.precise_wall,
         pin_holes: if s.cut_pins && s.cut_at > 0.0 { if s.cut_upper { 2 } else { 1 } } else { 0 },
         xy_grow: number("xy_size_compensation", 0.0).clamp(-1.0, 1.0),
         fill_angle: number("fill_angle", 45.0),
@@ -861,6 +866,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "polyholes" => s.polyholes = true,
             "one-top-wall" => s.one_top_wall = true,
             "tidy-corners" => s.small_flow = true,
+            "exact-outside" => s.precise_wall = true,
             "seam-back" => s.seam = 1,
             "seam-front" => s.seam = 2,
             "seam-left" => s.seam = 3,
@@ -1525,6 +1531,9 @@ pub fn settings_ui(
                     "Printed holes come out a little smaller than drawn. This makes every hole and opening inside the part that much wider all round, so a screw or a shaft fits. 0.1 mm is a usual value; a tuning print with a hole tells you yours.",
                 );
             });
+            ui.checkbox(&mut s.precise_wall, "Outside true to size").on_hover_text(
+                "The inner walls are laid just clear of the wall that shows, instead of pressed a little into it. Pressed in, they push the outer wall outward and the part comes out a touch too big. (Precise wall.)",
+            );
             ui.checkbox(&mut s.polyholes, "Round holes with flat sides, true to size").on_hover_text(
                 "A round hole that stands upright is printed with a few flat sides that just clear the circle (a polyhole). The nozzle cuts the corners of a round hole, which leaves it too small; flat sides come out as drawn, so a shaft or a screw of that size goes in.",
             );

@@ -769,7 +769,14 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                 // (The wall that shows may be narrower: its middle then lies
                 // half of its own width inside the outline.)
                 let own = if k == 0 && s.outer_width > 0.0 { s.outer_width.clamp(w * 0.6, w * 1.5) } else { w };
-                let rings = grown_sharp(&grown(&island, -(w * 0.95 + (own - w) / 2.0 + k as f64 * sp)), w * 0.45);
+                // (Kept clear of the wall that shows: by as much as lines
+                // side by side otherwise press into each other.)
+                let clear = if s.precise_wall && k > 0 {
+                    (if s.outer_width > 0.0 { s.outer_width.clamp(w * 0.6, w * 1.5) } else { w } - sp).max(0.0)
+                } else {
+                    0.0
+                };
+                let rings = grown_sharp(&grown(&island, -(w * 0.95 + (own - w) / 2.0 + k as f64 * sp + clear)), w * 0.45);
                 for (hole, contour) in rings.into_iter().flat_map(|shape| shape.into_iter().enumerate().map(|(c, contour)| (c > 0, contour))) {
                     // (A rough skin on the outside that shows, not in holes
                     // and not on the bed.)
