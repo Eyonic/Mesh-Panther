@@ -51,7 +51,8 @@ pub struct SliceSettings {
     /// Its own slicer turns the part this many degrees on the bed.
     pub turn: f32,
     /// Which side its own slicer lays down: 0 as it is, 1 its front, 2
-    /// its back, 3 its left, 4 its right, 5 its top.
+    /// its back, 3 its left, 4 its right, 5 its top; 6 to 11 its biggest
+    /// flat side, the next biggest, and so on.
     pub side_down: u8,
     /// Its own slicer prints the part's mirror image.
     pub mirror: bool,
@@ -392,6 +393,12 @@ pub fn slice_own(stl: &[u8], out: &Path, s: SliceSettings, bed: Bed, tail: &str)
 /// The part as it was asked to lie: another side down, turned on the
 /// bed, mirrored, bigger or smaller.
 fn placed(mut triangles: Vec<gc_slice::Triangle>, s: &SliceSettings) -> Vec<gc_slice::Triangle> {
+    // (On one of its own flat sides, wherever that faces.)
+    if s.side_down >= 6 {
+        if let Some(way) = gc_slice::flat_sides(&triangles).get(s.side_down as usize - 6) {
+            triangles = gc_slice::laid_on(&triangles, *way);
+        }
+    }
     let size = if s.size.is_finite() && s.size > 0.0 { (s.size / 100.0).clamp(0.01, 100.0) } else { 1.0 };
     let (sin, cos) = if s.turn.is_finite() { s.turn.to_radians().sin_cos() } else { (0.0, 1.0) };
     if size == 1.0 && s.turn == 0.0 && s.side_down == 0 && !s.mirror {
@@ -713,6 +720,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "on-left" => s.side_down = 3,
             "on-right" => s.side_down = 4,
             "upside-down" => s.side_down = 5,
+            flat if flat.strip_prefix("on-flat").is_some_and(|n| n.parse::<u8>().is_ok_and(|n| (1..=6).contains(&n))) => s.side_down = 5 + flat[7..].parse::<u8>().unwrap_or(1),
             size if size.strip_prefix("size").is_some_and(|n| n.parse::<f32>().is_ok_and(|n| (1.0..=10000.0).contains(&n))) => s.size = size[4..].parse().unwrap_or(100.0),
             turn if turn.strip_prefix("turn").is_some_and(|n| n.parse::<f32>().is_ok_and(|n| (-360.0..=360.0).contains(&n))) => s.turn = turn[4..].parse().unwrap_or(0.0),
             copies if copies.strip_prefix('x').is_some_and(|n| n.parse::<u32>().is_ok_and(|n| (1..=100).contains(&n))) => s.copies = copies[1..].parse().unwrap_or(1),
@@ -721,7 +729,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             }
             other => match other.strip_suffix('%').and_then(|n| n.parse::<f32>().ok()) {
                 Some(infill) => s.infill = infill.clamp(0.0, 100.0),
-                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, vase, ears, polyholes, one-top-wall, seam-back, seam-front, seam-left, seam-right, seam-nearest, seam-scattered, sandwich, inside-travel, light-inside, roof-only, adaptive, slanted-seam, rough, three-ways, four-ways, mirror, on-front, on-back, on-left, on-right, upside-down, size150 (percent), turn90 (degrees), below20 or above20 (only the piece under or over that height in mm), pins (holes for pins in the cut), also=OTHER.stl (another part on the same bed), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
+                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, vase, ears, polyholes, one-top-wall, seam-back, seam-front, seam-left, seam-right, seam-nearest, seam-scattered, sandwich, inside-travel, light-inside, roof-only, adaptive, slanted-seam, rough, three-ways, four-ways, mirror, on-front, on-back, on-left, on-right, upside-down, on-flat1 (its biggest flat side; up to on-flat6), size150 (percent), turn90 (degrees), below20 or above20 (only the piece under or over that height in mm), pins (holes for pins in the cut), also=OTHER.stl (another part on the same bed), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
             },
         }
     }
@@ -1243,8 +1251,21 @@ pub fn settings_ui(
             });
             ui.horizontal(|ui| {
                 ui.label("Lying on");
-                const SIDES: [&str; 6] = ["As it is", "Its front", "Its back", "Its left side", "Its right side", "Its top"];
-                egui::ComboBox::from_id_salt("side-down").selected_text(SIDES[s.side_down.min(5) as usize]).show_ui(ui, |ui| {
+                const SIDES: [&str; 12] = [
+                    "As it is",
+                    "Its front",
+                    "Its back",
+                    "Its left side",
+                    "Its right side",
+                    "Its top",
+                    "Its biggest flat side",
+                    "Its 2nd biggest flat side",
+                    "Its 3rd biggest flat side",
+                    "Its 4th biggest flat side",
+                    "Its 5th biggest flat side",
+                    "Its 6th biggest flat side",
+                ];
+                egui::ComboBox::from_id_salt("side-down").selected_text(SIDES[s.side_down.min(11) as usize]).show_ui(ui, |ui| {
                     for (n, side) in SIDES.iter().enumerate() {
                         ui.selectable_value(&mut s.side_down, n as u8, *side);
                     }

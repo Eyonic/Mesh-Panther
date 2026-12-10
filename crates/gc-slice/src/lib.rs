@@ -16,7 +16,7 @@ mod thin;
 mod tree;
 
 pub use gcode::write;
-pub use side::best_side_down;
+pub use side::{best_side_down, flat_sides, laid_on};
 pub use layers::{cut, Layer};
 
 /// A point of a layer, in mm.

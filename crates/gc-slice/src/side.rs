@@ -64,6 +64,41 @@ pub fn best_side_down(triangles: &[Triangle]) -> (Vec<Triangle>, bool) {
     if least > as_it_lies - 25.0 || dot(best, tries[0]) > 0.9995 {
         return (triangles.to_vec(), false);
     }
+    (laid_on(triangles, best), true)
+}
+
+/// The flat sides a part can stand on: the ways they face, the biggest
+/// first. A side counts when it is the outermost of the part that way,
+/// so that all of it would touch the bed.
+pub fn flat_sides(triangles: &[Triangle]) -> Vec<[f64; 3]> {
+    let faces: Vec<(V, f64, [V; 3])> = triangles
+        .iter()
+        .filter_map(|t| {
+            let c = t.map(|p| [p[0] as f64, p[1] as f64, p[2] as f64]);
+            let n = cross([c[1][0] - c[0][0], c[1][1] - c[0][1], c[1][2] - c[0][2]], [c[2][0] - c[0][0], c[2][1] - c[0][1], c[2][2] - c[0][2]]);
+            let long = dot(n, n).sqrt();
+            (long > 1e-12).then(|| ([n[0] / long, n[1] / long, n[2] / long], long / 2.0, c))
+        })
+        .collect();
+    let mut ways: std::collections::HashMap<[i32; 3], V> = std::collections::HashMap::new();
+    for (normal, _, _) in &faces {
+        ways.entry(normal.map(|v| (v * 60.0).round() as i32)).or_insert(*normal);
+    }
+    let mut sides: Vec<(V, f64)> = ways
+        .into_values()
+        .map(|way| {
+            let low = faces.iter().flat_map(|f| f.2).map(|p| dot(p, way)).fold(f64::MIN, f64::max);
+            let rests: f64 = faces.iter().filter(|(normal, _, corners)| dot(*normal, way) > 0.999 && corners.iter().all(|p| low - dot(*p, way) < 0.05)).map(|f| f.1).sum();
+            (way, rests)
+        })
+        .filter(|(_, rests)| *rests > 4.0)
+        .collect();
+    sides.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal)));
+    sides.into_iter().map(|(way, _)| way).collect()
+}
+
+/// The part turned so that what faced `best` faces the bed.
+pub fn laid_on(triangles: &[Triangle], best: [f64; 3]) -> Vec<Triangle> {
     // Turned about the line that lies square to both: `best` comes to
     // point down.
     let down = [0.0, 0.0, -1.0];
@@ -74,8 +109,7 @@ pub fn best_side_down(triangles: &[Triangle]) -> (Vec<Triangle>, bool) {
         let (k, kp) = (cross(axis, p), dot(axis, p));
         [0, 1, 2].map(|a| p[a] * cos + k[a] * sin + axis[a] * kp * (1.0 - cos))
     };
-    let turned = triangles.iter().map(|t| t.map(|p| turn([p[0] as f64, p[1] as f64, p[2] as f64]).map(|v| v as f32))).collect();
-    (turned, true)
+    triangles.iter().map(|t| t.map(|p| turn([p[0] as f64, p[1] as f64, p[2] as f64]).map(|v| v as f32))).collect()
 }
 
 #[cfg(test)]
@@ -104,6 +138,13 @@ mod tests {
         assert!((high - low - 23.0).abs() < 1e-3 && at_the_bottom >= 6, "{at_the_bottom} corners on the bed");
         let on_bed: f32 = turned.iter().filter(|t| t.iter().all(|p| p[2] - low < 0.01)).map(|t| ((t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[2][0] - t[0][0]) * (t[1][1] - t[0][1])).abs() / 2.0).sum();
         assert!((on_bed - 1600.0).abs() < 1.0, "{on_bed} mm² on the bed");
+        // Its flat sides, the biggest first: the plate's top and (as big)
+        // nothing else; then the plate's edges.
+        let sides = flat_sides(&table);
+        assert!(sides[0][2] > 0.999, "{sides:?}");
+        let on_edge = laid_on(&table, sides[1]);
+        let tall = on_edge.iter().flatten().map(|p| p[2]).fold(f32::MIN, f32::max) - on_edge.iter().flatten().map(|p| p[2]).fold(f32::MAX, f32::min);
+        assert!((tall - 40.0).abs() < 1e-3, "{tall}");
         // A plain block lies fine as it is.
         assert!(!best_side_down(&block([0.0; 3], [30.0, 20.0, 10.0])).1);
     }
