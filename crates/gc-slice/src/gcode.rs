@@ -240,6 +240,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
             // rest too.)
             (0.05, (shows / (s.layer_seconds - hidden_slowest).max(1e-6)).clamp(0.05, 1.0))
         };
+        let mut layer_fan = fan_now;
         // The fan: harder the shorter the layer takes.
         if n >= s.fan_from && s.fan > 0.0 {
             let fan = if s.fan_least > 0.0 && s.fan_least < s.fan && s.fan_seconds > s.layer_seconds.max(0.0) {
@@ -253,6 +254,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                 let _ = writeln!(g, "M106 S{:.0}", fan * 255.0);
                 fan_now = fan;
             }
+            layer_fan = fan;
         }
         let mut kind_now = None;
         // Walls and skirt in their own order; of each next kind the piece
@@ -533,6 +535,16 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
             // (A small layer is printed slower, to give it time to cool.)
             let cool = if matches!(kind, Kind::OuterWall | Kind::Thin | Kind::Iron | Kind::Top) { cool_shown } else { cool };
             let speed = if kind == Kind::Bridge { s.bridge_speed } else { (speed * cool).max(speed.min(s.slowest.max(1.0))) };
+            // (A bridge, or a wall that hangs far out: the fan harder
+            // while it is laid, and back after.)
+            if n >= s.fan_from.max(1) && s.fan > 0.0 && s.fan_hang > layer_fan {
+                let hangs = kind == Kind::Bridge || slow.iter().filter(|k| **k >= 2).count() * 4 > slow.len().max(1);
+                let fan = if hangs { s.fan_hang.min(1.0) } else { layer_fan };
+                if (fan - fan_now).abs() > 0.03 {
+                    let _ = writeln!(g, "M106 S{:.0}", fan * 255.0);
+                    fan_now = fan;
+                }
+            }
             let per_mm = match kind {
                 Kind::Bridge => bridge_per_mm,
                 // A trickle: a tenth of a line.

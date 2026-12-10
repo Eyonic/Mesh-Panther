@@ -770,6 +770,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         },
         fan_from: number("disable_fan_first_layers", 1.0).clamp(0.0, 100.0) as usize,
         fan_least: (number("min_fan_speed", 0.0) / 100.0).clamp(0.0, 1.0),
+        fan_hang: (number("bridge_fan_speed", 100.0) / 100.0).clamp(0.0, 1.0),
         fan_seconds: number("fan_below_layer_time", 0.0).clamp(0.0, 600.0),
         bridge_flow: number("bridge_flow_ratio", 1.0).clamp(0.5, 1.5),
         slowest: number("min_print_speed", base.slowest).clamp(1.0, 100.0),

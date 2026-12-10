@@ -84,6 +84,7 @@ line the nozzle will lay, coloured by what it is.
 | [From the command line](docs/command-line.md) | Opening, slicing, editing and taking pictures without the window |
 | [Unusual ways of printing](docs/experimental.md) | Layers that are not flat, strings on purpose, loops that droop: what is known and what can be used |
 | [What comes next](docs/next-level.md) | Research into what would make it better, and what of that is done |
+| [Compared with OrcaSlicer](docs/compared-with-orcaslicer.md) | What it has that this slicer does not have yet |
 | [The plan](docs/design.md) and [the feature list](docs/features.md) | How it is put together and why |
 
 ## Example parts

@@ -195,6 +195,9 @@ pub struct Settings {
     /// where a layer takes `fan_seconds` or more, `fan` where it must be
     /// slowed to cool, and in between in between. (0: always `fan`.)
     pub fan_least: f64,
+    /// How hard it blows on a bridge and on a wall that hangs far out,
+    /// when that is harder than the layer asks (0: no harder).
+    pub fan_hang: f64,
     pub fan_seconds: f64,
     /// A bridge gets this much of its plastic (1 = as worked out).
     pub bridge_flow: f64,
@@ -410,6 +413,7 @@ impl Default for Settings {
             fan: 1.0,
             fan_from: 1,
             fan_least: 0.0,
+            fan_hang: 0.0,
             fan_seconds: 0.0,
             bridge_flow: 1.0,
             slowest: 10.0,

@@ -1765,3 +1765,28 @@ fn the_print_stops_once_before_the_first_layer_above_the_height_asked() {
     let without: String = stopped.lines().filter(|l| !l.starts_with("M600") && !l.starts_with("PAUSE")).map(|l| format!("{l}\n")).collect();
     assert_eq!(without, plain);
 }
+
+#[test]
+fn the_fan_blows_harder_on_a_bridge_and_goes_back_after() {
+    // Two posts with a beam across.
+    let mut part = block([0.0; 3], [6.0, 10.0, 6.0]);
+    part.extend(block([26.0, 0.0, 0.0], [32.0, 10.0, 6.0]));
+    part.extend(block([0.0, 0.0, 6.0], [32.0, 10.0, 8.0]));
+    let base = Settings { fan: 0.5, fan_from: 1, ..Settings::default() };
+    let plain = slice(&part, &base).unwrap().gcode;
+    let hard = slice(&part, &Settings { fan_hang: 1.0, ..base }).unwrap().gcode;
+    assert!(!plain.contains("M106 S255"));
+    // Full fan just before a bridge, and back to half after it.
+    let (mut kind, mut fan, mut on_bridge, mut after) = ("", 0.0, Vec::new(), Vec::new());
+    for line in hard.lines() {
+        if let Some(name) = line.strip_prefix(";TYPE:") {
+            kind = name;
+        } else if let Some(v) = line.strip_prefix("M106 S") {
+            fan = v.parse::<f64>().unwrap();
+        } else if line.starts_with("G1 X") && line.contains(" E") {
+            if kind == "Bridge infill" { on_bridge.push(fan) } else if !on_bridge.is_empty() { after.push(fan) }
+        }
+    }
+    assert!(!on_bridge.is_empty() && on_bridge.iter().all(|f| *f == 255.0), "{on_bridge:?}");
+    assert!(after.iter().any(|f| *f < 130.0));
+}
