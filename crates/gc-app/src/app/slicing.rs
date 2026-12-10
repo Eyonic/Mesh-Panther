@@ -1949,7 +1949,7 @@ pub fn settings_ui(
                 (&mut s.infill_first, "Infill before the walls"),
                 (&mut s.bottom_rings, "Underside in rings"),
                 (&mut s.walls_reversed, "Walls the other way round"),
-                (&mut s.even_walls, "Wider walls instead of hair-thin lines"),
+                (&mut s.even_walls, "Even walls where the part is narrow"),
                 (&mut s.seam_tuck, "Seam tucked in"),
                 (&mut s.band, "Different between two heights"),
             ];
@@ -2117,8 +2117,8 @@ pub fn settings_ui(
                     "How much plastic the top that shows gets, against other lines. A little less (95 to 98 %) leaves no ridges on a top that comes out rough. 0: as my printer settings say.",
                 );
             });
-            ui.checkbox(&mut s.even_walls, "Wider walls instead of hair-thin lines").on_hover_text(
-                "Where the room between two walls is too thin for a good line of its own (under half a line), it gets none: the walls on both sides are laid that much wider there. Fewer tiny lines and stops, and no gaps where a hair of a line would not have stuck. Switched on by itself when your printer settings ask for Arachne walls.",
+            ui.checkbox(&mut s.even_walls, "Even walls where the part is narrow").on_hover_text(
+                "Where the part is too narrow for all its walls, the lines that do fit share the width evenly: one line more or fewer than asked, each a little wider or thinner, instead of full walls with a hair-thin or fat line between them. Stronger thin walls and a cleaner look. (On by itself when your printer settings ask for Arachne walls.)",
             );
             ui.checkbox(&mut s.overhang_walls, "More walls where it hangs over").on_hover_text(
                 "Where a layer sticks out over the one below, it gets two walls more there. Each ring leans on the one before it, so a steep overhang comes out cleaner than with lines of filling laid across the gap. (Extra walls on overhangs in other slicers.)",

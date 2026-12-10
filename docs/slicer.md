@@ -221,3 +221,28 @@ hole in its shape, without changing the drawing (`take-away=FILE.stl`).
 
 ---
 [Back to the front page](../README.md)
+
+## Even walls where the part is narrow
+
+Switch: "Even walls where the part is narrow" under "How it looks" (on by
+itself when the printer settings ask for Arachne walls; `even-walls` on
+the command line).
+
+Where a part is too narrow for all the walls asked for, full walls leave
+a strip in the middle that is too thin or too fat for a good line. With
+the switch on, all lines across the part share its width there:
+
+- the number of lines is the one whose even width comes nearest to the
+  usual line width: one fewer or one more than the walls alone would
+  give (a 1.5 mm wall: 4 lines; 1.9 mm: 5; 2.4 mm: 6);
+- every line across gets that same width, and the walls move over a
+  little to make room, with the outside of the part staying where it is;
+- a part that narrows evenly (a wedge) changes its number of lines piece
+  by piece.
+
+![a wedge from 3.2 to 0.6 mm, seen from above, sideways stretched four times](img/even-walls.png)
+
+What it does not do yet: hand over smoothly over a length where the
+number of lines changes (it changes within about a millimetre), and
+change the width of walls where nothing is narrow. Not tried on a
+printer yet.

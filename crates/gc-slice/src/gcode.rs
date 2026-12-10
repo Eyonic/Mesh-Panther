@@ -844,9 +844,9 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                 let per_mm = if !lengths.is_empty() && long < 10.0 && !link { per_mm * short_line(long) } else { per_mm };
                 // (Wider here: it takes up a thin strip beside it.)
                 let per_mm = match more.get(k) {
-                    Some(extra) if *extra > 0.0 && per_mm > 0.0 => {
+                    Some(extra) if *extra != 0.0 && per_mm > 0.0 => {
                         let wide = if path.width > 0.0 { path.width } else { s.width };
-                        per_mm * (1.0 + extra * h / ((wide - h).max(0.0) * h + std::f64::consts::PI * (h / 2.0).powi(2)))
+                        per_mm * (1.0 + extra * h / ((wide - h).max(0.0) * h + std::f64::consts::PI * (h / 2.0).powi(2))).max(0.3)
                     }
                     _ => per_mm,
                 };

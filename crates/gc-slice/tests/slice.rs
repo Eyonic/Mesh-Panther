@@ -2572,7 +2572,8 @@ fn walls_take_up_a_strip_too_thin_for_a_line_of_its_own() {
         let plain = slice(&part, &base).unwrap().gcode;
         let even = slice(&part, &Settings { even_walls: true, ..base.clone() }).unwrap().gcode;
         let hair = plastic(&plain, 5, "Gap fill");
-        if hair == 0.0 || plastic(&even, 5, "Gap fill") >= hair {
+        // (Only where the walls take up the whole strip.)
+        if hair == 0.0 || plastic(&even, 5, "Gap fill") > 0.0 {
             continue;
         }
         seen += 1;
@@ -2645,4 +2646,81 @@ fn a_wall_that_hangs_over_goes_the_other_way_every_other_layer() {
     assert!(!hanging.is_empty() && hanging.iter().all(|l| l % 2 == 1), "{hanging:?}");
     // Where nothing hangs, nothing changes.
     assert_eq!(layer_of(&plain, 10), layer_of(&turned, 10));
+}
+
+#[test]
+fn a_strip_wide_enough_for_two_gets_two_even_lines() {
+    // A wall of 0.75 mm: too thin for a line on each side as they come,
+    // but two lines of half its width each fit side by side.
+    let part = block([0.0; 3], [0.75, 30.0, 2.0]);
+    let base = Settings { skirt: false, ..Settings::default() };
+    // Of the lines of a layer: how far each lies from the middle of the
+    // wall, and the plastic in all.
+    let lines = |even: bool| -> (Vec<f64>, f64) {
+        let text = slice(&part, &Settings { even_walls: even, ..base.clone() }).unwrap().gcode;
+        let (mut aside, mut plastic) = (Vec::<f64>::new(), 0.0);
+        let mid = Settings::default().centre[0];
+        for line in layer_of(&text, 5).lines().filter(|l| l.starts_with("G1 X") && l.contains(" E")) {
+            let get = |c: char| line.split_whitespace().find_map(|w| w.strip_prefix(c)).and_then(|v| v.parse::<f64>().ok());
+            plastic += get('E').unwrap();
+            let off = get('X').unwrap() - mid;
+            if !aside.iter().any(|a| (a - off).abs() < 0.01) {
+                aside.push(off);
+            }
+        }
+        (aside, plastic)
+    };
+    let ((one, was), (two, now)) = (lines(false), lines(true));
+    // One line down the middle before; now one on each side of it, a
+    // quarter of the wall from the middle, with as much plastic in all.
+    assert!(one.len() == 1 && one[0].abs() < 0.02, "{one:?}");
+    assert!(two.len() == 2 && (two[0] + two[1]).abs() < 0.02 && (two[0].abs() - 0.18).abs() < 0.03, "{two:?}");
+    assert!((now / was - 1.0).abs() < 0.12, "{was} {now}");
+    // A wall of one line stays one line.
+    let thin = block([0.0; 3], [0.45, 30.0, 2.0]);
+    assert_eq!(slice(&thin, &base).unwrap().gcode, slice(&thin, &Settings { even_walls: true, ..base.clone() }).unwrap().gcode);
+}
+
+#[test]
+fn lines_across_a_narrow_part_share_its_width_evenly() {
+    // Walls of many widths, three walls asked: with even walls no line
+    // across is far from the usual width, the plastic stays what the
+    // wall holds, and the outside stays where it is.
+    let w = Settings::default().width;
+    let (mut fewer, mut more_lines) = (0, 0);
+    for wide in (16..60).map(|k| k as f64 * 0.05) {
+        let part = block([0.0; 3], [wide as f32, 30.0, 2.0]);
+        let base = Settings { skirt: false, walls: 3, even_walls: true, ..Settings::default() };
+        let text = slice(&part, &base).unwrap().gcode;
+        let mid = Settings::default().centre[0];
+        // Of every long line of a layer: where it lies and how much
+        // plastic a mm it gets.
+        let (mut at, mut lines) = ([0.0f64; 2], Vec::<(f64, f64)>::new());
+        for line in text.lines().skip_while(|l| !l.starts_with(";Z:1.200")).take_while(|l| !l.starts_with(";Z:1.400")).filter(|l| l.starts_with("G1 X")) {
+            let get = |c: char| line.split_whitespace().find_map(|w| w.strip_prefix(c)).and_then(|v| v.parse::<f64>().ok());
+            let to = [get('X').unwrap(), get('Y').unwrap()];
+            if let Some(e) = get('E') {
+                let long = (to[1] - at[1]).abs();
+                if long > 0.5 && (to[0] - at[0]).abs() < 0.01 && !lines.iter().any(|l| (l.0 - (to[0] - mid)).abs() < 0.02) {
+                    lines.push((to[0] - mid, e / long));
+                }
+            }
+            at = to;
+        }
+        if lines.len() < 2 || lines.len() > 6 || text.contains(";TYPE:Internal infill") {
+            continue;
+        }
+        let (least, most) = lines.iter().fold((f64::MAX, 0.0f64), |m, l| (m.0.min(l.1), m.1.max(l.1)));
+        assert!(most / least < 1.12, "{wide}: uneven {lines:?}");
+        // The outermost lines keep their outer edge on the wall's side.
+        let far = lines.iter().map(|l| l.0.abs()).fold(0.0, f64::max);
+        let each = (wide / 2.0 - far) * 2.0;
+        assert!((w * 0.6..w * 1.7).contains(&each), "{wide}: a line {each} wide");
+        if lines.len() % 2 == 1 && lines.len() < 6 {
+            fewer += 1;
+        } else {
+            more_lines += 1;
+        }
+    }
+    assert!(fewer >= 3 && more_lines >= 3, "{fewer} {more_lines}");
 }

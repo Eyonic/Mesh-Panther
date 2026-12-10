@@ -948,8 +948,24 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                 for (points, closed, width) in crate::thin::spines(&thin).unwrap_or_else(|| middles(&thin)) {
                     // (Too thin for a good line, with a wall on both
                     // sides: those take it up, half each.)
-                    if s.even_walls && k > 0 && (0.03..w * 0.55).contains(&width) && points.len() >= 2 && widened(&mut mine, &points, closed, width, w) {
-                        continue;
+                    // (All the lines across the part there share its
+                    // width evenly: the walls on both sides move and
+                    // change in width, and the strip gets no line, one,
+                    // or two side by side, whichever comes nearest to
+                    // the usual width.)
+                    if s.even_walls && width >= 0.03 && points.len() >= 2 {
+                        if let Some((lines, each)) = shared(&mut mine, &points, closed, width, w, sp, k) {
+                            match lines {
+                                0 => {}
+                                1 => mine.push(Path { kind: Kind::Thin, points, closed, slow: Vec::new(), width: each, lift: Vec::new(), more: Vec::new() }),
+                                _ => {
+                                    for (points, closed) in side_by_side(&points, closed, each * sp / w / 2.0) {
+                                        mine.push(Path { kind: Kind::Thin, points, closed, slow: Vec::new(), width: each, lift: Vec::new(), more: Vec::new() });
+                                    }
+                                }
+                            }
+                            continue;
+                        }
                     }
                     if width < 0.15 {
                         continue;
@@ -1693,18 +1709,104 @@ mod tests {
     }
 }
 
-/// The walls beside a thin strip (its spine and how wide it is) made
-/// wider by half the strip each, where they run along it. Only if walls
-/// run along it on both sides for most of its length; otherwise nothing
-/// is changed and `false` comes back.
-fn widened(paths: &mut [Path], spine: &[P], closed: bool, strip: f64, w: f64) -> bool {
+/// All the lines across a thin part of the print share its width
+/// evenly. Given the strip that is left over between the walls (its
+/// spine and how wide it is) with `walls` walls on each side of it: how
+/// many lines the strip itself gets (none, one, or two side by side) and
+/// how wide every line across is there. The walls beside it are moved
+/// and given that width where they run along it. `None`, and nothing
+/// changed, when walls do not run along both sides for most of its
+/// length, or no even width comes near the usual one.
+fn shared(paths: &mut [Path], spine: &[P], closed: bool, strip: f64, w: f64, sp: f64, walls: usize) -> Option<(usize, f64)> {
+    let (m, r) = (walls as f64, (sp / w).clamp(0.5, 1.0));
+    // From edge to edge, and how wide each of `n` lines is then.
+    let across = if walls == 0 { strip } else { strip + w + (2.0 * m - 1.0) * sp };
+    let each = |n: usize| across / (1.0 + (n as f64 - 1.0) * r);
+    let lines = (0..3usize).filter(|c| 2 * walls + c >= 1).min_by(|a, b| (each(2 * walls + a) / w).ln().abs().total_cmp(&(each(2 * walls + b) / w).ln().abs()))?;
+    let wide = each(2 * walls + lines);
+    if !(w * 0.6..=w * 1.7).contains(&wide) {
+        return None;
+    }
+    if walls == 0 {
+        return Some((lines, wide));
+    }
+    let reach = strip / 2.0 + sp / 2.0 + (m - 1.0) * sp + 0.2;
+    let found = beside(paths, spine, closed, reach, 1.5 * m)?;
+    // Each wall's new place: so far from the spine, by which wall it is
+    // counted from the strip outward.
+    let mut line: Vec<P> = spine.to_vec();
+    if closed {
+        line.push(line[0]);
+    }
+    // (The nearest point of the spine, how far, and on which side.)
+    let nearest = |p: P| -> (P, f64, bool) {
+        line.windows(2)
+            .map(|l| {
+                let (dx, dy) = (l[1][0] - l[0][0], l[1][1] - l[0][1]);
+                let t = (((p[0] - l[0][0]) * dx + (p[1] - l[0][1]) * dy) / (dx * dx + dy * dy).max(1e-12)).clamp(0.0, 1.0);
+                let q = [l[0][0] + t * dx, l[0][1] + t * dy];
+                (q, dist(p, q), dx * (p[1] - q[1]) - dy * (p[0] - q[0]) > 0.0)
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap_or((p, 0.0, false))
+    };
+    // (Per point with how wide the part is right there, read from where
+    // the walls lie now on both sides: a part that narrows evenly keeps
+    // smooth walls, and a spine a little off the middle does not matter.)
+    let n = (2 * walls + lines) as f64;
+    let mut seen = std::collections::HashSet::new();
+    let mut spots: Vec<(usize, usize, P, P, f64, bool, f64)> = Vec::new();
+    for (index, k, _) in &found {
+        let count = paths[*index].points.len();
+        for at in [*k, (*k + 1) % count] {
+            if seen.insert((*index, at)) {
+                let p = paths[*index].points[at];
+                let (q, far, side) = nearest(p);
+                let which = (((far - strip / 2.0 - sp / 2.0) / sp).round() + 1.0).clamp(1.0, m);
+                spots.push((*index, at, p, q, far, side, which));
+            }
+        }
+    }
+    let mut moved: std::collections::HashMap<(usize, usize), f64> = std::collections::HashMap::new();
+    for &(index, at, p, q, far, side, which) in &spots {
+        // The same wall across the strip, nearest to straight across.
+        let across_at = [2.0 * q[0] - p[0], 2.0 * q[1] - p[1]];
+        let other = spots
+            .iter()
+            .filter(|o| o.5 != side && o.6 == which)
+            .map(|o| (dist(o.2, across_at), o.4))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .filter(|o| o.0 < 1.5)
+            .map_or(far, |o| o.1);
+        let (half, off) = ((far + other) / 2.0, (far - other) / 2.0);
+        let here = (2.0 * (half - sp / 2.0 - (which - 1.0) * sp)).clamp(strip * 0.5, strip * 1.6 + 0.05) + w + (2.0 * m - 1.0) * sp;
+        let wide = here / (1.0 + (n - 1.0) * r);
+        let to = here / 2.0 - wide / 2.0 - (m - which) * wide * r + off;
+        if far > 0.05 && (to - far).abs() < w * 0.6 && to > 0.05 {
+            paths[index].points[at] = [q[0] + (p[0] - q[0]) * to / far, q[1] + (p[1] - q[1]) * to / far];
+        }
+        moved.insert((index, at), wide);
+    }
+    for (index, k, _) in found {
+        let count = paths[index].points.len();
+        let wide = (moved[&(index, k)] + moved[&(index, (k + 1) % count)]) / 2.0;
+        paths[index].more[k] = wide - w;
+    }
+    Some((lines, wide))
+}
+
+/// The pieces of walls that run along a spine, within `reach` of it:
+/// which path, which piece of it, how long. The walls that pass by are
+/// cut into short pieces for it first. `None` when together they are
+/// not `times` as long as the spine.
+fn beside(paths: &mut [Path], spine: &[P], closed: bool, reach: f64, times: f64) -> Option<Vec<(usize, usize, f64)>> {
     let mut spine: Vec<P> = spine.to_vec();
     if closed {
         spine.push(spine[0]);
     }
     let long: f64 = spine.windows(2).map(|l| dist(l[0], l[1])).sum();
     if long < 0.2 {
-        return false;
+        return None;
     }
     let to_spine = |p: P| -> f64 {
         spine
@@ -1716,9 +1818,6 @@ fn widened(paths: &mut [Path], spine: &[P], closed: bool, strip: f64, w: f64) ->
             })
             .fold(f64::MAX, f64::min)
     };
-    // (The middle of a wall beside it lies half the strip and half a
-    // line from the spine.)
-    let reach = strip / 2.0 + w * 0.5 + 0.2;
     let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
     for p in &spine {
         for a in 0..2 {
@@ -1759,11 +1858,35 @@ fn widened(paths: &mut [Path], spine: &[P], closed: bool, strip: f64, w: f64) ->
         path.slow = if slow.iter().all(|k| *k == 0) { Vec::new() } else { slow };
         path.more = more;
     }
-    if found.iter().map(|f| f.2).sum::<f64>() < long * 1.5 {
-        return false;
+    if found.iter().map(|f| f.2).sum::<f64>() < long * times {
+        return None;
     }
-    for (index, k, _) in found {
-        paths[index].more[k] += strip / 2.0;
+    Some(found)
+}
+
+/// Two lines beside the spine of a strip, `aside` mm to each side of it:
+/// for an open spine one line that goes up the one side and comes back
+/// down the other, for one that runs round two rings.
+fn side_by_side(spine: &[P], closed: bool, aside: f64) -> Vec<(Vec<P>, bool)> {
+    let count = spine.len();
+    let (mut left, mut right) = (Vec::with_capacity(count), Vec::with_capacity(count));
+    for k in 0..count {
+        let (before, after) = if closed {
+            (spine[(k + count - 1) % count], spine[(k + 1) % count])
+        } else {
+            (spine[k.saturating_sub(1)], spine[(k + 1).min(count - 1)])
+        };
+        let (dx, dy) = (after[0] - before[0], after[1] - before[1]);
+        let long = dx.hypot(dy).max(1e-9);
+        let side = [-dy / long * aside, dx / long * aside];
+        left.push([spine[k][0] + side[0], spine[k][1] + side[1]]);
+        right.push([spine[k][0] - side[0], spine[k][1] - side[1]]);
     }
-    true
+    if closed {
+        vec![(left, true), (right, true)]
+    } else {
+        right.reverse();
+        left.extend(right);
+        vec![(left, false)]
+    }
 }
