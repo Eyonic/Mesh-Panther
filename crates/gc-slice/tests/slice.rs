@@ -1748,3 +1748,20 @@ fn a_sloping_top_follows_the_true_shape_instead_of_going_up_in_steps() {
     let flat = block([0.0; 3], [20.0, 20.0, 3.0]);
     assert_eq!(slice(&flat, &base).unwrap().gcode, slice(&flat, &Settings { contour_tops: true, ..base }).unwrap().gcode);
 }
+
+#[test]
+fn the_print_stops_once_before_the_first_layer_above_the_height_asked() {
+    let part = block([0.0; 3], [20.0, 20.0, 6.0]);
+    let plain = slice(&part, &Settings::default()).unwrap().gcode;
+    let stopped = slice(&part, &Settings { pauses: vec![(3.0, true), (4.5, false)], ..Settings::default() }).unwrap().gcode;
+    assert!(!plain.contains("M600") && !plain.contains("PAUSE"));
+    assert_eq!(stopped.matches("M600").count(), 1);
+    assert_eq!(stopped.lines().filter(|l| l.starts_with("PAUSE")).count(), 1);
+    // The layer after the change is the first one above 3 mm.
+    let after = stopped.split("M600").nth(1).unwrap();
+    let z: f64 = after.lines().find_map(|l| l.strip_prefix("G1 Z")).unwrap().split(' ').next().unwrap().parse().unwrap();
+    assert!(z > 3.0 && z < 3.0 + 0.31, "{z}");
+    // Nothing else changes.
+    let without: String = stopped.lines().filter(|l| !l.starts_with("M600") && !l.starts_with("PAUSE")).map(|l| format!("{l}\n")).collect();
+    assert_eq!(without, plain);
+}

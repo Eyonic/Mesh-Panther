@@ -101,6 +101,10 @@ What it does:
 - "One part after the other": each part from the bed to its top before
   the next, laid far enough apart for the print head (you give its
   size), the lowest first;
+- "Stop at a height": the print stops before the first layer above a
+  height, for another colour of filament from there on (M600) or just
+  to wait while you lay a nut or a magnet in the part (PAUSE); the
+  printer must know these commands;
 - "Make it Quick, Everyday, Good-looking or Strong": one click sets
   the handful of settings that go with it;
 - "Cut at height": only the piece under or over a level cut is printed,
@@ -179,7 +183,7 @@ What it does not do yet: more than one material. It has not
 been proven on a real print yet, so PrusaSlicer stays the standard.
 
 From a terminal, with your printer profile: `gcode-cad --slice part.stl
-part.gcode [quick|good-looking|strong] [20%] [supports|trees] [supports-from-bed] [supports-under30] [raft] [best-side] [smooth] [fine] [lines|squares|triangles|gyroid|cubes|honeycomb|rings] [vase] [ears] [polyholes] [one-top-wall] [tidy-corners] [exact-outside] [gentle-flow] [thick-infill] [seam-back|seam-front|seam-left|seam-right|seam-nearest|seam-scattered] [sandwich] [inside-travel] [light-inside|adaptive|roof-only] [slanted-seam] [rough] [three-ways|four-ways] [x3] [holes+0.1] [size150] [turn90] [mirror] [below20|above20] [pins] [also=OTHER.stl] [one-by-one] [walls3] [top5] [bottom4] [brim5] [speed80] [on-front|on-back|on-left|on-right|upside-down|on-flat1]`.
+part.gcode [quick|good-looking|strong] [20%] [supports|trees] [supports-from-bed] [supports-under30] [raft] [best-side] [smooth] [fine] [lines|squares|triangles|gyroid|cubes|honeycomb|rings] [vase] [ears] [polyholes] [one-top-wall] [tidy-corners] [exact-outside] [gentle-flow] [thick-infill] [change@MM|pause@MM] [seam-back|seam-front|seam-left|seam-right|seam-nearest|seam-scattered] [sandwich] [inside-travel] [light-inside|adaptive|roof-only] [slanted-seam] [rough] [three-ways|four-ways] [x3] [holes+0.1] [size150] [turn90] [mirror] [below20|above20] [pins] [also=OTHER.stl] [one-by-one] [walls3] [top5] [bottom4] [brim5] [speed80] [on-front|on-back|on-left|on-right|upside-down|on-flat1]`.
 
 Two tools to judge what it makes, both in `crates/gc-slice/examples`:
 

@@ -151,6 +151,12 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
         }
         highest = highest.max(layer.z);
         let _ = writeln!(g, ";LAYER_CHANGE\n;Z:{:.3}\n;HEIGHT:{:.3}", layer.z, layer.height);
+        // A stop asked for at this height: before the layer begins. (The
+        // printer's own macro parks the nozzle and brings it back.)
+        let under = layer.z - layer.height;
+        for (_, change) in s.pauses.iter().filter(|(at, _)| *at > 0.0 && under < *at + 1e-6 && layer.z > *at + 1e-6 && n > 0) {
+            let _ = writeln!(g, "{}", if *change { "M600 ; another filament" } else { "PAUSE ; wait here" });
+        }
         marks.push((g.len(), moves.len()));
         if !layer.spiral {
             let _ = writeln!(g, "G1 Z{:.3} F600", layer.z);

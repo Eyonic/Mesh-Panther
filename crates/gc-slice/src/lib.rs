@@ -319,6 +319,10 @@ pub struct Settings {
     /// layers have the same inside, and where the nozzle can lay a line
     /// that thick.
     pub infill_combine: bool,
+    /// Stops on the way up: at the first layer above this many mm the
+    /// printer waits, for another colour of filament (`true`, M600) or
+    /// to lay something in the part (`false`, PAUSE).
+    pub pauses: Vec<(f64, bool)>,
     /// Places where the part is made differently.
     pub spots: Vec<Spot>,
     /// The parts in `objects` printed one after the other, each from the
@@ -444,6 +448,7 @@ impl Default for Settings {
             precise_wall: false,
             contour_tops: false,
             infill_combine: false,
+            pauses: Vec::new(),
             small_flow: false,
             spots: Vec::new(),
             one_by_one: Vec::new(),

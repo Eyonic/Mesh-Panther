@@ -110,6 +110,10 @@ pub struct SliceSettings {
     pub contour_tops: bool,
     /// Its own slicer lays the infill every other layer, twice as thick.
     pub infill_combine: bool,
+    /// Its own slicer stops the print at this height in mm (0: never),
+    /// for another filament or just to wait.
+    pub pause_at: f32,
+    pub pause_change: bool,
     /// All settings of its own slicer are in view, not only the few
     /// plain choices.
     pub all_settings: bool,
@@ -174,6 +178,8 @@ impl Default for SliceSettings {
             gentle_flow: false,
             contour_tops: false,
             infill_combine: false,
+            pause_at: 0.0,
+            pause_change: true,
             all_settings: false,
             polyholes: false,
             ears: false,
@@ -363,6 +369,8 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         gentle_flow: false,
         contour_tops: false,
         infill_combine: false,
+        pause_at: 0.0,
+        pause_change: true,
         all_settings: false,
         polyholes: false,
         ears: false,
@@ -797,6 +805,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         small_flow: s.small_flow,
         contour_tops: s.contour_tops,
         infill_combine: s.infill_combine,
+        pauses: if s.pause_at > 0.0 { vec![(s.pause_at as f64, s.pause_change)] } else { Vec::new() },
         precise_wall: s.precise_wall,
         pin_holes: if s.cut_pins && s.cut_at > 0.0 { if s.cut_upper { 2 } else { 1 } } else { 0 },
         xy_grow: number("xy_size_compensation", 0.0).clamp(-1.0, 1.0),
@@ -969,6 +978,11 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "gentle-flow" => s.gentle_flow = true,
             "follow-shape" => s.contour_tops = true,
             "thick-infill" => s.infill_combine = true,
+            _ if word.starts_with("change@") || word.starts_with("pause@") => {
+                let (kind, at) = word.split_once('@').unwrap();
+                s.pause_at = at.parse().map_err(|_| format!("{word}: a height in mm is wanted, like change@12.4"))?;
+                s.pause_change = kind == "change";
+            }
             "seam-back" => s.seam = 1,
             "seam-front" => s.seam = 2,
             "seam-left" => s.seam = 3,
@@ -1673,7 +1687,7 @@ pub fn settings_ui(
                     .on_hover_text("The way the lines of the fill and of the closed layers run, one layer after the other. More ways make the part about as strong whichever way it is pulled.");
             });
         });
-        egui::CollapsingHeader::new("How it looks").default_open(shown).open(found("How it looks", "contouring nonplanar non-planar slope slopes steps follow seam scarf slanted back front random nearest aligned one wall top ironing iron smooth fuzzy rough skin fine adaptive layers variable layer height sandwich inner outer order travel inside avoid crossing vase spiral extrusion rate smoothing pressure small area flow compensation tidy corners steps overhang")).show(ui, |ui| {
+        egui::CollapsingHeader::new("How it looks").default_open(shown).open(found("How it looks", "pause stop wait colour color change filament m600 height insert nut magnet contouring nonplanar non-planar slope slopes steps follow seam scarf slanted back front random nearest aligned one wall top ironing iron smooth fuzzy rough skin fine adaptive layers variable layer height sandwich inner outer order travel inside avoid crossing vase spiral extrusion rate smoothing pressure small area flow compensation tidy corners steps overhang")).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label("Seam");
                 const SEAMS: [&str; 7] = ["As my printer settings say", "At the back", "At the front", "On the left", "On the right", "The nearest corner", "Scattered"];
@@ -1696,6 +1710,23 @@ pub fn settings_ui(
             ui.checkbox(&mut s.gentle_flow, "Slow down and speed up in steps").on_hover_text(
                 "Where a wall slows for an overhang and speeds up again after it, it does so over a few short steps instead of all at once. The pressure in the nozzle cannot change at once, and without this it leaves a thicker or thinner spot on the wall. (Extrusion rate smoothing.)",
             );
+            ui.horizontal(|ui| {
+                let mut on = s.pause_at > 0.0;
+                if ui.checkbox(&mut on, "Stop at a height").on_hover_text(
+                    "The print stops before the first layer above this height. For another colour from there on (the printer is asked to change the filament, M600), or just to wait so you can lay a nut or a magnet in the part (PAUSE). Your printer must know these commands: Klipper needs [pause_resume], and a macro named M600 for the change.",
+                ).changed() {
+                    s.pause_at = if on { (size[2] / 2.0).max(0.4) } else { 0.0 };
+                }
+                if on {
+                    ui.add(egui::DragValue::new(&mut s.pause_at).speed(0.1).range(0.1..=size[2].max(0.2)).suffix(" mm"));
+                    egui::ComboBox::from_id_salt("pause kind")
+                        .selected_text(if s.pause_change { "for another filament" } else { "and wait" })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut s.pause_change, true, "for another filament");
+                            ui.selectable_value(&mut s.pause_change, false, "and wait");
+                        });
+                }
+            });
             ui.checkbox(&mut s.contour_tops, "Sloping tops without steps").on_hover_text(
                 "Where the top of the part slopes gently or bulges, the nozzle rises and falls along each line to follow the true shape, by at most half a layer, instead of leaving steps. Printed slowly. Not together with smoothing the top. New and not yet tried on a real printer. (Z contouring, non-planar top.)",
             );
