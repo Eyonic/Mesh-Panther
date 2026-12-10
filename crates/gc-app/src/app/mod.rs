@@ -1471,7 +1471,20 @@ impl App {
         let camera = self.camera;
         // (A brush for a patch that is made differently goes first.)
         let painting = !cube_used && self.paint_on_part(ui, &response, rect, aspect);
+        // (A drag that begins on another object slides that object.)
+        let sliding = !painting
+            && !cube_used
+            && self.blueprint_move_other(&response, |pos| {
+                let ndc = glam::Vec2::new(
+                    (pos.x - rect.left()) / rect.width() * 2.0 - 1.0,
+                    1.0 - (pos.y - rect.top()) / rect.height() * 2.0,
+                );
+                let back = camera.view_proj(aspect).inverse();
+                let from = back.project_point3(ndc.extend(0.0));
+                (from, (back.project_point3(ndc.extend(1.0)) - from).normalize_or_zero())
+            });
         let drawing = !painting
+            && !sliding
             && !cube_used
             && self.blueprint_draw_on_part(ui, &response, |pos| {
                 let ndc = glam::Vec2::new(
@@ -1495,7 +1508,7 @@ impl App {
         let before = self.camera;
         let shift = ui.input(|i| i.modifiers.shift);
         let drag = response.drag_delta() * ppp;
-        if drawing || painting {
+        if drawing || painting || sliding {
         } else if response.dragged_by(egui::PointerButton::Primary) && !shift {
             self.camera.orbit(drag.x, drag.y);
         } else if response.dragged_by(egui::PointerButton::Secondary)

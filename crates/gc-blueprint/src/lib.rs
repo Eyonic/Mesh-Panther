@@ -12,6 +12,7 @@ pub mod combine;
 pub mod corners;
 pub mod fit;
 pub mod import;
+mod objects;
 pub mod sheet;
 pub mod text;
 pub mod tidy;
@@ -261,6 +262,28 @@ pub struct Blueprint {
     /// and pockets carry theirs in `More::locked`.
     #[serde(default)]
     pub hole_locks: Vec<(View, usize)>,
+    /// What this object is called among the objects of its project.
+    #[serde(default)]
+    pub name: String,
+    /// The how-manieth object of the project it was made as: the tabs
+    /// stay in that order.
+    #[serde(default)]
+    pub made: u32,
+    /// The other objects of the project, each with its own drawings.
+    /// Each is shown with this one through an entry in `with` whose
+    /// file is `OBJECT` followed by its name.
+    #[serde(default)]
+    pub objects: Vec<Object>,
+}
+
+/// How the file of an `Other` begins when it is an object of the project.
+pub const OBJECT: &str = "object:";
+
+/// Another object of the same project.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Object {
+    pub name: String,
+    pub bp: Box<Blueprint>,
 }
 
 /// Another part shown with this one.
@@ -538,6 +561,9 @@ impl Default for Blueprint {
             with: Vec::new(),
             hole_groups: Vec::new(),
             hole_locks: Vec::new(),
+            name: String::new(),
+            made: 0,
+            objects: Vec::new(),
         }
     }
 }

@@ -380,6 +380,27 @@ right-click: sharp again), or type the roundness in the panel.
 
 ![Corner rings and the resize box](img/corner-handles.png)
 
+## More than one object in a project
+
+Above the drawing, beside the three views, are the tabs of the objects
+in the project. **+** makes a new object with drawings of its own and
+goes to it; a click on a tab goes to that object. The one you are drawing
+is blue, the others are shown in orange where they lie, so you can see
+whether everything fits.
+
+![Two objects in one project](img/objects.png)
+
+- **Move another object**: drag it in the 3D view and it slides over the
+  bed; with Shift it goes up and down. "move" opens the list with exact
+  places, turned, upside down, and how much one runs into the other.
+- **Name, copy**: right-click the tab of the object you are drawing.
+- **Take one out**: right-click its tab.
+
+Everything stays where it is when you go from one object to another.
+All objects are kept in the one file. Printing and saving an STL still
+take only the object you are drawing: go to each in turn.
+
+
 ---
 [Back to the front page](../README.md)
 

@@ -433,6 +433,19 @@ pub struct Session {
     height_on_part: Option<(usize, f32, egui::Pos2, egui::Vec2)>,
     /// The solids of the other parts shown with this one, by file.
     others: Vec<(String, Result<gc_blueprint::Mesh, String>)>,
+    /// Of the other objects of the project: what their solids were made from.
+    object_stamps: Vec<(String, u64)>,
+    /// The photos of the objects that are not being drawn, by name, and
+    /// whose the photo in `photo` is.
+    photos: Vec<(String, Photo)>,
+    photo_owner: String,
+    /// The name of an object being typed.
+    object_name: Option<String>,
+    /// Another part being dragged in the 3D view: which, where it was
+    /// grabbed, and where it was then.
+    moving_other: Option<(usize, glam::Vec3, [f32; 3])>,
+    /// The view should take everything in again once the solids are there.
+    refit_wanted: bool,
     /// For each of them: how much runs into this part, in mm3.
     clash: Vec<Option<f32>>,
     /// Making two faces touch: which other part, and the place clicked on
@@ -554,6 +567,12 @@ impl Session {
             text_font: String::new(),
             fonts: None,
             others: Vec::new(),
+            object_stamps: Vec::new(),
+            photos: Vec::new(),
+            photo_owner: String::new(),
+            object_name: None,
+            moving_other: None,
+            refit_wanted: false,
             clash: Vec::new(),
             touch: None,
             travel: None,
@@ -2766,6 +2785,100 @@ fn retrace(session: &mut Session, resize: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// The solid of another part shown with this one: an object of the
+/// same project, or a file.
+fn load_other(bp: &Blueprint, file: &str) -> Result<gc_blueprint::Mesh, String> {
+    match bp.object_of(file) {
+        Some(object) => Ok(gc_blueprint::build(object, gc_blueprint::auto_cell(object) * 1.5)),
+        None if file.starts_with(gc_blueprint::OBJECT) => Err("This object is no longer in the project".into()),
+        None => gc_blueprint::fit::load(Path::new(file)),
+    }
+}
+
+/// What another part is called in lists: an object by its name, a file
+/// by its file name.
+fn shown_name(file: &str) -> String {
+    match file.strip_prefix(gc_blueprint::OBJECT) {
+        Some(name) => name.to_string(),
+        None => Path::new(file).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+    }
+}
+
+impl Session {
+    /// The drawing now belongs to another object than before (a switch,
+    /// or one undone): nothing is selected, and the photo behind the
+    /// drawing is that object's own.
+    fn settle_object(&mut self) {
+        let name = self.bp.own_name();
+        if self.photo_owner == name {
+            return;
+        }
+        if let Some(photo) = self.photo.take() {
+            self.photos.retain(|p| p.0 != self.photo_owner);
+            self.photos.push((std::mem::take(&mut self.photo_owner), photo));
+        }
+        if let Some(at) = self.photos.iter().position(|p| p.0 == name) {
+            self.photo = Some(self.photos.remove(at).1);
+        }
+        self.photo_owner = name;
+        (self.selected, self.outline, self.touch, self.travel) = (None, None, None, None);
+        self.multi.clear();
+        self.measure.clear();
+        self.tool = Tool::Pointer;
+        self.others.retain(|o| !o.0.starts_with(gc_blueprint::OBJECT));
+        self.object_stamps.clear();
+    }
+
+    /// Draw another object of the project from now on.
+    pub fn switch_object(&mut self, name: &str) -> bool {
+        self.settle_object();
+        let file = format!("{}{name}", gc_blueprint::OBJECT);
+        let Some(which) = self.bp.with.iter().position(|o| o.file == file) else {
+            return false;
+        };
+        self.checkpoint();
+        let all = self.bp.clone();
+        let own = gc_blueprint::build(&all, gc_blueprint::auto_cell(&all) * 1.5);
+        let known = &self.others;
+        let solid = |file: &str| match known.iter().find(|o| o.0 == file) {
+            Some((_, solid)) => solid.as_ref().ok().cloned(),
+            None => load_other(&all, file).ok(),
+        };
+        let done = self.bp.switch_object(which, &own, &solid);
+        self.settle_object();
+        done
+    }
+
+    /// A new object in the project, beside this one, and go and draw it.
+    /// `like`: a copy of this one instead of a plain block.
+    pub fn new_object(&mut self, like: bool) -> String {
+        self.settle_object();
+        self.checkpoint();
+        let bp = if like {
+            self.bp.clone()
+        } else {
+            Blueprint { width: 40.0, depth: 30.0, height: 20.0, ..Blueprint::default() }
+        };
+        // Beside everything that is there, a little apart.
+        let far = self
+            .bp
+            .with
+            .iter()
+            .filter_map(|other| {
+                let solid = self.others.iter().find(|o| o.0 == other.file)?.1.as_ref().ok()?;
+                Some(other.at[0] + room_of(solid, other)[0])
+            })
+            .fold(self.bp.width, f32::max);
+        let stem = if like { self.bp.own_name() } else { String::new() };
+        let which = self.bp.add_object(&stem, bp, [far + 10.0, 0.0, 0.0]);
+        let name = self.bp.with[which].file[gc_blueprint::OBJECT.len()..].to_string();
+        self.photo_owner = self.bp.own_name();
+        self.switch_object(&name);
+        self.shown = View::Top;
+        name
+    }
+}
+
 impl App {
     /// Start a blueprint from a photo.
     pub(super) fn blueprint_from_photo(&mut self, path: &Path) {
@@ -2920,6 +3033,23 @@ impl App {
         });
         session.cut_away = plane;
         session.overhang = session.mesh.overhang_area();
+        // The other objects of the project: built again when their
+        // drawings are no longer the ones their solids were made from.
+        let stamps: Vec<(String, u64)> = session
+            .bp
+            .objects
+            .iter()
+            .map(|o| {
+                use std::hash::{Hash, Hasher};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                gc_blueprint::embed(&o.bp).hash(&mut h);
+                (o.name.clone(), h.finish())
+            })
+            .collect();
+        if stamps != session.object_stamps {
+            session.others.retain(|o| !o.0.starts_with(gc_blueprint::OBJECT));
+            session.object_stamps = stamps;
+        }
         // Parts shown with it that are kept in place follow its changes.
         if session.bp.with.iter().any(|o| o.stay != [0; 3]) {
             let (low, high) = session.mesh.bounds().unwrap_or(([0.0; 3], [session.bp.width, session.bp.depth, session.bp.height]));
@@ -2927,7 +3057,7 @@ impl App {
             for i in 0..session.bp.with.len() {
                 let file = session.bp.with[i].file.clone();
                 if !session.others.iter().any(|o| o.0 == file) {
-                    let solid = gc_blueprint::fit::load(Path::new(&file));
+                    let solid = load_other(&session.bp, &file);
                     session.others.push((file.clone(), solid));
                 }
                 if let Some((_, Ok(solid))) = session.others.iter().find(|o| o.0 == file) {
@@ -2991,7 +3121,7 @@ impl App {
             let own: Vec<[[f32; 3]; 3]> = (0..mesh.triangles.len()).map(|t| mesh.corners(t)).collect();
             for (index, other) in session.bp.with.iter().enumerate() {
                 if !session.others.iter().any(|o| o.0 == other.file) {
-                    let solid = gc_blueprint::fit::load(Path::new(&other.file));
+                    let solid = load_other(&session.bp, &other.file);
                     session.others.push((other.file.clone(), solid));
                 }
                 let Some((_, Ok(solid))) = session.others.iter().find(|o| o.0 == other.file) else {
@@ -3024,6 +3154,9 @@ impl App {
             }
         }
         self.renderer.set_mesh(&triangles, &colors);
+        if std::mem::take(&mut session.refit_wanted) {
+            self.pending_fit = true;
+        }
         (self.solid_shown, self.painted_shown) = ((triangles, colors), None);
         self.generation += 1;
     }
@@ -3161,7 +3294,7 @@ impl App {
         let rounds = top_rounds(&session.bp);
         let names: Vec<String> = with
             .iter()
-            .map(|o| Path::new(&o.file).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
+            .map(|o| shown_name(&o.file))
             .collect();
         egui::Window::new("Fits with")
             .open(&mut open)
@@ -3171,7 +3304,7 @@ impl App {
                 ui.label("Other parts shown with this one (orange), to see how they go together. They are not printed with it. A lit \"Put it\" button keeps the part there when this one changes.");
                 for (i, other) in with.iter_mut().enumerate() {
                     ui.separator();
-                    let name = Path::new(&other.file).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    let name = shown_name(&other.file);
                     ui.horizontal(|ui| {
                         ui.strong(name);
                         if ui.small_button("remove").clicked() {
@@ -3405,6 +3538,9 @@ impl App {
         if with != session.bp.with {
             session.checkpoint();
             session.bp.with = with;
+            // (An object of the project taken off the list is gone from it.)
+            let shown: Vec<String> = session.bp.with.iter().filter_map(|o| o.file.strip_prefix(gc_blueprint::OBJECT).map(String::from)).collect();
+            session.bp.objects.retain(|o| shown.contains(&o.name));
         }
         session.fit_open = open;
         session.touch = touch.filter(|t| open && t.0 < session.bp.with.len());
@@ -4107,10 +4243,102 @@ impl App {
                 let lift = (-lo[2]).max(0.0);
                 (0.0, hi[2].max(session.bp.height) + lift)
             });
-        Some((
+        let (mut min, mut max) = (
             glam::Vec3::new(centre[0] - half[0], centre[1] - half[1], low),
             glam::Vec3::new(centre[0] + half[0], centre[1] + half[1], high),
-        ))
+        );
+        // (And the other parts shown with it.)
+        let origin = part_offset(session, &self.bed);
+        for (index, other) in session.bp.with.iter().enumerate() {
+            if let Some((_, Ok(solid))) = session.others.iter().find(|o| o.0 == other.file) {
+                for p in gc_blueprint::fit::placed_among(solid, index, &session.bp.with).iter().flatten() {
+                    let p = glam::Vec3::from(*p) + origin;
+                    (min, max) = (min.min(p), max.max(p));
+                }
+            }
+        }
+        Some((min, max))
+    }
+
+    /// A drag that begins on another part in the 3D view slides that
+    /// part over the bed. `ray`: from a place on screen into the scene.
+    pub(super) fn blueprint_move_other(&mut self, response: &egui::Response, ray: impl Fn(egui::Pos2) -> (glam::Vec3, glam::Vec3)) -> bool {
+        let bed = self.bed.clone();
+        let Some(session) = self.blueprint.as_mut() else {
+            return false;
+        };
+        if session.bp.with.is_empty() || session.touch.is_some() || session.tool != Tool::Pointer {
+            session.moving_other = None;
+            return false;
+        }
+        let origin = part_offset(session, &bed);
+        let hit = |from: glam::Vec3, toward: glam::Vec3, t: [[f32; 3]; 3], shift: glam::Vec3| -> Option<f32> {
+            let [a, b, c] = t.map(|p| glam::Vec3::from(p) + shift);
+            let (ab, ac) = (b - a, c - a);
+            let p = toward.cross(ac);
+            let det = ab.dot(p);
+            if det.abs() < 1e-9 {
+                return None;
+            }
+            let s = from - a;
+            let u = s.dot(p) / det;
+            let q = s.cross(ab);
+            let v = toward.dot(q) / det;
+            let far = ac.dot(q) / det;
+            (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && far > 0.0).then_some(far)
+        };
+        if response.drag_started_by(egui::PointerButton::Primary) {
+            session.moving_other = None;
+            if let Some(pos) = response.interact_pointer_pos() {
+                let (from, toward) = ray(pos);
+                // The nearest thing under the mouse: this part, or another.
+                let own = (0..session.mesh.triangles.len()).filter_map(|t| hit(from, toward, session.mesh.corners(t), origin)).fold(f32::MAX, f32::min);
+                let mut best: Option<(usize, f32)> = None;
+                for (index, other) in session.bp.with.iter().enumerate() {
+                    if let Some((_, Ok(solid))) = session.others.iter().find(|o| o.0 == other.file) {
+                        for t in gc_blueprint::fit::placed_among(solid, index, &session.bp.with) {
+                            if let Some(far) = hit(from, toward, t, origin) {
+                                if far < own && best.is_none_or(|b| far < b.1) {
+                                    best = Some((index, far));
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some((index, far)) = best {
+                    session.checkpoint();
+                    session.moving_other = Some((index, from + toward * far, session.bp.with[index].at));
+                }
+            }
+        }
+        let Some((index, grabbed, was)) = session.moving_other else {
+            return false;
+        };
+        if !response.dragged_by(egui::PointerButton::Primary) || index >= session.bp.with.len() {
+            session.moving_other = None;
+            return response.drag_stopped();
+        }
+        if let Some(pos) = response.interact_pointer_pos() {
+            let (from, toward) = ray(pos);
+            // Over the level it was grabbed at; with Shift, straight up and down.
+            let up = response.ctx.input(|i| i.modifiers.shift);
+            let other = &mut session.bp.with[index];
+            if up {
+                // (The point on the upright line through the grab nearest the ray.)
+                let (w, d) = (from - grabbed, toward);
+                let (b, e) = (d.z, d.dot(w));
+                let along = (w.z - b * e) / (1.0 - b * b).max(1e-6);
+                other.at[2] = ((was[2] + along) * 10.0).round() / 10.0;
+                other.stay[2] = 0;
+            } else if toward.z.abs() > 1e-4 {
+                let there = from + toward * ((grabbed.z - from.z) / toward.z);
+                for k in 0..2 {
+                    other.at[k] = ((was[k] + there[k] - grabbed[k]) * 10.0).round() / 10.0;
+                    other.stay[k] = 0;
+                }
+            }
+        }
+        true
     }
 
     pub(super) fn export_stl(&mut self, path: &Path) {
@@ -6471,6 +6699,66 @@ impl App {
                             .clicked()
                         {
                             session.print_tab = !session.print_tab;
+                        }
+                        // The objects of the project: the one being drawn,
+                        // and the others to go to.
+                        ui.separator();
+                        session.settle_object();
+                        let own = session.bp.own_name();
+                        let (mut go, mut gone, mut add) = (None, None, None);
+                        for name in session.bp.objects_in_order() {
+                            if name == own {
+                                let tab = ui.selectable_label(true, &own).on_hover_text(
+                                    "The object you are drawing. Right-click to give it a name or make a copy. The other objects are shown in orange: drag one in the 3D view to move it (with Shift: up and down).",
+                                );
+                                tab.context_menu(|ui| {
+                                    let typing = session.object_name.get_or_insert_with(|| own.clone());
+                                    ui.label("Name");
+                                    let typed = ui.text_edit_singleline(typing);
+                                    if (typed.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) || ui.button("Keep the name").clicked() {
+                                        let new = session.object_name.take().unwrap_or_default();
+                                        session.checkpoint();
+                                        if session.bp.rename_object(&own, &new) {
+                                            session.photo_owner = session.bp.own_name();
+                                        }
+                                        ui.close();
+                                    }
+                                    if ui.button("A copy of it as a new object").clicked() {
+                                        add = Some(true);
+                                        ui.close();
+                                    }
+                                });
+                                continue;
+                            }
+                            let tab = ui.selectable_label(false, &name).on_hover_text("Go and draw this object. Right-click to take it out of the project.");
+                            if tab.clicked() {
+                                go = Some(name.clone());
+                            }
+                            tab.context_menu(|ui| {
+                                if ui.button("Take it out of the project").clicked() {
+                                    gone = Some(name.clone());
+                                    ui.close();
+                                }
+                            });
+                        }
+                        if ui.button("+").on_hover_text("A new object in this project, with its own drawings. All objects are shown together, so you can see whether they fit.").clicked() {
+                            add = Some(false);
+                        }
+                        if session.bp.objects.len() > 0 && ui.small_button("move").on_hover_text("Opens \"Fits with\": where every other object is, turned or upside down, and whether it runs into this one.").clicked() {
+                            session.fit_open = true;
+                        }
+                        if let Some(name) = go {
+                            session.switch_object(&name);
+                            session.refit_wanted = true;
+                        }
+                        if let Some(name) = gone {
+                            session.checkpoint();
+                            session.bp.remove_object(&name);
+                            session.photos.retain(|p| p.0 != name);
+                        }
+                        if let Some(like) = add {
+                            session.new_object(like);
+                            session.refit_wanted = true;
                         }
                     });
                 },
