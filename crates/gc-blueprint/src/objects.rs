@@ -7,6 +7,36 @@ use crate::{fit, Blueprint, Mesh, Object, Other, OBJECT};
 type Triangle = [[f32; 3]; 3];
 
 impl Blueprint {
+    /// All objects of the project as one solid to print: each as it is
+    /// drawn (flat on its own underside), laid beside each other in rows
+    /// no wider than `wide`, `gap` apart. With one object, just that one.
+    pub fn plate(&self, detail: f32, wide: f32, gap: f32) -> Mesh {
+        let mut all: Vec<(u32, Mesh)> = vec![(self.made, crate::build(self, detail))];
+        if !self.print_one {
+            all.extend(self.objects.iter().map(|o| (o.bp.made, crate::build(&o.bp, detail))));
+        }
+        if all.len() == 1 {
+            return all.remove(0).1;
+        }
+        all.sort_by_key(|o| o.0);
+        let mut out = Mesh { vertices: Vec::new(), triangles: Vec::new() };
+        // (Where the next goes, and how deep the row is so far.)
+        let (mut x, mut y, mut deep) = (0.0f32, 0.0f32, 0.0f32);
+        for (_, mesh) in all {
+            let Some((lo, hi)) = mesh.bounds() else { continue };
+            let size = [hi[0] - lo[0], hi[1] - lo[1]];
+            if x > 0.0 && x + size[0] > wide {
+                (x, y, deep) = (0.0, y + deep + gap, 0.0);
+            }
+            let first = out.vertices.len() as u32;
+            out.vertices.extend(mesh.vertices.iter().map(|p| [p[0] - lo[0] + x, p[1] - lo[1] + y, p[2] - lo[2]]));
+            out.triangles.extend(mesh.triangles.iter().map(|t| t.map(|i| i + first)));
+            x += size[0] + gap;
+            deep = deep.max(size[1]);
+        }
+        out
+    }
+
     /// The names of all objects in the order they were made.
     pub fn objects_in_order(&self) -> Vec<String> {
         let mut all: Vec<(u32, String)> = std::iter::once((self.made, self.own_name())).chain(self.objects.iter().map(|o| (o.bp.made, o.name.clone()))).collect();
@@ -223,6 +253,15 @@ mod tests {
         assert!(bp.switch_object(0, &own, &solid_of(&all)));
         assert_eq!((bp.own_name().as_str(), bp.height), ("Lid", 3.0));
         assert_eq!(bp.objects_in_order(), ["Object 1", "Lid", "Peg"]);
+        // All of them in one print: beside each other, on the bed, a
+        // new row when the bed is not wide enough.
+        let (lo, hi) = bp.plate(1.0, 200.0, 5.0).bounds().unwrap();
+        assert!(lo[2].abs() < 1e-3 && (hi[0] - lo[0] - (40.0 + 5.0 + 40.0 + 5.0 + 6.0)).abs() < 1.5, "{lo:?} {hi:?}");
+        let (lo, hi) = bp.plate(1.0, 60.0, 5.0).bounds().unwrap();
+        assert!((hi[0] - lo[0]) < 60.0 && (hi[1] - lo[1]) > 60.0, "{lo:?} {hi:?}");
+        bp.print_one = true;
+        let (lo, hi) = bp.plate(1.0, 200.0, 5.0).bounds().unwrap();
+        assert!((hi[0] - lo[0] - 40.0).abs() < 1.5);
         // Seen from the lid, the first object lies 10 mm under it and the peg beside.
         let from_lid = scene(&bp);
         let first = from_lid.iter().find(|o| o.0 == "Object 1").unwrap();

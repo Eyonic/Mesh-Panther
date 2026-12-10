@@ -269,6 +269,9 @@ pub struct Blueprint {
     /// stay in that order.
     #[serde(default)]
     pub made: u32,
+    /// Print only the object being drawn, not all objects of the project.
+    #[serde(default)]
+    pub print_one: bool,
     /// The other objects of the project, each with its own drawings.
     /// Each is shown with this one through an entry in `with` whose
     /// file is `OBJECT` followed by its name.
@@ -563,6 +566,7 @@ impl Default for Blueprint {
             hole_locks: Vec::new(),
             name: String::new(),
             made: 0,
+            print_one: false,
             objects: Vec::new(),
         }
     }

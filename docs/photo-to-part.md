@@ -399,8 +399,10 @@ whether everything fits.
 - **Take one out**: right-click its tab.
 
 Everything stays where it is when you go from one object to another.
-All objects are kept in the one file. Printing and saving an STL still
-take only the object you are drawing: go to each in turn.
+All objects are kept in the one file. Making G-code (and saving an STL)
+takes all objects together: each as it is drawn, laid beside the others
+on the bed. Untick "All objects in one print" for only the one you are
+drawing.
 
 
 ---

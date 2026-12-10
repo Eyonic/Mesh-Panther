@@ -4367,7 +4367,7 @@ impl App {
             gc_blueprint::sheet::svg_of(&session.bp, &session.name, &solid).into_bytes()
         } else {
             // Always at full detail, even if the screen shows a rough one.
-            gc_blueprint::build(&session.bp, 0.0).to_stl([0.0; 3])
+            session.bp.plate(0.0, self.bed.max[0] - self.bed.min[0], 6.0).to_stl([0.0; 3])
         };
         match crate::document::write_atomically(&path, &bytes) {
             Ok(()) => self.say(format!("Saved {}", path.display())),
@@ -4398,7 +4398,7 @@ impl App {
         let wake = ctx.clone();
         std::thread::spawn(move || {
             let result = (|| -> Result<PathBuf, String> {
-                let mesh = gc_blueprint::build(&bp, 0.0);
+                let mesh = bp.plate(0.0, bed.max[0] - bed.min[0], 6.0);
                 slicing::slice(
                     &slicer,
                     &mesh.to_stl([0.0; 3]),
@@ -5861,6 +5861,16 @@ impl App {
                         self.profile_action = Some(action);
                     }
                     ui.add_space(6.0);
+                    if !session.bp.objects.is_empty() {
+                        let mut all = !session.bp.print_one;
+                        let count = session.bp.objects.len() + 1;
+                        if ui.checkbox(&mut all, format!("All {count} objects in one print"))
+                            .on_hover_text("Each object is printed as it is drawn, beside the others on the bed. Off: only the object you are drawing. Saving an STL follows this too.")
+                            .changed()
+                        {
+                            session.bp.print_one = !all;
+                        }
+                    }
                     if session.slicing.is_some() {
                         ui.horizontal(|ui| {
                             ui.spinner();
