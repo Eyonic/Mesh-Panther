@@ -5535,7 +5535,7 @@ impl App {
                 ));
                 ui.add_space(8.0);
                 if session.slicer.is_some() {
-                    if let Some(action) = slicing::settings_ui(ui, &mut self.settings.slice, session.overhang) {
+                    if let Some(action) = slicing::settings_ui(ui, &mut self.settings.slice, session.overhang, [session.bp.width, session.bp.depth, session.bp.height]) {
                         self.profile_action = Some(action);
                     }
                     ui.add_space(6.0);

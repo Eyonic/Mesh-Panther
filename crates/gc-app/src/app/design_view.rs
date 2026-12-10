@@ -1306,7 +1306,7 @@ impl App {
             ui.add_sized([ui.available_width(), 30.0], egui::Button::new(text))
         };
         if session.slicer.is_some() {
-            if let Some(action) = slicing::settings_ui(ui, &mut self.settings.slice, session.overhang) {
+            if let Some(action) = slicing::settings_ui(ui, &mut self.settings.slice, session.overhang, session.bounds.map_or([0.0; 3], |b| b.size())) {
                         self.profile_action = Some(action);
                     }
             ui.add_space(6.0);

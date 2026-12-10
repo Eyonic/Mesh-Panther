@@ -1352,6 +1352,7 @@ pub fn settings_ui(
     ui: &mut egui::Ui,
     s: &mut SliceSettings,
     overhang: f32,
+    size: [f32; 3],
 ) -> Option<ProfileAction> {
     let mut action = None;
     let source = profile()
@@ -1817,14 +1818,53 @@ pub fn settings_ui(
             });
         }
     }
+    // What may go wrong with this part as it is set now, each with what
+    // helps one click away.
+    let warn = |ui: &mut egui::Ui, text: String| {
+        ui.add_space(4.0);
+        ui.colored_label(ui.visuals().warn_fg_color, text);
+    };
     if overhang > 15.0 && !s.supports {
-        ui.colored_label(
-            ui.visuals().warn_fg_color,
+        warn(
+            ui,
             format!(
-                "About {:.1} cm² of this part hangs in the air. Switch supports on, or turn the part so that side rests on the bed. Short bridges, like the top of a small hole, print fine without.",
+                "About {:.1} cm² of this part hangs in the air. Short bridges, like the top of a small hole, print fine without supports; more than that does not.",
                 overhang / 100.0
             ),
         );
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Switch supports on").clicked() {
+                s.supports = true;
+            }
+            if s.own && !s.best_side && ui.button("Lay it on its best side").on_hover_text("The part is turned so that as little as possible hangs in the air.").clicked() {
+                s.best_side = true;
+            }
+        });
+    }
+    if overhang < 1.0 && s.supports && size[2] > 0.0 {
+        warn(ui, "Supports are switched on, but nothing of this part hangs in the air.".to_string());
+        if ui.button("Switch supports off").clicked() {
+            s.supports = false;
+        }
+    }
+    let foot = size[0].min(size[1]);
+    if foot > 0.0 && size[2] > foot * 4.0 && s.own && s.brim <= 0.0 && !s.raft {
+        warn(ui, format!("This part is {:.0} mm high on a foot of {:.0} mm: it may come loose from the bed before it is done.", size[2], foot));
+        if ui.button("Add a brim of 5 mm").on_hover_text("A flat rim round the foot of the part that holds it down. It peels off afterwards.").clicked() {
+            s.brim = 5.0;
+        }
+    }
+    if s.own && s.vase && s.supports {
+        warn(ui, "A vase is one wall going up without a stop: supports cannot be printed with it.".to_string());
+        if ui.button("Switch supports off").clicked() {
+            s.supports = false;
+        }
+    }
+    if s.own && s.layer > 0.34 {
+        warn(ui, format!("Layers of {:.2} mm are thick for an ordinary 0.4 mm nozzle: they may not stick to each other.", s.layer));
+        if ui.button("Make them 0.28 mm").clicked() {
+            s.layer = 0.28;
+        }
     }
     action
 }

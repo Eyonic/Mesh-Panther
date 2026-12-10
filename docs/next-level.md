@@ -18,7 +18,7 @@ the person using the program. **Done** marks what is in the program.
 | 5 | A few plain questions instead of settings, and a list of what was changed | high | medium | quick choices **done** |
 | 6 | Outer wall not pushed out by the inner one (precise wall); inner, outer, inner order | high | small | **done** |
 | 7 | Cooling: slow down the inside first, leave the outer wall alone; fan by layer time | high | small |**done** |
-| 8 | Warnings that say the cause and offer the remedy in one click | high | medium | one warning so far |
+| 8 | Warnings that say the cause and offer the remedy in one click | high | medium | five warnings, each with its button **done** |
 | 9 | Walls of changing width in thin places (Arachne), simplified | high | large | thin places only |
 | 10 | Pressure advance that follows flow and acceleration (adaptive) | medium | small | |
 | 11 | Overhang speed blended by how much hangs | medium | small | in steps **done** |
