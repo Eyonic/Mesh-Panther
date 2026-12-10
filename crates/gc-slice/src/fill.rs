@@ -352,6 +352,169 @@ pub fn clipped(lines: Vec<Vec<P>>, shapes: &Shapes) -> Vec<Vec<P>> {
     joined(lines.clip_by(shapes, FillRule::EvenOdd, ClipRule { invert: false, boundary_included: false })).into_iter().filter(|run| run.len() >= 2).collect()
 }
 
+/// The lines where a function of the place is 0, inside the shapes
+/// (found on a grid of `cell` mm: marching squares).
+pub fn level(shapes: &Shapes, cell: f64, f: impl Fn(f64, f64) -> f64) -> Vec<Vec<P>> {
+    if shapes.is_empty() || cell <= 0.0 {
+        return Vec::new();
+    }
+    let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+    for p in shapes.iter().flatten().flatten() {
+        for a in 0..2 {
+            lo[a] = lo[a].min(p[a]);
+            hi[a] = hi[a].max(p[a]);
+        }
+    }
+    // (Never more than a few million places to look at.)
+    let cell = cell.max(0.1).max(((hi[0] - lo[0]) * (hi[1] - lo[1]) / 4.0e6).sqrt());
+    let first = [(lo[0] / cell).floor() as i64 - 1, (lo[1] / cell).floor() as i64 - 1];
+    let (nx, ny) = (((hi[0] / cell).ceil() as i64 + 1 - first[0]) as usize, ((hi[1] / cell).ceil() as i64 + 1 - first[1]) as usize);
+    let place = |ix: usize, iy: usize| -> P { [(first[0] + ix as i64) as f64 * cell, (first[1] + iy as i64) as f64 * cell] };
+    let value: Vec<f64> = (0..=ny).flat_map(|iy| (0..=nx).map(move |ix| (ix, iy))).map(|(ix, iy)| { let p = place(ix, iy); f(p[0], p[1]) }).collect();
+    let at = |ix: usize, iy: usize| value[iy * (nx + 1) + ix];
+    // Where the function is 0 between two neighbours on the grid (always
+    // worked out from the same end, so two squares agree to the last bit).
+    let between = |a: (usize, usize), b: (usize, usize)| -> P {
+        let (va, vb) = (at(a.0, a.1), at(b.0, b.1));
+        let t = if (va - vb).abs() < 1e-300 { 0.5 } else { (va / (va - vb)).clamp(0.0, 1.0) };
+        let (p, q) = (place(a.0, a.1), place(b.0, b.1));
+        [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]
+    };
+    let mut pieces: Vec<Vec<P>> = Vec::new();
+    for iy in 0..ny {
+        for ix in 0..nx {
+            let on = [at(ix, iy) > 0.0, at(ix + 1, iy) > 0.0, at(ix + 1, iy + 1) > 0.0, at(ix, iy + 1) > 0.0];
+            let case = on.iter().enumerate().map(|(k, on)| (*on as usize) << k).sum::<usize>();
+            if case == 0 || case == 15 {
+                continue;
+            }
+            // (The sides of the square: bottom, right, top, left.)
+            let (b, r, t, l) = (between((ix, iy), (ix + 1, iy)), between((ix + 1, iy), (ix + 1, iy + 1)), between((ix, iy + 1), (ix + 1, iy + 1)), between((ix, iy), (ix, iy + 1)));
+            let middle = at(ix, iy) + at(ix + 1, iy) + at(ix + 1, iy + 1) + at(ix, iy + 1) > 0.0;
+            // (Each piece with the side above 0 on its left, so pieces
+            // end where the next begins.)
+            let found: &[(P, P)] = &match case {
+                1 => vec![(b, l)],
+                2 => vec![(r, b)],
+                3 => vec![(r, l)],
+                4 => vec![(t, r)],
+                6 => vec![(t, b)],
+                7 => vec![(t, l)],
+                8 => vec![(l, t)],
+                9 => vec![(b, t)],
+                11 => vec![(r, t)],
+                12 => vec![(l, r)],
+                13 => vec![(b, r)],
+                14 => vec![(l, b)],
+                5 if middle => vec![(b, r), (t, l)],
+                5 => vec![(b, l), (t, r)],
+                _ if middle => vec![(l, b), (r, t)],
+                _ => vec![(r, b), (l, t)],
+            };
+            for (from, to) in found {
+                if (from[0] - to[0]).abs() + (from[1] - to[1]).abs() > 1e-9 {
+                    pieces.push(vec![*from, *to]);
+                }
+            }
+        }
+    }
+    // (Straight on over points in line: fewer, longer moves.)
+    let runs: Vec<Vec<P>> = joined(pieces)
+        .into_iter()
+        .map(|run| {
+            let mut out: Vec<P> = Vec::with_capacity(run.len());
+            for (n, p) in run.iter().enumerate() {
+                if let (true, Some(next)) = (out.len() >= 2, run.get(n + 1)) {
+                    let before = out[out.len() - 1];
+                    let (u, v) = ([p[0] - before[0], p[1] - before[1]], [next[0] - p[0], next[1] - p[1]]);
+                    if (u[0] * v[1] - u[1] * v[0]).abs() < 1e-3 * (u[0].hypot(u[1]) * v[0].hypot(v[1])).max(1e-12) && u[0] * v[0] + u[1] * v[1] > 0.0 && out.len() % 12 != 0 {
+                        continue;
+                    }
+                }
+                out.push(*p);
+            }
+            out
+        })
+        .collect();
+    clipped(runs, shapes)
+}
+
+/// One line that winds through the room like a maze, with `room` mm
+/// between its runs (a Hilbert curve). It is laid out from the middle of
+/// the bed, so it is the same in every layer.
+pub fn maze(shapes: &Shapes, room: f64, centre: P) -> Vec<Vec<P>> {
+    if shapes.is_empty() || room <= 0.0 {
+        return Vec::new();
+    }
+    let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+    for p in shapes.iter().flatten().flatten() {
+        for a in 0..2 {
+            lo[a] = lo[a].min(p[a]);
+            hi[a] = hi[a].max(p[a]);
+        }
+    }
+    struct Walk {
+        lo: P,
+        hi: P,
+        runs: Vec<Vec<P>>,
+        run: Vec<P>,
+    }
+    impl Walk {
+        fn go(&mut self, at: P, x: P, y: P, depth: u32) {
+            // (A quarter that lies wholly outside is skipped: the line
+            // stops there and begins again where it comes back in.)
+            let corners = [at, [at[0] + x[0], at[1] + x[1]], [at[0] + y[0], at[1] + y[1]], [at[0] + x[0] + y[0], at[1] + x[1] + y[1]]];
+            let outside = (0..2).any(|a| corners.iter().all(|c| c[a] < self.lo[a]) || corners.iter().all(|c| c[a] > self.hi[a]));
+            if outside {
+                if self.run.len() >= 2 {
+                    self.runs.push(std::mem::take(&mut self.run));
+                }
+                self.run.clear();
+                return;
+            }
+            if depth == 0 {
+                self.run.push([at[0] + (x[0] + y[0]) / 2.0, at[1] + (x[1] + y[1]) / 2.0]);
+                return;
+            }
+            let (hx, hy) = ([x[0] / 2.0, x[1] / 2.0], [y[0] / 2.0, y[1] / 2.0]);
+            self.go(at, hy, hx, depth - 1);
+            self.go([at[0] + hx[0], at[1] + hx[1]], hx, hy, depth - 1);
+            self.go([at[0] + hx[0] + hy[0], at[1] + hx[1] + hy[1]], hx, hy, depth - 1);
+            self.go([at[0] + hx[0] + y[0], at[1] + hx[1] + y[1]], [-hy[0], -hy[1]], [-hx[0], -hx[1]], depth - 1);
+        }
+    }
+    // (A square big enough for any bed, of squares `room` mm wide.)
+    let depth = ((700.0 / room).log2().ceil() as u32).clamp(1, 16);
+    let size = room * (1u64 << depth) as f64;
+    let mut walk = Walk { lo: [lo[0] - room, lo[1] - room], hi: [hi[0] + room, hi[1] + room], runs: Vec::new(), run: Vec::new() };
+    walk.go([centre[0] - size / 2.0, centre[1] - size / 2.0], [size, 0.0], [0.0, size], depth);
+    if walk.run.len() >= 2 {
+        let last = std::mem::take(&mut walk.run);
+        walk.runs.push(last);
+    }
+    clipped(walk.runs, shapes)
+}
+
+/// One line from the middle of the bed outward in eight-pointed stars,
+/// `room` mm between its turns. (After the octagram spiral of
+/// PrusaSlicer and OrcaSlicer, AGPL-3.0.)
+pub fn star_spiral(shapes: &Shapes, room: f64, centre: P) -> Vec<Vec<P>> {
+    if shapes.is_empty() || room <= 0.0 {
+        return Vec::new();
+    }
+    let far = shapes.iter().flatten().flatten().map(|p| (p[0] - centre[0]).hypot(p[1] - centre[1])).fold(0.0, f64::max);
+    let most = far / room * std::f64::consts::SQRT_2 + 1.5;
+    let step = std::f64::consts::SQRT_2;
+    let (mut r, mut line) = (0.0, vec![[0.0, 0.0]]);
+    while r < most && line.len() < 400_000 {
+        r += step;
+        let rx = r / std::f64::consts::SQRT_2;
+        let r2 = r + rx;
+        line.extend([[r, 0.0], [r2, rx], [rx, rx], [rx, r2], [0.0, r], [-rx, r2], [-rx, rx], [-r2, rx], [-r, 0.0], [-r2, -rx], [-rx, -rx], [-rx, -r2], [0.0, -r], [rx, -r2], [rx, -rx], [r2 + step, -rx]]);
+    }
+    clipped(vec![line.into_iter().map(|p| [centre[0] + p[0] * room, centre[1] + p[1] * room]).collect()], shapes)
+}
+
 /// Pieces of line that end where another begins, made into one.
 fn joined(pieces: Vec<Vec<P>>) -> Vec<Vec<P>> {
     use std::collections::HashMap;

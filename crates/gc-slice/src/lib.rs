@@ -11,6 +11,7 @@ pub mod arachne;
 mod fill;
 mod gcode;
 mod layers;
+pub mod noise;
 mod picture;
 mod side;
 pub mod template;
@@ -305,6 +306,17 @@ pub struct Settings {
     /// layer lines and gives grip. Holes stay smooth, so things still fit.
     pub fuzzy: f64,
     pub fuzzy_step: f64,
+    /// What kind of roughness: loose specks, or bumps that flow on from
+    /// place to place and from layer to layer, `fuzzy_scale` mm big, with
+    /// `fuzzy_octaves` layers of finer detail, each `fuzzy_keep` times as
+    /// strong as the one before.
+    pub fuzzy_noise: noise::Noise,
+    pub fuzzy_scale: f64,
+    pub fuzzy_octaves: u8,
+    pub fuzzy_keep: f64,
+    /// Rough on the inner walls too, and on the first layer too.
+    pub fuzzy_walls: bool,
+    pub fuzzy_first: bool,
     /// More or less plastic than worked out (1 = as worked out).
     pub flow: f64,
     /// A small picture of the part in the file, for the screen of the
@@ -638,6 +650,12 @@ impl Default for Settings {
             slowest: 10.0,
             fuzzy: 0.0,
             fuzzy_step: 0.8,
+            fuzzy_noise: noise::Noise::Random,
+            fuzzy_scale: 1.0,
+            fuzzy_octaves: 4,
+            fuzzy_keep: 0.5,
+            fuzzy_walls: false,
+            fuzzy_first: false,
             flow: 1.0,
             picture: false,
             progress: false,
@@ -906,6 +924,18 @@ pub enum Pattern {
     /// Two ways in every layer, both leaning as they rise: a lattice of
     /// slanted walls, strong upward too.
     Lattice,
+    /// One line that winds through the room like a maze, the same in
+    /// every layer (a Hilbert curve): no crossings, bends every way.
+    Maze,
+    /// One line from the middle of the bed outward in eight-pointed
+    /// stars: for show, under a see-through top say.
+    StarSpiral,
+    /// Waves that turn as they rise, like the gyroid, with straighter
+    /// runs: strong every way (Schwarz's diamond surface).
+    Diamond,
+    /// Waves with more twists than the gyroid: stiff every way, and
+    /// they damp shaking well (Fischer and Koch's S surface).
+    Twisted,
 }
 
 /// What a line is part of.

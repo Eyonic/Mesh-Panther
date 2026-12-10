@@ -1040,9 +1040,9 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                                 })
                                 .collect()
                         };
-                        let all_rough = s.fuzzy > 0.0 && k == 0 && i > 0 && line.closed && (!hole || s.fuzzy_holes);
+                        let all_rough = s.fuzzy > 0.0 && (k == 0 || s.fuzzy_walls) && (i > 0 || s.fuzzy_first) && line.closed && (!hole || s.fuzzy_holes);
                         if all_rough || !rough_here.is_empty() {
-                            let points = if all_rough { rough(&line.points, s.fuzzy, s.fuzzy_step, i as u64, &[]) } else { rough(&line.points, 0.3, s.fuzzy_step, i as u64, &rough_here) };
+                            let points = if all_rough { rough(&line.points, s.fuzzy, i as u64, &[], heights[i].0, s) } else { rough(&line.points, 0.3, i as u64, &rough_here, heights[i].0, s) };
                             if points.len() >= 3 {
                                 let slow = hanging(&points, true, k);
                                 mine.push(Path { kind, points, closed: true, slow, width: if (mean - w).abs() > 0.004 { mean } else { 0.0 }, lift: Vec::new(), more: Vec::new() });
@@ -1108,10 +1108,10 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                             })
                             .collect()
                     };
-                    let contour = if s.fuzzy > 0.0 && k == 0 && i > 0 && (!hole || s.fuzzy_holes) {
-                        rough(&contour, s.fuzzy, s.fuzzy_step, i as u64, &[])
+                    let contour = if s.fuzzy > 0.0 && (k == 0 || s.fuzzy_walls) && (i > 0 || s.fuzzy_first) && (!hole || s.fuzzy_holes) {
+                        rough(&contour, s.fuzzy, i as u64, &[], heights[i].0, s)
                     } else if !rough_here.is_empty() {
-                        rough(&contour, 0.3, s.fuzzy_step, i as u64, &rough_here)
+                        rough(&contour, 0.3, i as u64, &rough_here, heights[i].0, s)
                     } else {
                         contour
                     };
@@ -1435,6 +1435,25 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                         fill::chained(open, pieces, room * 3.0 * 1.5)
                     }
                     Pattern::Gyroid => fill::gyroid(open, room, heights[i].0),
+                    // (Each a little closer than worked out, for what is lost at the
+                    // walls: as much plastic as straight lines take.)
+                    Pattern::Maze => fill::maze(open, room * 0.9, s.centre),
+                    Pattern::StarSpiral => fill::star_spiral(open, room * 0.94, s.centre),
+                    Pattern::Diamond => {
+                        // sin x sin y sin z - cos x cos y cos z = 0
+                        let k = std::f64::consts::TAU / (room * 2.8);
+                        let (sz, cz) = (heights[i].0 * k).sin_cos();
+                        fill::level(open, room * 2.8 / 20.0, |x, y| (x * k).sin() * (y * k).sin() * sz - (x * k).cos() * (y * k).cos() * cz)
+                    }
+                    Pattern::Twisted => {
+                        // cos 2x sin y cos z + cos 2y sin z cos x + cos 2z sin x cos y = 0
+                        let k = std::f64::consts::TAU / (room * 4.02);
+                        let (sz, cz, c2z) = ((heights[i].0 * k).sin(), (heights[i].0 * k).cos(), (2.0 * heights[i].0 * k).cos());
+                        fill::level(open, room * 4.02 / 28.0, |x, y| {
+                            let (x, y) = (x * k, y * k);
+                            (2.0 * x).cos() * y.sin() * cz + (2.0 * y).cos() * sz * x.cos() + c2z * x.sin() * y.cos()
+                        })
+                    }
                     Pattern::Honeycomb => fill::honeycomb(open, room, sp),
                     Pattern::Aligned => fill::lines(open, room, std::f64::consts::FRAC_PI_4),
                     Pattern::CrossHatch => {
@@ -1485,7 +1504,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             // (Waves and honeycomb do not lie over themselves at half as
             // many: those stay as they are.)
             let zones: Vec<(Shapes, f64)> = match under_roof.get(i) {
-                Some((dense, half)) if !matches!(s.pattern, Pattern::Gyroid | Pattern::Honeycomb | Pattern::Concentric | Pattern::Spiral) => {
+                Some((dense, half)) if !matches!(s.pattern, Pattern::Gyroid | Pattern::Honeycomb | Pattern::Concentric | Pattern::Spiral | Pattern::Maze | Pattern::StarSpiral | Pattern::Diamond | Pattern::Twisted) => {
                     let (mut dense, mut half) = (both(&open, dense), both(&open, half));
                     if s.infill_adaptive {
                         // (And a band along the walls: all of it close to
@@ -1685,7 +1704,8 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
 /// A closed line made rough: a point every `step` mm or so, each moved
 /// in or out by up to half of `by` mm. The same every time for the same
 /// layer.
-fn rough(contour: &[P], by: f64, step: f64, seed: u64, only: &[(P, f64)]) -> Vec<P> {
+fn rough(contour: &[P], by: f64, seed: u64, only: &[(P, f64)], z: f64, s: &Settings) -> Vec<P> {
+    let step = s.fuzzy_step;
     let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xD1B5_4A32_D192_ED03 ^ contour.len() as u64;
     let mut chance = move || {
         state ^= state << 13;
@@ -1706,6 +1726,11 @@ fn rough(contour: &[P], by: f64, step: f64, seed: u64, only: &[(P, f64)]) -> Vec
         while next < long {
             let off = (chance() - 0.5) * by;
             let on = [p[0] + (q[0] - p[0]) * next / long, p[1] + (q[1] - p[1]) * next / long];
+            // (Bumps that hang together: read from where the point is.)
+            let off = match s.fuzzy_noise {
+                crate::noise::Noise::Random => off,
+                kind => crate::noise::at(kind, [on[0], on[1], z], s.fuzzy_scale, s.fuzzy_octaves, s.fuzzy_keep) * by / 2.0,
+            };
             // (Only in the painted places, when there are such; the
             // corners of the smooth rest are kept.)
             let off = if only.is_empty() || only.iter().any(|(mid, reach)| dist(on, *mid) <= *reach) { off } else { 0.0 };

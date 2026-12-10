@@ -3096,3 +3096,74 @@ fn a_pad_painted_down_to_the_bed_is_printed_on_the_bed_there() {
     assert!(printed(&padded.split(";LAYER_CHANGE").skip(2).collect::<String>(), "Skirt/Brim").is_empty());
     assert!((printed_plastic(layer_of(&padded, 1)) - printed_plastic(layer_of(&plain, 1))).abs() < 1e-9);
 }
+
+#[test]
+fn a_rough_skin_can_be_of_bumps_that_flow_on_from_layer_to_layer() {
+    use gc_slice::noise::Noise;
+    let part = block([0.0; 3], [30.0, 30.0, 6.0]);
+    let base = Settings { skirt: false, fuzzy: 0.4, fuzzy_step: 0.5, ..Settings::default() };
+    // How far out the outer wall is along one side (y = -15), read every
+    // half mm, on a layer.
+    let side = |text: &str, layer: usize| -> Vec<f64> {
+        let lines = printed(layer_of(text, layer), "External perimeter");
+        (0..40)
+            .map(|k| {
+                let x = base.centre[0] - 10.0 + k as f64 * 0.5;
+                lines
+                    .iter()
+                    .filter(|(a, b)| (a[0] - x) * (b[0] - x) <= 0.0 && (a[0] - b[0]).abs() > 1e-9 && a[1].max(b[1]) < base.centre[1] - 10.0)
+                    .map(|(a, b)| a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0]))
+                    .fold(f64::MAX, f64::min)
+            })
+            .collect()
+    };
+    // How alike two layers are: the mean difference between them.
+    let apart = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| (a - b).abs()).sum::<f64>() / a.len() as f64;
+    let spread = |a: &[f64]| a.iter().cloned().fold(f64::MIN, f64::max) - a.iter().cloned().fold(f64::MAX, f64::min);
+    let loose = slice(&part, &base).unwrap().gcode;
+    let (l10, l11) = (side(&loose, 10), side(&loose, 11));
+    assert!(spread(&l10) > 0.15 && spread(&l10) < 0.45, "{}", spread(&l10));
+    for kind in [Noise::Waves, Noise::Bumps, Noise::Ridges, Noise::Cells] {
+        let text = slice(&part, &Settings { fuzzy_noise: kind, fuzzy_scale: 3.0, ..base.clone() }).unwrap().gcode;
+        let (a, b) = (side(&text, 10), side(&text, 11));
+        // It is rough, within the same bounds, and one layer looks much
+        // like the next, where loose specks do not.
+        assert!(spread(&a) > 0.08 && spread(&a) < 0.45, "{kind:?} {}", spread(&a));
+        assert!(apart(&a, &b) < apart(&l10, &l11) * 0.5, "{kind:?} {} against {}", apart(&a, &b), apart(&l10, &l11));
+        // The first layer and the inner walls stay smooth.
+        assert!(spread(&side(&text, 0)) < 0.01);
+    }
+    // On the inner walls and the first layer too, when asked.
+    let wobble = |text: &str, layer: usize, kind: &str| printed(layer_of(text, layer), kind).len();
+    let all = slice(&part, &Settings { fuzzy_walls: true, fuzzy_first: true, ..base.clone() }).unwrap().gcode;
+    assert!(wobble(&all, 10, "Perimeter") > wobble(&loose, 10, "Perimeter") * 5, "{} {}", wobble(&all, 10, "Perimeter"), wobble(&loose, 10, "Perimeter"));
+    assert!(wobble(&all, 0, "External perimeter") > wobble(&loose, 0, "External perimeter") * 5);
+}
+
+#[test]
+fn four_more_infill_shapes_take_the_plastic_asked_for() {
+    let part = block([0.0; 3], [60.0, 60.0, 8.0]);
+    let base = Settings { skirt: false, infill: 20.0, ..Settings::default() };
+    let infill = |pattern: Pattern, layer: usize| -> Vec<([f64; 2], [f64; 2])> {
+        let text = slice(&part, &Settings { pattern, ..base.clone() }).unwrap().gcode;
+        printed(layer_of(&text, layer), "Internal infill")
+    };
+    let long = |lines: &[([f64; 2], [f64; 2])]| lines.iter().map(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1])).sum::<f64>();
+    let usual = (long(&infill(Pattern::Lines, 20)) + long(&infill(Pattern::Lines, 21))) / 2.0;
+    let mut found = Vec::new();
+    for pattern in [Pattern::Maze, Pattern::StarSpiral, Pattern::Diamond, Pattern::Twisted] {
+        let layers: Vec<Vec<([f64; 2], [f64; 2])>> = (16..26).map(|n| infill(pattern, n)).collect();
+        let mean = layers.iter().map(|l| long(l)).sum::<f64>() / layers.len() as f64;
+        found.push((pattern, mean / usual));
+        // All of it inside the walls.
+        for (a, b) in layers.iter().flatten() {
+            for p in [a, b] {
+                assert!((p[0] - base.centre[0]).abs() < 29.0 && (p[1] - base.centre[1]).abs() < 29.0, "{pattern:?} {p:?}");
+            }
+        }
+        // The flat ones lie the same in every layer; the waves move on.
+        let same = (long(&layers[0]) - long(&layers[1])).abs() < 1e-6 && layers[0].len() == layers[1].len();
+        assert_eq!(same, matches!(pattern, Pattern::Maze | Pattern::StarSpiral), "{pattern:?}");
+    }
+    assert!(found.iter().all(|(_, part)| (part - 1.0).abs() < 0.04), "{found:?}");
+}

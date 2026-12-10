@@ -42,6 +42,9 @@ pub struct SliceSettings {
     pub scarf: bool,
     /// Its own slicer gives the outside a rough skin.
     pub fuzzy: bool,
+    /// What kind of roughness: 0 loose specks, 1 flowing waves, 2 bumps,
+    /// 3 ridges, 4 patches.
+    pub fuzzy_kind: u8,
     /// Its own slicer makes holes this many mm wider all round.
     pub hole_grow: f32,
     /// Its own slicer prints this many of the part side by side.
@@ -209,6 +212,7 @@ impl Default for SliceSettings {
             vault: false,
             scarf: false,
             fuzzy: false,
+            fuzzy_kind: 0,
             hole_grow: 0.0,
             copies: 1,
             size: 100.0,
@@ -421,6 +425,10 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
             Some("archimedeanchords") => 9,
             Some("crosshatch") => 10,
             Some("2dlattice") => 11,
+            Some("hilbertcurve") => 12,
+            Some("octagramspiral") => 13,
+            Some("tpmsd") | Some("tpms-d") => 14,
+            Some("tpmsfk") | Some("tpms-fk") => 15,
             Some("cubic") | Some("adaptivecubic") | Some("supportcubic") => 4,
             Some("gyroid") => 3,
             Some("honeycomb") | Some("3dhoneycomb") => 5,
@@ -436,7 +444,14 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         under_roofs: profile_value(ini, "fill_pattern") == Some("supportcubic"),
         vault: profile_value(ini, "fill_pattern") == Some("lightning"),
         scarf: false,
-        fuzzy: matches!(profile_value(ini, "fuzzy_skin"), Some("external") | Some("all")),
+        fuzzy: matches!(profile_value(ini, "fuzzy_skin"), Some("external") | Some("all") | Some("allwalls")),
+        fuzzy_kind: match profile_value(ini, "fuzzy_skin_noise_type") {
+            Some("perlin") => 1,
+            Some("billow") => 2,
+            Some("ridgedmulti") => 3,
+            Some("voronoi") => 4,
+            _ => 0,
+        },
         hole_grow: tuned("hole_grow").clamp(0.0, 1.0) as f32,
         copies: 1,
         size: 100.0,
@@ -767,7 +782,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         infill: Some(painted.infill.clamp(0.0, 100.0) as f64),
         pattern: match painted.pattern {
             0 => None,
-            n => Some([gc_slice::Pattern::Lines, gc_slice::Pattern::Grid, gc_slice::Pattern::Triangles, gc_slice::Pattern::Gyroid, gc_slice::Pattern::Cubic, gc_slice::Pattern::Honeycomb, gc_slice::Pattern::Concentric, gc_slice::Pattern::Stars, gc_slice::Pattern::Aligned, gc_slice::Pattern::Spiral, gc_slice::Pattern::CrossHatch, gc_slice::Pattern::Lattice][(n as usize - 1).min(11)]),
+            n => Some([gc_slice::Pattern::Lines, gc_slice::Pattern::Grid, gc_slice::Pattern::Triangles, gc_slice::Pattern::Gyroid, gc_slice::Pattern::Cubic, gc_slice::Pattern::Honeycomb, gc_slice::Pattern::Concentric, gc_slice::Pattern::Stars, gc_slice::Pattern::Aligned, gc_slice::Pattern::Spiral, gc_slice::Pattern::CrossHatch, gc_slice::Pattern::Lattice, gc_slice::Pattern::Maze, gc_slice::Pattern::StarSpiral, gc_slice::Pattern::Diamond, gc_slice::Pattern::Twisted][(n as usize - 1).min(15)]),
         },
         walls: (painted.walls > 0).then_some(painted.walls as usize),
         ..gc_slice::Spot::default()
@@ -936,8 +951,8 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         adaptive: s.fine,
         solid_below: number("solid_infill_below_area", base.solid_below).clamp(0.0, 1000.0),
         layer_seconds: number("slowdown_below_layer_time", base.layer_seconds).clamp(0.0, 60.0),
-        pattern: [gc_slice::Pattern::Lines, gc_slice::Pattern::Grid, gc_slice::Pattern::Triangles, gc_slice::Pattern::Gyroid, gc_slice::Pattern::Cubic, gc_slice::Pattern::Honeycomb, gc_slice::Pattern::Concentric, gc_slice::Pattern::Stars, gc_slice::Pattern::Aligned, gc_slice::Pattern::Spiral, gc_slice::Pattern::CrossHatch, gc_slice::Pattern::Lattice]
-            [(s.pattern as usize).min(7)],
+        pattern: [gc_slice::Pattern::Lines, gc_slice::Pattern::Grid, gc_slice::Pattern::Triangles, gc_slice::Pattern::Gyroid, gc_slice::Pattern::Cubic, gc_slice::Pattern::Honeycomb, gc_slice::Pattern::Concentric, gc_slice::Pattern::Stars, gc_slice::Pattern::Aligned, gc_slice::Pattern::Spiral, gc_slice::Pattern::CrossHatch, gc_slice::Pattern::Lattice, gc_slice::Pattern::Maze, gc_slice::Pattern::StarSpiral, gc_slice::Pattern::Diamond, gc_slice::Pattern::Twisted]
+            [(s.pattern as usize).min(15)],
         vase: s.vase,
         avoid_crossing: s.inside_travel,
         support_bed_only: s.support_from_bed,
@@ -955,6 +970,12 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         outer_first: profile_value(&ini, "external_perimeters_first") == Some("1"),
         fuzzy: if s.fuzzy { number("fuzzy_skin_thickness", 0.3).clamp(0.05, 1.0) } else { 0.0 },
         fuzzy_step: number("fuzzy_skin_point_dist", 0.8).clamp(0.2, 5.0),
+        fuzzy_noise: [gc_slice::noise::Noise::Random, gc_slice::noise::Noise::Waves, gc_slice::noise::Noise::Bumps, gc_slice::noise::Noise::Ridges, gc_slice::noise::Noise::Cells][s.fuzzy_kind.min(4) as usize],
+        fuzzy_scale: number("fuzzy_skin_scale", 1.0).clamp(0.1, 500.0),
+        fuzzy_octaves: number("fuzzy_skin_octaves", 4.0).clamp(1.0, 8.0) as u8,
+        fuzzy_keep: number("fuzzy_skin_persistence", 0.5).clamp(0.01, 1.0),
+        fuzzy_walls: profile_value(&ini, "fuzzy_skin") == Some("allwalls"),
+        fuzzy_first: number("fuzzy_skin_first_layer", 0.0) > 0.5,
         wipe: profile_value(&ini, "wipe") == Some("1") && profile_value(&ini, "use_firmware_retraction") != Some("1"),
         firmware_retract: profile_value(&ini, "use_firmware_retraction") == Some("1"),
         overhang_reverse: number("overhang_reverse", 0.0) > 0.5,
@@ -1125,7 +1146,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         seam_gap: number("seam_gap", 0.0).clamp(0.0, 1.0),
         top_rings: profile_value(&ini, "top_fill_pattern") == Some("concentric"),
         bottom_rings: s.bottom_rings || profile_value(&ini, "bottom_fill_pattern") == Some("concentric"),
-        fuzzy_holes: profile_value(&ini, "fuzzy_skin") == Some("all"),
+        fuzzy_holes: matches!(profile_value(&ini, "fuzzy_skin"), Some("all") | Some("allwalls")),
         raft_gap: number("raft_contact_distance", 0.1).clamp(0.0, 0.5),
         brim_gap: number("brim_separation", 0.0).clamp(0.0, 2.0),
         brim_where: match profile_value(&ini, "brim_type").map(str::trim) {
@@ -1290,6 +1311,10 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "spiral" => s.pattern = 9,
             "cross-hatch" => s.pattern = 10,
             "lattice" => s.pattern = 11,
+            "maze" => s.pattern = 12,
+            "star-spiral" => s.pattern = 13,
+            "diamond" => s.pattern = 14,
+            "twisted" => s.pattern = 15,
             "vase" => s.vase = true,
             "ears" => s.ears = true,
             "polyholes" => s.polyholes = true,
@@ -1337,6 +1362,10 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "adaptive" => s.adaptive = true,
             "slanted-seam" => s.scarf = true,
             "rough" => s.fuzzy = true,
+            "rough-waves" => (s.fuzzy, s.fuzzy_kind) = (true, 1),
+            "rough-bumps" => (s.fuzzy, s.fuzzy_kind) = (true, 2),
+            "rough-ridges" => (s.fuzzy, s.fuzzy_kind) = (true, 3),
+            "rough-patches" => (s.fuzzy, s.fuzzy_kind) = (true, 4),
             "mirror" => s.mirror = true,
             zone if zone.starts_with("zone=") => {
                 // zone=FILE.stl:INFILL[:WALLS]
@@ -1386,7 +1415,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             }
             other => match other.strip_suffix('%').and_then(|n| n.parse::<f32>().ok()) {
                 Some(infill) => s.infill = infill.clamp(0.0, 100.0),
-                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, stars, aligned, spiral, cross-hatch, lattice, vase, ears, polyholes, exact-height, hole-skin, one-top-wall, seam-back, seam-front, seam-left, seam-right, seam-nearest, seam-scattered, sandwich, inside-travel, light-inside, roof-only, adaptive, slanted-seam, rough, three-ways, four-ways, mirror, on-front, on-back, on-left, on-right, upside-down, on-flat1 (its biggest flat side; up to on-flat6), size150 (percent), turn90 (degrees), below20 or above20 (only the piece under or over that height in mm), pins (holes for pins in the cut), quick, good-looking or strong (a set of settings for what matters most; give it first), also=OTHER.stl (another part on the same bed), zone=OTHER.stl:40 (that much infill where that solid runs through the part; :40:5 for walls too), take-away=OTHER.stl (that solid is taken out of the part), one-by-one (the parts one after the other), walls3, top5, bottom4 (so many walls and closed layers), brim5 (a brim so many mm wide), speed80 (percent of the usual speeds), supports-from-bed, supports-under30 (supports under what lies flatter than so many degrees), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
+                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, stars, aligned, spiral, cross-hatch, lattice, vase, ears, polyholes, exact-height, hole-skin, one-top-wall, seam-back, seam-front, seam-left, seam-right, seam-nearest, seam-scattered, sandwich, inside-travel, light-inside, roof-only, adaptive, slanted-seam, rough, rough-waves, rough-bumps, rough-ridges, rough-patches, three-ways, four-ways, mirror, on-front, on-back, on-left, on-right, upside-down, on-flat1 (its biggest flat side; up to on-flat6), size150 (percent), turn90 (degrees), below20 or above20 (only the piece under or over that height in mm), pins (holes for pins in the cut), quick, good-looking or strong (a set of settings for what matters most; give it first), also=OTHER.stl (another part on the same bed), zone=OTHER.stl:40 (that much infill where that solid runs through the part; :40:5 for walls too), take-away=OTHER.stl (that solid is taken out of the part), one-by-one (the parts one after the other), walls3, top5, bottom4 (so many walls and closed layers), brim5 (a brim so many mm wide), speed80 (percent of the usual speeds), supports-from-bed, supports-under30 (supports under what lies flatter than so many degrees), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
             },
         }
     }
@@ -1478,7 +1507,7 @@ impl Patch {
             painting: false,
             brush: how[0].clamp(1.0, 50.0),
             infill: how[1].clamp(0.0, 100.0),
-            pattern: (how[2] as u8).min(7),
+            pattern: (how[2] as u8).min(16),
             walls: (how[3] as u8).min(12),
         })
     }
@@ -2119,10 +2148,10 @@ pub fn settings_ui(
             ui.checkbox(&mut s.infill_combine, "Infill every other layer, twice as thick").on_hover_text(
                 "With thin layers (0.16 mm or less on a 0.4 mm nozzle) and squares or triangles as infill shape, the infill is laid only every other layer, with the plastic of two. As strong, and quicker. Thicker layers are left as they are. (Infill combination.)",
             );
-            const NAMES: [&str; 12] = ["Lines", "Squares", "Triangles", "Gyroid waves", "Cubes", "Honeycomb", "Rings", "Stars", "Lines all one way", "Spiral", "Cross hatch", "Lattice"];
+            const NAMES: [&str; 16] = ["Lines", "Squares", "Triangles", "Gyroid waves", "Cubes", "Honeycomb", "Rings", "Stars", "Lines all one way", "Spiral", "Cross hatch", "Lattice", "Maze", "Star spiral", "Diamond waves", "Twisted waves"];
             ui.horizontal(|ui| {
                 ui.label("Infill shape");
-                egui::ComboBox::from_id_salt("own-infill-shape").selected_text(NAMES[(s.pattern as usize).min(7)]).show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt("own-infill-shape").selected_text(NAMES[(s.pattern as usize).min(15)]).show_ui(ui, |ui| {
                     for (n, name) in NAMES.iter().enumerate() {
                         ui.selectable_value(&mut s.pattern, n as u8, *name);
                     }
@@ -2259,9 +2288,25 @@ pub fn settings_ui(
             ui.checkbox(&mut s.sandwich, "Outer wall between the inner ones").on_hover_text(
                 "The walls are printed inner, outer, inner (sandwich): the wall that shows is truer to size and smoother, and still rests on a wall that is already there on overhangs. Needs three walls or more.",
             );
-            ui.checkbox(&mut s.fuzzy, "Rough skin").on_hover_text(
-                "The outside wall wobbles in and out a little (fuzzy skin): it hides the layer lines and gives grip. Holes and the first layer stay smooth, so the part still fits and sticks.",
-            );
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut s.fuzzy, "Rough skin").on_hover_text(
+                    "The outside wall wobbles in and out a little (fuzzy skin): it hides the layer lines and gives grip. Holes and the first layer stay smooth, so the part still fits and sticks.",
+                );
+                if s.fuzzy {
+                    const KINDS: [(&str, &str); 5] = [
+                        ("Loose specks", "Every point a little in or out by chance: a fine, sandy skin."),
+                        ("Flowing waves", "Soft hills that run on from layer to layer: looks like hammered metal or stone."),
+                        ("Bumps", "Round bumps with sharp creases between them."),
+                        ("Ridges", "Sharp ridges with round valleys between them: like bark."),
+                        ("Patches", "Flat patches, each a little in or out: like scales."),
+                    ];
+                    egui::ComboBox::from_id_salt("rough-kind").selected_text(KINDS[s.fuzzy_kind.min(4) as usize].0).show_ui(ui, |ui| {
+                        for (n, (name, hover)) in KINDS.iter().enumerate() {
+                            ui.selectable_value(&mut s.fuzzy_kind, n as u8, *name).on_hover_text(*hover);
+                        }
+                    });
+                }
+            });
             ui.checkbox(&mut s.iron, "Smooth the top").on_hover_text(
                 "The nozzle goes over the top of the part once more with a trickle of plastic (ironing). Takes extra time.",
             );
@@ -2328,8 +2373,8 @@ pub fn settings_ui(
             });
             ui.horizontal(|ui| {
                 ui.label("Infill shape there");
-                const SHAPES: [&str; 13] = ["As everywhere", "Lines", "Squares", "Triangles", "Gyroid waves", "Cubes", "Honeycomb", "Rings", "Stars", "Lines all one way", "Spiral", "Cross hatch", "Lattice"];
-                egui::ComboBox::from_id_salt("patch-shape").selected_text(SHAPES[patch.pattern.min(8) as usize]).show_ui(ui, |ui| {
+                const SHAPES: [&str; 17] = ["As everywhere", "Lines", "Squares", "Triangles", "Gyroid waves", "Cubes", "Honeycomb", "Rings", "Stars", "Lines all one way", "Spiral", "Cross hatch", "Lattice", "Maze", "Star spiral", "Diamond waves", "Twisted waves"];
+                egui::ComboBox::from_id_salt("patch-shape").selected_text(SHAPES[patch.pattern.min(16) as usize]).show_ui(ui, |ui| {
                     for (n, name) in SHAPES.iter().enumerate() {
                         ui.selectable_value(&mut patch.pattern, n as u8, *name);
                     }
