@@ -22,7 +22,7 @@ impl App {
                     let n: Vec<f32> = dab.split(',').filter_map(|v| v.trim().parse().ok()).collect();
                     if n.len() >= 4 {
                         patch.dabs.push(([n[0], n[1], n[2]], n[3]));
-                        patch.kinds.push(n.get(4).map_or(0, |k| (*k as u8).min(3)));
+                        patch.kinds.push(n.get(4).map_or(0, |k| (*k as u8).min(4)));
                     }
                 }
                 patch.painting = !patch.dabs.is_empty();
@@ -66,7 +66,7 @@ impl App {
                     // the skin was there.)
                     if let Some(n) = (0..dabs.len()).rev().filter(|_| near).find(|n| (mid - dabs[*n].0).length_squared() <= dabs[*n].1 * dabs[*n].1) {
                         let shade = colour[2] as f32 / 235.0;
-                        let paint = [[255.0, 135.0, 30.0], [60.0, 210.0, 90.0], [235.0, 60.0, 60.0], [150.0, 110.0, 255.0]][kinds[n].min(3) as usize];
+                        let paint = [[255.0, 135.0, 30.0], [60.0, 210.0, 90.0], [235.0, 60.0, 60.0], [150.0, 110.0, 255.0], [240.0, 215.0, 50.0]][kinds[n].min(4) as usize];
                         colour = [(paint[0] * shade).min(255.0) as u8, (paint[1] * shade).min(255.0) as u8, (paint[2] * shade).min(255.0) as u8, 255];
                     }
                     triangles.push(t.map(|p| p.to_array()));
@@ -128,7 +128,7 @@ impl App {
                 if let Some(at) = response.interact_pointer_pos().and_then(&hit) {
                     let brush = patch.brush.clamp(1.0, 50.0);
                     // (Not one on top of the other: a third of a brush apart.)
-                    let kind = patch.kind.min(3);
+                    let kind = patch.kind.min(4);
                     let kinds: Vec<u8> = (0..patch.dabs.len()).map(|n| patch.kinds.get(n).copied().unwrap_or(0)).collect();
                     if patch.dabs.len() < 4000 && patch.dabs.iter().zip(&kinds).all(|((p, r), k)| *k != kind || (glam::Vec3::from(*p) - at).length() > brush.min(*r) / 3.0) {
                         patch.dabs.push((at.to_array(), brush));

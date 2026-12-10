@@ -1633,3 +1633,24 @@ fn a_spot_can_ask_for_the_seam_and_for_supports_or_none() {
     let (left, right) = support(vec![Spot { at: [27.0, 5.0, 8.0], radius: 9.0, supports: Some(true), ..Spot::default() }], false);
     assert!(left < 1.0 && right > 100.0, "{left} {right}");
 }
+
+#[test]
+fn the_skin_can_be_rough_in_a_spot_only() {
+    use gc_slice::Spot;
+    let part = block([0.0; 3], [30.0, 30.0, 10.0]);
+    let base = Settings { skirt: false, ..Settings::default() };
+    // A spot on the left side (x 0 is 95 on the bed), halfway up.
+    let text = slice(&part, &Settings { spots: vec![Spot { at: [0.0, 15.0, 5.0], radius: 3.5, rough: true, ..Spot::default() }], ..base.clone() }).unwrap().gcode;
+    let plain = slice(&part, &base).unwrap().gcode;
+    let wall = |text: &str, layer: usize| printed(layer_of(text, layer), "External perimeter");
+    // In the spot the wall wobbles by up to 0.15 mm; elsewhere on that
+    // layer it is where it was, and so is all of a layer the spot does not reach.
+    let (now, was) = (wall(&text, 25), wall(&plain, 25));
+    let left = was.iter().flat_map(|(a, b)| [a[0], b[0]]).fold(f64::MAX, f64::min);
+    let off: Vec<f64> = now.iter().flat_map(|(a, b)| [*a, *b]).filter(|p| p[0] < left + 0.3 && (100.0..120.0).contains(&p[1])).map(|p| (p[0] - left).abs()).collect();
+    assert!(off.iter().any(|d| *d > 0.03) && off.iter().all(|d| *d <= 0.151), "{off:?}");
+    let right = was.iter().flat_map(|(a, b)| [a[0], b[0]]).fold(f64::MIN, f64::max);
+    let far: Vec<f64> = now.iter().flat_map(|(a, b)| [*a, *b]).filter(|p| p[0] > right - 0.3 && (100.0..120.0).contains(&p[1])).map(|p| p[0] - right).collect();
+    assert!(far.iter().all(|d| d.abs() < 2e-3), "{far:?}");
+    assert_eq!(wall(&text, 45), wall(&plain, 45));
+}

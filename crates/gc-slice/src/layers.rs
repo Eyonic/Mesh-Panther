@@ -792,7 +792,26 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                 for (hole, contour) in rings.into_iter().flat_map(|shape| shape.into_iter().enumerate().map(|(c, contour)| (c > 0, contour))) {
                     // (A rough skin on the outside that shows, not in holes
                     // and not on the bed.)
-                    let contour = if s.fuzzy > 0.0 && k == 0 && i > 0 && !hole { rough(&contour, s.fuzzy, s.fuzzy_step, i as u64) } else { contour };
+                    // (Rough all over, or only where that was painted.)
+                    let rough_here: Vec<(P, f64)> = if s.fuzzy > 0.0 || k > 0 || i == 0 || hole {
+                        Vec::new()
+                    } else {
+                        s.spots
+                            .iter()
+                            .filter(|spot| spot.rough && (heights[i].0 - (spot.at[2] + shift[2] as f64)).abs() < spot.radius)
+                            .map(|spot| {
+                                let dz = heights[i].0 - (spot.at[2] + shift[2] as f64);
+                                ([spot.at[0] + shift[0] as f64, spot.at[1] + shift[1] as f64], (spot.radius * spot.radius - dz * dz).sqrt())
+                            })
+                            .collect()
+                    };
+                    let contour = if s.fuzzy > 0.0 && k == 0 && i > 0 && !hole {
+                        rough(&contour, s.fuzzy, s.fuzzy_step, i as u64, &[])
+                    } else if !rough_here.is_empty() {
+                        rough(&contour, 0.3, s.fuzzy_step, i as u64, &rough_here)
+                    } else {
+                        contour
+                    };
                     if contour.len() >= 3 {
                         // Where the line hangs out over the layer below, it is
                         // printed slower: by how much of its width has nothing
@@ -1201,7 +1220,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
 /// A closed line made rough: a point every `step` mm or so, each moved
 /// in or out by up to half of `by` mm. The same every time for the same
 /// layer.
-fn rough(contour: &[P], by: f64, step: f64, seed: u64) -> Vec<P> {
+fn rough(contour: &[P], by: f64, step: f64, seed: u64, only: &[(P, f64)]) -> Vec<P> {
     let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xD1B5_4A32_D192_ED03 ^ contour.len() as u64;
     let mut chance = move || {
         state ^= state << 13;
@@ -1221,10 +1240,17 @@ fn rough(contour: &[P], by: f64, step: f64, seed: u64) -> Vec<P> {
         let side = [(q[1] - p[1]) / long, (p[0] - q[0]) / long];
         while next < long {
             let off = (chance() - 0.5) * by;
-            out.push([p[0] + (q[0] - p[0]) * next / long + side[0] * off, p[1] + (q[1] - p[1]) * next / long + side[1] * off]);
+            let on = [p[0] + (q[0] - p[0]) * next / long, p[1] + (q[1] - p[1]) * next / long];
+            // (Only in the painted places, when there are such; the
+            // corners of the smooth rest are kept.)
+            let off = if only.is_empty() || only.iter().any(|(mid, reach)| dist(on, *mid) <= *reach) { off } else { 0.0 };
+            out.push([on[0] + side[0] * off, on[1] + side[1] * off]);
             next += step * (0.75 + 0.5 * chance());
         }
         next -= long;
+        if !only.is_empty() {
+            out.push(q);
+        }
     }
     if out.len() < 3 { contour.to_vec() } else { out }
 }

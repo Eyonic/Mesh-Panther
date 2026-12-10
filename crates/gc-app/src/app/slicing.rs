@@ -591,6 +591,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
             at: [at[0] as f64 + dx, at[1] as f64 + dy, at[2] as f64],
             radius: (r * grown_by) as f64,
             seam: kind == 1,
+            rough: kind == 4,
             supports: match kind {
                 2 => Some(false),
                 3 => Some(true),
@@ -997,7 +998,7 @@ pub struct Patch {
     /// how big.
     pub dabs: Vec<([f32; 3], f32)>,
     /// What each dab is for: 0 stronger, 1 the seam here, 2 no supports
-    /// here, 3 supports here. (A dab without one: stronger.)
+    /// here, 3 supports here, 4 rough skin. (A dab without one: stronger.)
     pub kinds: Vec<u8>,
     /// What the brush paints now.
     pub kind: u8,
@@ -1035,7 +1036,7 @@ impl Patch {
         let line = text.lines().rev().find_map(|l| l.strip_prefix("; gcode-cad-paint: "))?;
         let (how, dabs) = line.split_once('|')?;
         let (dabs, kinds) = dabs.split_once('|').unwrap_or((dabs, ""));
-        let kinds: Vec<u8> = kinds.split_whitespace().filter_map(|v| v.parse().ok()).map(|k: u8| k.min(3)).collect();
+        let kinds: Vec<u8> = kinds.split_whitespace().filter_map(|v| v.parse().ok()).map(|k: u8| k.min(4)).collect();
         let how: Vec<f32> = how.split_whitespace().filter_map(|v| v.parse().ok()).collect();
         let dabs: Vec<([f32; 3], f32)> = dabs
             .split(',')
@@ -1666,6 +1667,7 @@ pub fn settings_ui(
                     ("Seam here", "Green. The walls begin and end where you paint, on every layer the paint reaches: hide the seam in a corner or at the back."),
                     ("No supports", "Red. Nothing is built up under what you paint, also where supports would otherwise come: a thread or a hole that must stay clean."),
                     ("Supports here", "Blue. What you paint is held up, also with supports switched off or where the slope would print by itself."),
+                    ("Rough skin", "Yellow. The outside is printed rough where you paint, for grip on a handle say; the rest stays smooth."),
                 ]
                 .into_iter()
                 .enumerate()

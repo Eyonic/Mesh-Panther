@@ -49,11 +49,13 @@ pub struct Spot {
     /// Supports in there: never (false) or always under what does not
     /// rest on the layer below (true). None: as everywhere.
     pub supports: Option<bool>,
+    /// The skin of the part is rough in there.
+    pub rough: bool,
 }
 
 impl Default for Spot {
     fn default() -> Self {
-        Spot { at: [0.0; 3], radius: 0.0, infill: None, pattern: None, walls: None, seam: false, supports: None }
+        Spot { at: [0.0; 3], radius: 0.0, infill: None, pattern: None, walls: None, seam: false, supports: None, rough: false }
     }
 }
 
