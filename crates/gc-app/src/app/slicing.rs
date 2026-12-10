@@ -63,6 +63,14 @@ pub struct SliceSettings {
     pub cut_upper: bool,
     /// Holes for pins in the cut face, to line the pieces up.
     pub cut_pins: bool,
+    /// Its own slicer puts supports only where they can stand on the bed.
+    pub support_from_bed: bool,
+    /// Its own slicer supports what lies flatter than this many degrees
+    /// (0: as the printer settings say).
+    pub support_flatter: f32,
+    /// Its own slicer leaves bridges up to this many mm unsupported (0: as
+    /// the printer settings say).
+    pub bridge_free: f32,
     /// The ways the fill of its own slicer runs, layer after layer: 0 two
     /// ways across each other, 1 three ways (0, 60, 120 degrees), 2 four
     /// ways (0, 45, 90, 135 degrees).
@@ -114,6 +122,9 @@ impl Default for SliceSettings {
             cut_at: 0.0,
             cut_upper: false,
             cut_pins: false,
+            support_from_bed: false,
+            support_flatter: 0.0,
+            bridge_free: 0.0,
             fill_ways: 0,
             seam: 0,
             one_top_wall: false,
@@ -285,6 +296,9 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         cut_at: 0.0,
         cut_upper: false,
         cut_pins: false,
+        support_from_bed: profile_value(ini, "support_material_buildplate_only") == Some("1"),
+        support_flatter: 0.0,
+        bridge_free: 0.0,
         fill_ways: 0,
         seam: 0,
         one_top_wall: matches!(profile_value(ini, "top_one_perimeter_type"), Some("top") | Some("topmost")),
@@ -519,7 +533,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
             [(s.pattern as usize).min(6)],
         vase: s.vase,
         avoid_crossing: s.inside_travel,
-        support_bed_only: profile_value(&ini, "support_material_buildplate_only") == Some("1"),
+        support_bed_only: s.support_from_bed,
         lift: number("retract_lift", 0.0).clamp(0.0, 5.0),
         set_accel: number("default_acceleration", 0.0) > 0.0,
         bridge_accel: number("bridge_acceleration", 0.0).clamp(0.0, 50000.0),
@@ -595,9 +609,16 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
             (a, b) => a.max(b),
         },
         skirt_min: number("min_skirt_length", 0.0).clamp(0.0, 50.0),
-        bridge_span: if profile_value(&ini, "dont_support_bridges") == Some("1") { 1000.0 } else { base.bridge_span },
-        support_angle: match number("support_material_threshold", 0.0) {
-            angle if angle >= 5.0 => angle.min(85.0),
+        bridge_span: if s.bridge_free > 0.0 {
+            s.bridge_free.clamp(1.0, 1000.0) as f64
+        } else if profile_value(&ini, "dont_support_bridges") == Some("1") {
+            1000.0
+        } else {
+            base.bridge_span
+        },
+        support_angle: match (s.support_flatter as f64, number("support_material_threshold", 0.0)) {
+            (asked, _) if asked >= 5.0 => asked.min(85.0),
+            (_, angle) if angle >= 5.0 => angle.min(85.0),
             _ => base.support_angle,
         },
         support_spacing: number("support_material_spacing", base.support_spacing).clamp(0.2, 10.0),
@@ -711,6 +732,10 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
                 add_to_plate(Path::new(&also[5..]))?;
             }
             "pins" => s.cut_pins = true,
+            "supports-from-bed" => (s.supports, s.support_from_bed) = (true, true),
+            flat if flat.strip_prefix("supports-under").is_some_and(|n| n.parse::<f32>().is_ok_and(|n| (5.0..=85.0).contains(&n))) => {
+                (s.supports, s.support_flatter) = (true, flat[14..].parse().unwrap_or(0.0))
+            }
             cut if cut.strip_prefix("below").is_some_and(|n| n.parse::<f32>().is_ok_and(|n| n > 0.0)) => (s.cut_at, s.cut_upper) = (cut[5..].parse().unwrap_or(0.0), false),
             cut if cut.strip_prefix("above").is_some_and(|n| n.parse::<f32>().is_ok_and(|n| n > 0.0)) => (s.cut_at, s.cut_upper) = (cut[5..].parse().unwrap_or(0.0), true),
             "three-ways" => s.fill_ways = 1,
@@ -729,7 +754,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             }
             other => match other.strip_suffix('%').and_then(|n| n.parse::<f32>().ok()) {
                 Some(infill) => s.infill = infill.clamp(0.0, 100.0),
-                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, vase, ears, polyholes, one-top-wall, seam-back, seam-front, seam-left, seam-right, seam-nearest, seam-scattered, sandwich, inside-travel, light-inside, roof-only, adaptive, slanted-seam, rough, three-ways, four-ways, mirror, on-front, on-back, on-left, on-right, upside-down, on-flat1 (its biggest flat side; up to on-flat6), size150 (percent), turn90 (degrees), below20 or above20 (only the piece under or over that height in mm), pins (holes for pins in the cut), also=OTHER.stl (another part on the same bed), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
+                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, vase, ears, polyholes, one-top-wall, seam-back, seam-front, seam-left, seam-right, seam-nearest, seam-scattered, sandwich, inside-travel, light-inside, roof-only, adaptive, slanted-seam, rough, three-ways, four-ways, mirror, on-front, on-back, on-left, on-right, upside-down, on-flat1 (its biggest flat side; up to on-flat6), size150 (percent), turn90 (degrees), below20 or above20 (only the piece under or over that height in mm), pins (holes for pins in the cut), also=OTHER.stl (another part on the same bed), supports-from-bed, supports-under30 (supports under what lies flatter than so many degrees), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
             },
         }
     }
@@ -1303,12 +1328,29 @@ pub fn settings_ui(
             ui.checkbox(&mut s.raft, "Raft under the part").on_hover_text(
                 "A few throwaway layers under the part, which you break off afterwards. Helps a part with a small or uneven underside to stick to the bed.",
             );
-            if s.supports {
-                ui.checkbox(&mut s.trees, "Supports as trees").on_hover_text(
+        });
+        if s.supports {
+            egui::CollapsingHeader::new("Supports").default_open(shown).show(ui, |ui| {
+                ui.checkbox(&mut s.trees, "As trees").on_hover_text(
                     "A thin plate under what hangs, on trunks that lean together as they go down and keep off the part. Takes less plastic than a block under everything and touches the part in fewer places. New and not yet proven on a real print.",
                 );
-            }
-        });
+                ui.checkbox(&mut s.support_from_bed, "Only standing on the bed").on_hover_text(
+                    "No supports that would stand on the part itself: those leave marks where they stood. What hangs over another piece of the part is then printed without.",
+                );
+                ui.horizontal(|ui| {
+                    ui.label("Under what lies flatter than");
+                    ui.add(egui::DragValue::new(&mut s.support_flatter).speed(1.0).range(0.0..=85.0).suffix("°")).on_hover_text(
+                        "A slope flatter than this, counted from lying level, gets supports. Most printers print 45° without; a lower number gives fewer supports, a higher one more. 0: as your printer settings say.",
+                    );
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Bridges left free up to");
+                    ui.add(egui::DragValue::new(&mut s.bridge_free).speed(1.0).range(0.0..=1000.0).suffix(" mm")).on_hover_text(
+                        "A stretch that rests on the part at both ends is printed as a bridge through the air, without supports, when it is no longer than this. 0: as your printer settings say.",
+                    );
+                });
+            });
+        }
     }
     if overhang > 15.0 && !s.supports {
         ui.colored_label(

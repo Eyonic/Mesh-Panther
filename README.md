@@ -690,6 +690,8 @@ What it does:
   in the same print, laid out in rows, each named for Klipper;
 - "Lying on": any side of the part's box, or one of its own flat
   sides, the biggest first, wherever that faces;
+- supports only where they can stand on the bed, under what lies
+  flatter than an angle you set, and bridges left free up to a length;
 - "Cut at height": only the piece under or over a level cut is printed,
   for a part too tall for the printer; with "Holes for pins" both
   pieces get holes at the same places in the cut, for bits of filament
@@ -766,7 +768,7 @@ What it does not do yet: more than one material. It has not
 been proven on a real print yet, so PrusaSlicer stays the standard.
 
 From a terminal, with your printer profile: `gcode-cad --slice part.stl
-part.gcode [20%] [supports|trees] [raft] [best-side] [smooth] [fine] [lines|squares|triangles|gyroid|cubes|honeycomb|rings] [vase] [ears] [polyholes] [one-top-wall] [seam-back|seam-front|seam-left|seam-right|seam-nearest|seam-scattered] [sandwich] [inside-travel] [light-inside|adaptive|roof-only] [slanted-seam] [rough] [three-ways|four-ways] [x3] [holes+0.1] [size150] [turn90] [mirror] [below20|above20] [pins] [also=OTHER.stl] [on-front|on-back|on-left|on-right|upside-down|on-flat1]`.
+part.gcode [20%] [supports|trees] [supports-from-bed] [supports-under30] [raft] [best-side] [smooth] [fine] [lines|squares|triangles|gyroid|cubes|honeycomb|rings] [vase] [ears] [polyholes] [one-top-wall] [seam-back|seam-front|seam-left|seam-right|seam-nearest|seam-scattered] [sandwich] [inside-travel] [light-inside|adaptive|roof-only] [slanted-seam] [rough] [three-ways|four-ways] [x3] [holes+0.1] [size150] [turn90] [mirror] [below20|above20] [pins] [also=OTHER.stl] [on-front|on-back|on-left|on-right|upside-down|on-flat1]`.
 
 Two tools to judge what it makes, both in `crates/gc-slice/examples`:
 
