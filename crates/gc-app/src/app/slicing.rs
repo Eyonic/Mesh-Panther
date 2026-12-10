@@ -63,6 +63,15 @@ pub struct SliceSettings {
     pub cut_upper: bool,
     /// Holes for pins in the cut face, to line the pieces up.
     pub cut_pins: bool,
+    /// Walls, closed layers on top and underneath, and the width of a
+    /// brim in mm, for its own slicer (-1: as the printer settings say).
+    pub walls: i16,
+    pub top_layers: i16,
+    pub bottom_layers: i16,
+    pub brim: f32,
+    /// How fast its own slicer prints, in percent of the printer
+    /// settings' speeds.
+    pub speed: f32,
     /// Its own slicer puts supports only where they can stand on the bed.
     pub support_from_bed: bool,
     /// Its own slicer supports what lies flatter than this many degrees
@@ -122,6 +131,11 @@ impl Default for SliceSettings {
             cut_at: 0.0,
             cut_upper: false,
             cut_pins: false,
+            walls: -1,
+            top_layers: -1,
+            bottom_layers: -1,
+            brim: -1.0,
+            speed: 100.0,
             support_from_bed: false,
             support_flatter: 0.0,
             bridge_free: 0.0,
@@ -296,6 +310,11 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         cut_at: 0.0,
         cut_upper: false,
         cut_pins: false,
+        walls: -1,
+        top_layers: -1,
+        bottom_layers: -1,
+        brim: -1.0,
+        speed: 100.0,
         support_from_bed: profile_value(ini, "support_material_buildplate_only") == Some("1"),
         support_flatter: 0.0,
         bridge_free: 0.0,
@@ -567,15 +586,15 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         .clamp(0.0, 50000.0),
         nozzle_hole: number("nozzle_diameter", base.nozzle_hole).clamp(0.1, 1.5),
         bridge_speed: number("bridge_speed", base.bridge_speed).clamp(5.0, 200.0),
-        brim: number("brim_width", 0.0).clamp(0.0, 30.0),
+        brim: if s.brim >= 0.0 { (s.brim as f64).min(30.0) } else { number("brim_width", 0.0).clamp(0.0, 30.0) },
         infill: s.infill as f64,
         nozzle: s.nozzle as f64,
         bed: s.bed as f64,
         width: number("extrusion_width", base.width).clamp(0.2, 1.2),
         filament: number("filament_diameter", base.filament).clamp(1.0, 3.5),
-        walls: number("perimeters", 3.0).clamp(1.0, 10.0) as usize,
-        top: number("top_solid_layers", 5.0).clamp(0.0, 30.0) as usize,
-        bottom: number("bottom_solid_layers", 4.0).clamp(0.0, 30.0) as usize,
+        walls: if s.walls >= 1 { (s.walls as usize).min(10) } else { number("perimeters", 3.0).clamp(1.0, 10.0) as usize },
+        top: if s.top_layers >= 0 { (s.top_layers as usize).min(30) } else { number("top_solid_layers", 5.0).clamp(0.0, 30.0) as usize },
+        bottom: if s.bottom_layers >= 0 { (s.bottom_layers as usize).min(30) } else { number("bottom_solid_layers", 4.0).clamp(0.0, 30.0) as usize },
         skirt_distance: number("skirt_distance", base.skirt_distance).clamp(0.0, 50.0),
         skirt_layers: number("skirt_height", 1.0).clamp(1.0, 20.0) as usize,
         seam_nearest: if s.seam == 0 { profile_value(&ini, "seam_position") == Some("nearest") } else { s.seam == 5 },
@@ -671,6 +690,19 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         },
         None => settings,
     };
+    // (Faster or slower all round, as asked; not a tuning print.)
+    let pace = if tune.is_none() && s.speed.is_finite() { (s.speed as f64 / 100.0).clamp(0.1, 3.0) } else { 1.0 };
+    let settings = gc_slice::Settings {
+        wall_speed: (settings.wall_speed * pace).clamp(5.0, 500.0),
+        outer_wall_speed: (settings.outer_wall_speed * pace).clamp(5.0, 500.0),
+        infill_speed: (settings.infill_speed * pace).clamp(5.0, 500.0),
+        top_speed: (settings.top_speed * pace).clamp(5.0, 500.0),
+        solid_speed: settings.solid_speed * pace,
+        support_speed: settings.support_speed * pace,
+        thin_speed: settings.thin_speed * pace,
+        small_speed: settings.small_speed * pace,
+        ..settings
+    };
     // The start and end G-code of the profile, filled in for this print.
     // One that cannot be read is said so, and a plain one is used.
     let (top, count) = gc_slice::top_of(&triangles, &settings);
@@ -732,6 +764,11 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
                 add_to_plate(Path::new(&also[5..]))?;
             }
             "pins" => s.cut_pins = true,
+            n if n.strip_prefix("walls").is_some_and(|n| n.parse::<i16>().is_ok_and(|n| (1..=10).contains(&n))) => s.walls = n[5..].parse().unwrap_or(-1),
+            n if n.strip_prefix("top").is_some_and(|n| n.parse::<i16>().is_ok_and(|n| (0..=30).contains(&n))) => s.top_layers = n[3..].parse().unwrap_or(-1),
+            n if n.strip_prefix("bottom").is_some_and(|n| n.parse::<i16>().is_ok_and(|n| (0..=30).contains(&n))) => s.bottom_layers = n[6..].parse().unwrap_or(-1),
+            n if n.strip_prefix("brim").is_some_and(|n| n.parse::<f32>().is_ok_and(|n| (0.0..=30.0).contains(&n))) => s.brim = n[4..].parse().unwrap_or(-1.0),
+            n if n.strip_prefix("speed").is_some_and(|n| n.parse::<f32>().is_ok_and(|n| (10.0..=300.0).contains(&n))) => s.speed = n[5..].parse().unwrap_or(100.0),
             "supports-from-bed" => (s.supports, s.support_from_bed) = (true, true),
             flat if flat.strip_prefix("supports-under").is_some_and(|n| n.parse::<f32>().is_ok_and(|n| (5.0..=85.0).contains(&n))) => {
                 (s.supports, s.support_flatter) = (true, flat[14..].parse().unwrap_or(0.0))
@@ -754,7 +791,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             }
             other => match other.strip_suffix('%').and_then(|n| n.parse::<f32>().ok()) {
                 Some(infill) => s.infill = infill.clamp(0.0, 100.0),
-                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, vase, ears, polyholes, one-top-wall, seam-back, seam-front, seam-left, seam-right, seam-nearest, seam-scattered, sandwich, inside-travel, light-inside, roof-only, adaptive, slanted-seam, rough, three-ways, four-ways, mirror, on-front, on-back, on-left, on-right, upside-down, on-flat1 (its biggest flat side; up to on-flat6), size150 (percent), turn90 (degrees), below20 or above20 (only the piece under or over that height in mm), pins (holes for pins in the cut), also=OTHER.stl (another part on the same bed), supports-from-bed, supports-under30 (supports under what lies flatter than so many degrees), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
+                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, vase, ears, polyholes, one-top-wall, seam-back, seam-front, seam-left, seam-right, seam-nearest, seam-scattered, sandwich, inside-travel, light-inside, roof-only, adaptive, slanted-seam, rough, three-ways, four-ways, mirror, on-front, on-back, on-left, on-right, upside-down, on-flat1 (its biggest flat side; up to on-flat6), size150 (percent), turn90 (degrees), below20 or above20 (only the piece under or over that height in mm), pins (holes for pins in the cut), also=OTHER.stl (another part on the same bed), walls3, top5, bottom4 (so many walls and closed layers), brim5 (a brim so many mm wide), speed80 (percent of the usual speeds), supports-from-bed, supports-under30 (supports under what lies flatter than so many degrees), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
             },
         }
     }
@@ -1160,6 +1197,33 @@ pub fn settings_ui(
         s.own = true;
     }
     if s.own {
+        egui::CollapsingHeader::new("Walls and speed").default_open(shown).show(ui, |ui| {
+            // (A number, or "as my printer": the box ticked means your own.)
+            let own_number = |ui: &mut egui::Ui, label: &str, value: &mut i16, usual: i16, lowest: i16, hover: &str| {
+                ui.horizontal(|ui| {
+                    let mut own = *value >= lowest;
+                    ui.checkbox(&mut own, label).on_hover_text(hover);
+                    if own {
+                        if *value < lowest {
+                            *value = usual;
+                        }
+                        ui.add(egui::DragValue::new(value).speed(0.1).range(lowest..=if lowest == 1 { 10 } else { 30 }));
+                    } else {
+                        *value = -1;
+                        ui.weak("as my printer settings say");
+                    }
+                });
+            };
+            own_number(ui, "Walls", &mut s.walls, 3, 1, "How many lines the wall of the part is thick. More walls make a stronger part than more infill does.");
+            own_number(ui, "Closed layers on top", &mut s.top_layers, 5, 0, "How many layers close the top. 0 leaves the top open and shows the infill.");
+            own_number(ui, "Closed layers underneath", &mut s.bottom_layers, 4, 0, "How many layers close the underside. 0 leaves it open.");
+            ui.horizontal(|ui| {
+                ui.label("Speed");
+                ui.add(egui::DragValue::new(&mut s.speed).speed(1.0).range(10.0..=300.0).suffix(" %")).on_hover_text(
+                    "All printing speeds, in percent of what your printer settings say. Slower gives a cleaner part; the first layer and the moves without printing stay as they are. The printer is never asked for more plastic a second than its settings allow.",
+                );
+            });
+        });
         egui::CollapsingHeader::new("Inside the part").default_open(shown).show(ui, |ui| {
             const NAMES: [&str; 7] = ["Lines", "Squares", "Triangles", "Gyroid waves", "Cubes", "Honeycomb", "Rings"];
             ui.horizontal(|ui| {
@@ -1295,6 +1359,19 @@ pub fn settings_ui(
                         ui.selectable_value(&mut s.side_down, n as u8, *side);
                     }
                 });
+            });
+            ui.horizontal(|ui| {
+                let mut own = s.brim >= 0.0;
+                ui.checkbox(&mut own, "Brim").on_hover_text("Rings on the bed round the foot of the part, which hold it down and are cut off afterwards. For parts that let go of the bed or curl up at the corners.");
+                if own {
+                    if s.brim < 0.0 {
+                        s.brim = 5.0;
+                    }
+                    ui.add(egui::DragValue::new(&mut s.brim).speed(0.1).range(0.0..=30.0).suffix(" mm"));
+                } else {
+                    s.brim = -1.0;
+                    ui.weak("as my printer settings say");
+                }
             });
             ui.horizontal(|ui| {
                 ui.label("Copies");
