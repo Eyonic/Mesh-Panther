@@ -33,7 +33,7 @@ USAGE:
         [--color MODE] [--layers N] [--light] [--seams] [--tab info|edit|code]
         [--do 'EDIT...'] [--undo N] [--redo N] [--save-as FILE] [--line N]
         with a photo instead of G-code: [--turned] [--flat] [--width MM] [--thickness MM] [--stl OUT.stl] [--save-as OUT.gcode]
-    gcode-cad --slice PART.stl OUT.gcode [20%] [supports|trees] [raft] [best-side] [smooth] [fine] [lines|squares|triangles|gyroid|cubes|honeycomb|rings] [vase] [ears] [polyholes] [one-top-wall] [seam-back|seam-front|seam-left|seam-right|seam-nearest|seam-scattered] [sandwich] [inside-travel] [light-inside|adaptive|roof-only] [slanted-seam] [rough] [three-ways|four-ways] [x3] [holes+0.1] [size150] [turn90] [mirror] [on-front|on-back|on-left|on-right|upside-down]
+    gcode-cad --slice PART.stl OUT.gcode [20%] [supports|trees] [raft] [best-side] [smooth] [fine] [lines|squares|triangles|gyroid|cubes|honeycomb|rings] [vase] [ears] [polyholes] [one-top-wall] [seam-back|seam-front|seam-left|seam-right|seam-nearest|seam-scattered] [sandwich] [inside-travel] [light-inside|adaptive|roof-only] [slanted-seam] [rough] [three-ways|four-ways] [x3] [holes+0.1] [size150] [turn90] [mirror] [below20|above20] [on-front|on-back|on-left|on-right|upside-down]
                                         slice with gcode-cad's own slicer and your printer profile
     gcode-cad --tune temperature|pressure|pull-back|flow|max-flow|corners|shaper|speed FROM TO OUT.gcode
                                            a print for tuning your printer: the setting changes

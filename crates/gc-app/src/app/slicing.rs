@@ -55,6 +55,11 @@ pub struct SliceSettings {
     pub side_down: u8,
     /// Its own slicer prints the part's mirror image.
     pub mirror: bool,
+    /// Its own slicer cuts the part level at this height in mm above its
+    /// lowest point, as it lies (0: not cut), and prints one piece.
+    pub cut_at: f32,
+    /// The piece above the cut is the one printed, not the one below.
+    pub cut_upper: bool,
     /// The ways the fill of its own slicer runs, layer after layer: 0 two
     /// ways across each other, 1 three ways (0, 60, 120 degrees), 2 four
     /// ways (0, 45, 90, 135 degrees).
@@ -103,6 +108,8 @@ impl Default for SliceSettings {
             turn: 0.0,
             side_down: 0,
             mirror: false,
+            cut_at: 0.0,
+            cut_upper: false,
             fill_ways: 0,
             seam: 0,
             one_top_wall: false,
@@ -271,6 +278,8 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         turn: 0.0,
         side_down: 0,
         mirror: false,
+        cut_at: 0.0,
+        cut_upper: false,
         fill_ways: 0,
         seam: 0,
         one_top_wall: matches!(profile_value(ini, "top_one_perimeter_type"), Some("top") | Some("topmost")),
@@ -382,7 +391,7 @@ fn placed(mut triangles: Vec<gc_slice::Triangle>, s: &SliceSettings) -> Vec<gc_s
     let size = if s.size.is_finite() && s.size > 0.0 { (s.size / 100.0).clamp(0.01, 100.0) } else { 1.0 };
     let (sin, cos) = if s.turn.is_finite() { s.turn.to_radians().sin_cos() } else { (0.0, 1.0) };
     if size == 1.0 && s.turn == 0.0 && s.side_down == 0 && !s.mirror {
-        return triangles;
+        return cut_level(triangles, s);
     }
     for triangle in &mut triangles {
         for p in triangle.iter_mut() {
@@ -404,7 +413,43 @@ fn placed(mut triangles: Vec<gc_slice::Triangle>, s: &SliceSettings) -> Vec<gc_s
             triangle.swap(1, 2);
         }
     }
-    triangles
+    cut_level(triangles, s)
+}
+
+/// The piece of the part under or over a level cut. (The cut is left
+/// open: the slicer closes it like any top or bottom.)
+fn cut_level(triangles: Vec<gc_slice::Triangle>, s: &SliceSettings) -> Vec<gc_slice::Triangle> {
+    if !(s.cut_at.is_finite() && s.cut_at > 0.0) {
+        return triangles;
+    }
+    let low = triangles.iter().flatten().map(|p| p[2]).fold(f32::MAX, f32::min);
+    let high = triangles.iter().flatten().map(|p| p[2]).fold(f32::MIN, f32::max);
+    let level = low + s.cut_at;
+    if level >= high {
+        return triangles;
+    }
+    // (How far a point is on the side that is kept.)
+    let kept = |p: [f32; 3]| if s.cut_upper { p[2] - level } else { level - p[2] };
+    let mut out = Vec::with_capacity(triangles.len());
+    for t in triangles {
+        // The corners that are kept, and where an edge crosses the level.
+        let mut ring: Vec<[f32; 3]> = Vec::with_capacity(4);
+        for k in 0..3 {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            let (da, db) = (kept(a), kept(b));
+            if da >= 0.0 {
+                ring.push(a);
+            }
+            if (da > 0.0 && db < 0.0) || (da < 0.0 && db > 0.0) {
+                let f = da / (da - db);
+                ring.push([a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, level]);
+            }
+        }
+        for k in 1..ring.len().saturating_sub(1) {
+            out.push([ring[0], ring[k], ring[k + 1]]);
+        }
+    }
+    out
 }
 
 /// The same from triangles; with `tune`, as a tuning print: hollow, and
@@ -635,6 +680,8 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "slanted-seam" => s.scarf = true,
             "rough" => s.fuzzy = true,
             "mirror" => s.mirror = true,
+            cut if cut.strip_prefix("below").is_some_and(|n| n.parse::<f32>().is_ok_and(|n| n > 0.0)) => (s.cut_at, s.cut_upper) = (cut[5..].parse().unwrap_or(0.0), false),
+            cut if cut.strip_prefix("above").is_some_and(|n| n.parse::<f32>().is_ok_and(|n| n > 0.0)) => (s.cut_at, s.cut_upper) = (cut[5..].parse().unwrap_or(0.0), true),
             "three-ways" => s.fill_ways = 1,
             "four-ways" => s.fill_ways = 2,
             "on-front" => s.side_down = 1,
@@ -650,7 +697,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             }
             other => match other.strip_suffix('%').and_then(|n| n.parse::<f32>().ok()) {
                 Some(infill) => s.infill = infill.clamp(0.0, 100.0),
-                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, vase, ears, polyholes, one-top-wall, seam-back, seam-front, seam-left, seam-right, seam-nearest, seam-scattered, sandwich, inside-travel, light-inside, roof-only, adaptive, slanted-seam, rough, three-ways, four-ways, mirror, on-front, on-back, on-left, on-right, upside-down, size150 (percent), turn90 (degrees), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
+                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, vase, ears, polyholes, one-top-wall, seam-back, seam-front, seam-left, seam-right, seam-nearest, seam-scattered, sandwich, inside-travel, light-inside, roof-only, adaptive, slanted-seam, rough, three-ways, four-ways, mirror, on-front, on-back, on-left, on-right, upside-down, size150 (percent), turn90 (degrees), below20 or above20 (only the piece under or over that height in mm), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
             },
         }
     }
@@ -1098,6 +1145,18 @@ pub fn settings_ui(
                 ui.checkbox(&mut s.mirror, "Mirrored").on_hover_text("The mirror image of the part: a left-hand piece from a right-hand one.");
             });
             ui.horizontal(|ui| {
+                ui.label("Cut at height");
+                ui.add(egui::DragValue::new(&mut s.cut_at).speed(0.5).range(0.0..=1000.0).suffix(" mm")).on_hover_text(
+                    "The part is cut level at this height above the bed, as it lies, and only one piece is printed (0: the whole part). For a part too tall for the printer, or one that prints better in two pieces: make the G-code twice, once for each piece, and glue them.",
+                );
+                if s.cut_at > 0.0 {
+                    egui::ComboBox::from_id_salt("cut-piece").selected_text(if s.cut_upper { "The piece above" } else { "The piece below" }).show_ui(ui, |ui| {
+                        ui.selectable_value(&mut s.cut_upper, false, "The piece below");
+                        ui.selectable_value(&mut s.cut_upper, true, "The piece above");
+                    });
+                }
+            });
+            ui.horizontal(|ui| {
                 ui.label("Lying on");
                 const SIDES: [&str; 6] = ["As it is", "Its front", "Its back", "Its left side", "Its right side", "Its top"];
                 egui::ComboBox::from_id_salt("side-down").selected_text(SIDES[s.side_down.min(5) as usize]).show_ui(ui, |ui| {
@@ -1172,6 +1231,12 @@ mod tuned_tests {
         let mirrored = with(&|s| s.mirror = true);
         assert!(near(size(&mirrored), [10.0, 1.0, 4.0]) && mirrored[0].iter().any(|p| p[0] == -10.0));
         assert!(facing(&mirrored[0]) * facing(&part[0]) > 0.0);
+        // Cut level at 1 mm: the piece below is 1 high, the one above 3.
+        let below = with(&|s| s.cut_at = 1.0);
+        assert!(near(size(&below), [10.0, 0.25, 1.0]), "{:?}", size(&below));
+        let above = with(&|s| (s.cut_at, s.cut_upper) = (1.0, true));
+        assert!((size(&above)[2] - 3.0).abs() < 1e-4 && above.len() == 1);
+        assert_eq!(with(&|s| s.cut_at = 9.0), part);
     }
 
     #[test]
