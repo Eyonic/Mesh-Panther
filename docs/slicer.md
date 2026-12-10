@@ -11,7 +11,8 @@ At first only a few plain choices are in view: **Make it Quick, Everyday,
 Good-looking or Strong**. "All settings" opens the rest in groups, with a
 box to find a setting by a word (the trade's words too: scarf, ironing,
 brim): the groups with a hit open, the names that hold the word get a
-line under them and the first one is scrolled into view. The longest
+line under them and the first one is scrolled into view, also when it
+lay far down the list. The longest
 group, "How it looks", is in six parts with a heading each (the seam,
 the walls, top and underside, layers, moving and speed, special). There
 is a row that shows what is switched on, and warnings come with a button

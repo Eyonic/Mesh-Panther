@@ -800,13 +800,39 @@ fn layer_curve(ui: &mut egui::Ui, s: &mut SliceSettings, tall: f32) {
         let line: Vec<egui::Pos2> = std::iter::once((0.0, first.1)).chain(points.iter().copied()).chain(std::iter::once((tall, last.1))).map(to_screen).collect();
         painter.add(egui::Shape::line(line, egui::Stroke::new(2.0, visuals.selection.bg_fill)));
     }
+    // The layers this gives, each a tick at its height along the foot of
+    // the graph: close together where they are thin.
+    let mut layers = 0;
+    if let (Some(first), Some(last)) = (points.first().copied(), points.last().copied()) {
+        let thick_at = |z: f32| -> f32 {
+            let after = points.partition_point(|p| p.0 <= z);
+            if after == 0 {
+                first.1
+            } else if after == points.len() {
+                last.1
+            } else {
+                let (a, b) = (points[after - 1], points[after]);
+                a.1 + (b.1 - a.1) * (z - a.0) / (b.0 - a.0).max(1e-6)
+            }
+        };
+        let mut z = 0.0;
+        while z < tall - 0.01 && layers < 20_000 {
+            z += thick_at(z).clamp(THICK[0], THICK[1]);
+            layers += 1;
+            let x = to_screen((z.min(tall), 0.0)).x;
+            painter.line_segment([egui::pos2(x, rect.bottom() - 7.0), egui::pos2(x, rect.bottom() - 1.0)], egui::Stroke::new(1.0, visuals.weak_text_color()));
+        }
+    }
     for p in &points {
         painter.circle_filled(to_screen(*p), 5.0, visuals.strong_text_color());
     }
     painter.text(inner.left_bottom(), egui::Align2::LEFT_BOTTOM, "bed", egui::FontId::proportional(10.0), visuals.weak_text_color());
     painter.text(inner.right_bottom(), egui::Align2::RIGHT_BOTTOM, "top", egui::FontId::proportional(10.0), visuals.weak_text_color());
+    if layers > 0 {
+        painter.text(inner.right_top(), egui::Align2::RIGHT_TOP, format!("about {layers} layers"), egui::FontId::proportional(10.0), visuals.weak_text_color());
+    }
     painter.text(inner.left_top(), egui::Align2::LEFT_TOP, "thick layers", egui::FontId::proportional(10.0), visuals.weak_text_color());
-    response.on_hover_text("Left is the bed, right the top of the part; higher is thicker layers. Drag a point, or double-click beside them for one more (six at most). The thin line is the usual layer height.");
+    response.on_hover_text("Left is the bed, right the top of the part; higher is thicker layers. Drag a point, or double-click beside them for one more (six at most). The ticks along the foot are the layers this gives. The thin line is the usual layer height.");
     let mut gone = None;
     for n in 0..count {
         ui.horizontal(|ui| {
@@ -2140,6 +2166,24 @@ pub fn settings_ui(
         };
         // (What is drawn from here on is looked through for the word.)
         let marked_from = ui.ctx().graphics(|drawn| drawn.get(ui.layer_id()).map_or(0, |list| list.next_idx().0));
+        // A moment after the word changed (the groups have opened by
+        // then), one pass draws everything, also what lies out of view,
+        // to learn where the first hit is; that pass is thrown away and
+        // only the scrolling it asked for stays.
+        static LOOKED: std::sync::Mutex<(String, f64, bool)> = std::sync::Mutex::new((String::new(), 0.0, true));
+        let now = ui.input(|i| i.time);
+        let look_now = LOOKED.lock().is_ok_and(|mut looked| {
+            if looked.0 != sought {
+                *looked = (sought.clone(), now, sought.len() < 2);
+            }
+            if !looked.2 {
+                ui.ctx().request_repaint();
+            }
+            !looked.2 && now - looked.1 > 0.35
+        });
+        if look_now {
+            ui.set_clip_rect(egui::Rect::EVERYTHING);
+        }
         let found = |name: &str, words: &str| -> Option<bool> {
             if sought.len() < 2 {
                 return None;
@@ -2852,13 +2896,17 @@ pub fn settings_ui(
             for rect in &hits {
                 ui.painter().hline(rect.x_range(), rect.bottom() + 1.0, egui::Stroke::new(2.0, colour));
             }
-            static SHOWN: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
-            if let (Some(first), Ok(mut shown_for)) = (hits.first(), SHOWN.lock()) {
-                if *shown_for != sought {
-                    shown_for.clone_from(&sought);
+            if look_now {
+                if let Some(first) = hits.iter().min_by(|a, b| a.top().total_cmp(&b.top())) {
                     ui.scroll_to_rect(first.expand2(egui::vec2(0.0, 60.0)), None);
                 }
             }
+        }
+        if look_now {
+            if let Ok(mut looked) = LOOKED.lock() {
+                looked.2 = true;
+            }
+            ui.ctx().request_discard("finding a setting");
         }
     }
     // What may go wrong with this part as it is set now, each with what
