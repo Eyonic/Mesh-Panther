@@ -138,6 +138,8 @@ pub struct SliceSettings {
     pub timelapse: bool,
     /// The part comes out exactly as tall as it is drawn.
     pub exact_height: bool,
+    /// A thin skin over a wide hole under a narrow one.
+    pub hole_skin: bool,
     pub alternate_wall: bool,
     pub support_width: f32,
     pub lift_above: f32,
@@ -246,6 +248,7 @@ impl Default for SliceSettings {
             tune_fast: false,
             seam_stagger: false,
             exact_height: false,
+            hole_skin: false,
             timelapse: false,
             alternate_wall: false,
             support_width: 0.0,
@@ -473,6 +476,7 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         tune_fast: false,
         seam_stagger: false,
         exact_height: false,
+        hole_skin: false,
         timelapse: false,
         alternate_wall: false,
         support_width: 0.0,
@@ -1100,6 +1104,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         alternate_wall: s.alternate_wall || number("alternate_extra_wall", 0.0) > 0.5,
         seam_stagger: s.seam_stagger || number("staggered_inner_seams", 0.0) > 0.5,
         exact_height: s.exact_height || number("precise_z_height", 0.0) > 0.5,
+        hole_skin: s.hole_skin || profile_value(&ini, "counterbore_hole_bridging").is_some_and(|v| v.trim() == "sacrificiallayer"),
         scarf_not_sharper: if number("seam_slope_conditional", 1.0) > 0.5 { number("scarf_angle_threshold", 155.0).clamp(0.0, 179.0) } else { 0.0 },
         infill_no_retract: number("only_retract_when_crossing_perimeters", number("reduce_infill_retraction", 0.0)) > 0.5,
         thin_speed: number("gap_fill_speed", 0.0).clamp(0.0, 500.0),
@@ -1281,6 +1286,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "ears" => s.ears = true,
             "polyholes" => s.polyholes = true,
             "exact-height" => s.exact_height = true,
+            "hole-skin" => s.hole_skin = true,
             "one-top-wall" => s.one_top_wall = true,
             "tidy-corners" => s.small_flow = true,
             "exact-outside" => s.precise_wall = true,
@@ -1372,7 +1378,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             }
             other => match other.strip_suffix('%').and_then(|n| n.parse::<f32>().ok()) {
                 Some(infill) => s.infill = infill.clamp(0.0, 100.0),
-                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, stars, aligned, spiral, cross-hatch, lattice, vase, ears, polyholes, exact-height, one-top-wall, seam-back, seam-front, seam-left, seam-right, seam-nearest, seam-scattered, sandwich, inside-travel, light-inside, roof-only, adaptive, slanted-seam, rough, three-ways, four-ways, mirror, on-front, on-back, on-left, on-right, upside-down, on-flat1 (its biggest flat side; up to on-flat6), size150 (percent), turn90 (degrees), below20 or above20 (only the piece under or over that height in mm), pins (holes for pins in the cut), quick, good-looking or strong (a set of settings for what matters most; give it first), also=OTHER.stl (another part on the same bed), zone=OTHER.stl:40 (that much infill where that solid runs through the part; :40:5 for walls too), take-away=OTHER.stl (that solid is taken out of the part), one-by-one (the parts one after the other), walls3, top5, bottom4 (so many walls and closed layers), brim5 (a brim so many mm wide), speed80 (percent of the usual speeds), supports-from-bed, supports-under30 (supports under what lies flatter than so many degrees), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
+                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, stars, aligned, spiral, cross-hatch, lattice, vase, ears, polyholes, exact-height, hole-skin, one-top-wall, seam-back, seam-front, seam-left, seam-right, seam-nearest, seam-scattered, sandwich, inside-travel, light-inside, roof-only, adaptive, slanted-seam, rough, three-ways, four-ways, mirror, on-front, on-back, on-left, on-right, upside-down, on-flat1 (its biggest flat side; up to on-flat6), size150 (percent), turn90 (degrees), below20 or above20 (only the piece under or over that height in mm), pins (holes for pins in the cut), quick, good-looking or strong (a set of settings for what matters most; give it first), also=OTHER.stl (another part on the same bed), zone=OTHER.stl:40 (that much infill where that solid runs through the part; :40:5 for walls too), take-away=OTHER.stl (that solid is taken out of the part), one-by-one (the parts one after the other), walls3, top5, bottom4 (so many walls and closed layers), brim5 (a brim so many mm wide), speed80 (percent of the usual speeds), supports-from-bed, supports-under30 (supports under what lies flatter than so many degrees), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
             },
         }
     }
@@ -1985,7 +1991,7 @@ pub fn settings_ui(
         // What is switched on, in one place: a click switches it off
         // again, without looking for it in the groups below.
         {
-            let switches: [(&mut bool, &str); 36] = [
+            let switches: [(&mut bool, &str); 37] = [
                 (&mut s.scarf, "Slanted seam"),
                 (&mut s.one_top_wall, "One wall on top"),
                 (&mut s.gentle_flow, "Slow down and speed up in steps"),
@@ -2001,6 +2007,7 @@ pub fn settings_ui(
                 (&mut s.precise_wall, "Outside true to size"),
                 (&mut s.polyholes, "Round holes with flat sides"),
                 (&mut s.exact_height, "Exactly as tall as drawn"),
+                (&mut s.hole_skin, "Skin over sunk holes"),
                 (&mut s.mirror, "Mirrored"),
                 (&mut s.one_by_one, "One part after the other"),
                 (&mut s.best_side, "Lay it on its best side"),
@@ -2259,7 +2266,7 @@ pub fn settings_ui(
                 "After the closed bottom the part is one single wall that climbs round and round without stopping: no seam, no top, nothing inside. For vases, lampshades and pots; only the outside of the part counts.",
             );
         });
-        egui::CollapsingHeader::new("How it fits").default_open(shown).open(found("How it fits", "holes hole wider compensation xy size polyholes precise wall exact outside tolerance fit true to size height tall z layers")).show(ui, |ui| {
+        egui::CollapsingHeader::new("How it fits").default_open(shown).open(found("How it fits", "holes hole wider compensation xy size polyholes precise wall exact outside tolerance fit true to size height tall z layers sunk counterbore screw head skin sacrificial bridge")).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label("Holes wider by");
                 ui.add(egui::DragValue::new(&mut s.hole_grow).speed(0.005).range(0.0..=1.0).suffix(" mm")).on_hover_text(
@@ -2268,6 +2275,9 @@ pub fn settings_ui(
             });
             ui.checkbox(&mut s.precise_wall, "Outside true to size").on_hover_text(
                 "The inner walls are laid just clear of the wall that shows, instead of pressed a little into it. Pressed in, they push the outer wall outward and the part comes out a touch too big. (Precise wall.)",
+            );
+            ui.checkbox(&mut s.hole_skin, "A skin over sunk holes, to poke through").on_hover_text(
+                "For a hole with a wider part underneath it (a sunk hole for a screw head, printed with the head's side down). The ring round the narrow hole would be printed in the air. With this on, the first layer over the wide hole is laid straight across it as one thin skin, which prints well; push a screw or a drill through it afterwards. (Counterbore holes, sacrificial layer.)",
             );
             ui.checkbox(&mut s.exact_height, "Exactly as tall as drawn").on_hover_text(
                 "A part is printed in whole layers, so its height comes out up to half a layer off (a part of 10.1 mm becomes 10.0 or 10.2). With this on, the last few layers are each made a little thinner or thicker so the top lands exactly where it was drawn. (Precise Z height.)",

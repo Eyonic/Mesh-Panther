@@ -482,6 +482,33 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             }
         }
     }
+    // A narrow hole on a wide one: the first layer of the narrow hole
+    // is closed, so it lies as a bridge across the wide hole.
+    if s.hole_skin {
+        let holes_of = |shapes: &Shapes| -> Shapes {
+            let rings: Vec<Vec<P>> = shapes.iter().flat_map(|shape| shape.iter().skip(1).cloned()).collect();
+            if rings.is_empty() { Shapes::new() } else { rings.simplify_shape(FillRule::EvenOdd) }
+        };
+        let mut below = outlines.first().map(holes_of).unwrap_or_default();
+        for i in 1..outlines.len() {
+            let here = holes_of(&outlines[i]);
+            let mut skin = Shapes::new();
+            for hole in &here {
+                let hole: Shapes = vec![hole.clone()];
+                let size = area(&hole);
+                // (All of it over a hole below, and that one a good deal
+                // wider: a ring of more than a line all round.)
+                let under: Shapes = below.iter().filter(|wide| !both(&vec![(*wide).clone()], &hole).is_empty()).cloned().collect();
+                if size > 0.5 && area(&both(&under, &hole)) > size * 0.98 && !grown(&without(&under, &grown(&hole, w)), -w * 0.4).is_empty() && area(&under) > size * 1.2 {
+                    skin = either(&skin, &hole);
+                }
+            }
+            below = here;
+            if !skin.is_empty() {
+                outlines[i] = either(&outlines[i], &skin);
+            }
+        }
+    }
     // The room inside the walls, with the infill a quarter line into them.
     let overlap = s.infill_overlap.clamp(0.0, 0.5);
     let mut inner: Vec<Shapes> = outlines

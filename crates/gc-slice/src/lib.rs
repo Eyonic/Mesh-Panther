@@ -114,6 +114,12 @@ pub struct Settings {
     /// height is off from a whole number of layers is spread over the
     /// last few layers.
     pub exact_height: bool,
+    /// Where a narrow hole stands on a wide one (a sunk hole for a
+    /// screw head, printed with the head's side down), the first layer
+    /// over the wide hole is laid right across it as a thin skin, to be
+    /// poked through afterwards: its ring would otherwise hang in the
+    /// air round the narrow hole.
+    pub hole_skin: bool,
     /// From one line of infill to the next inside the same room, the
     /// plastic is not pulled back, on every layer (what oozes there is
     /// inside the part and not seen).
@@ -548,6 +554,7 @@ impl Default for Settings {
             scarf: false,
             scarf_not_sharper: 0.0,
             exact_height: false,
+            hole_skin: false,
             infill_no_retract: false,
             skirt: true,
             skirt_distance: 6.0,

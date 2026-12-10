@@ -2967,3 +2967,51 @@ fn exactly_as_tall_as_drawn_a_plain_seam_in_a_corner_and_no_pulling_back_inside_
     assert!(found.iter().all(|f| f.3 <= f.2), "{found:?}");
     assert!(found.iter().filter(|f| f.1 == "Gyroid").all(|f| (f.3 as f64) < f.2 as f64 * 0.7), "{found:?}");
 }
+
+#[test]
+fn a_narrow_hole_on_a_wide_one_gets_a_skin_across_the_wide_hole() {
+    // A plate of 30 mm, 6 mm thick: a hole of 12 mm in its lower half
+    // and one of 4 mm above it (a sunk hole, head side down).
+    let frame = |hole: f32, z0: f32, z1: f32| -> Vec<Triangle> {
+        let (a, b) = (15.0 - hole / 2.0, 15.0 + hole / 2.0);
+        let mut p = block([0.0, 0.0, z0], [30.0, a, z1]);
+        p.extend(block([0.0, b, z0], [30.0, 30.0, z1]));
+        p.extend(block([0.0, 0.0, z0], [a, 30.0, z1]));
+        p.extend(block([b, 0.0, z0], [30.0, 30.0, z1]));
+        p
+    };
+    let mut part = frame(12.0, 0.0, 3.0);
+    part.extend(frame(4.0, 3.0, 6.0));
+    let base = Settings { skirt: false, ..Settings::default() };
+    let mid = base.centre;
+    // Whether anything is printed over the middle of the narrow hole
+    // in a layer.
+    let over_the_hole = |text: &str, layer: usize| -> bool {
+        let piece = layer_of(text, layer);
+        let (mut at, mut found) = ([0.0f64; 2], false);
+        for line in piece.lines().filter(|l| l.starts_with("G1 X")) {
+            let get = |c: char| line.split_whitespace().find_map(|w| w.strip_prefix(c)).and_then(|v| v.parse::<f64>().ok());
+            let to = [get('X').unwrap(), get('Y').unwrap()];
+            if get('E').is_some_and(|e| e > 0.0) {
+                for k in 0..=20 {
+                    let p = [at[0] + (to[0] - at[0]) * k as f64 / 20.0, at[1] + (to[1] - at[1]) * k as f64 / 20.0];
+                    found |= (p[0] - mid[0]).abs() < 1.2 && (p[1] - mid[1]).abs() < 1.2;
+                }
+            }
+            at = to;
+        }
+        found
+    };
+    let plain = slice(&part, &base).unwrap().gcode;
+    let skinned = slice(&part, &Settings { hole_skin: true, ..base.clone() }).unwrap().gcode;
+    // (Layer 15 is the first of the narrow hole, from 3.0 to 3.2 mm.)
+    assert!(!over_the_hole(&plain, 15) && !over_the_hole(&plain, 16));
+    assert!(over_the_hole(&skinned, 15), "the skin lies over the hole");
+    assert!(layer_of(&skinned, 15).contains(";TYPE:Bridge infill"));
+    // Only that one layer: above it the hole is open, below nothing changed.
+    assert!(!over_the_hole(&skinned, 16) && !over_the_hole(&skinned, 14));
+    assert_eq!(layer_of(&plain, 10), layer_of(&skinned, 10));
+    // A hole as wide all the way down gets none.
+    let through = frame(6.0, 0.0, 6.0);
+    assert_eq!(slice(&through, &base).unwrap().gcode, slice(&through, &Settings { hole_skin: true, ..base.clone() }).unwrap().gcode);
+}

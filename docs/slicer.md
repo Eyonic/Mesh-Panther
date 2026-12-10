@@ -121,6 +121,9 @@ What it does:
 - infill "Only what holds the top up": a vault leaning in to the walls
   under every top, hollow below it (lightning infill);
 - "One wall on top": no rings of inner walls in the top that shows;
+- "A skin over sunk holes, to poke through": where a narrow hole stands
+  on a wide one (a screw head's hole, head side down), the first layer
+  over the wide hole is laid right across it (`hole-skin`);
 - "Exactly as tall as drawn": the last few layers are each made a little
   thinner or thicker, so a part of 10.1 mm comes out 10.1 mm tall and not
   10.0 or 10.2 (`exact-height` on the command line);
