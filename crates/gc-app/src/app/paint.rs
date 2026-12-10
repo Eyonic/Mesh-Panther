@@ -27,6 +27,10 @@ impl App {
                 }
                 patch.painting = !patch.dabs.is_empty();
             }
+            // (To try the brush with the mouse: it is on from the start.)
+            if let (Some(_), Ok(mut patch)) = (std::env::var_os("GCODE_CAD_PAINTING"), slicing::patch().lock()) {
+                patch.painting = true;
+            }
         });
         let Ok(mut patch) = slicing::patch().lock() else {
             return false;
