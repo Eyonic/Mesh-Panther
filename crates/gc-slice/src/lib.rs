@@ -181,6 +181,9 @@ pub struct Settings {
     /// The top that shows, in mm/s.
     pub top_speed: f64,
     pub first_speed: f64,
+    /// Over this many layers the speed climbs from that of the first
+    /// layer to the full speed (0 or 1: full from the second layer).
+    pub slow_layers: usize,
     /// The first layer is made this much smaller all round, in mm: it
     /// is squashed onto the bed and would stand out otherwise.
     pub first_shrink: f64,
@@ -432,6 +435,7 @@ impl Default for Settings {
             small_speed: 0.0,
             top_speed: 30.0,
             first_speed: 20.0,
+            slow_layers: 0,
             first_shrink: 0.0,
             travel_speed: 150.0,
             accel: 0.0,

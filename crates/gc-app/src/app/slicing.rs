@@ -114,6 +114,8 @@ pub struct SliceSettings {
     pub support_loose: bool,
     /// Its own slicer slows the wall above an edge that hung out.
     pub curl_slow: bool,
+    /// Its own slicer climbs to full speed over this many layers.
+    pub slow_layers: u8,
     /// Its own slicer makes the part differently between two heights:
     /// from, to (mm above the bed), infill in percent, walls.
     pub band: bool,
@@ -191,6 +193,7 @@ impl Default for SliceSettings {
             infill_combine: false,
             support_loose: false,
             curl_slow: false,
+            slow_layers: 0,
             band: false,
             band_from: 0.0,
             band_to: 5.0,
@@ -390,6 +393,7 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         infill_combine: false,
         support_loose: false,
         curl_slow: false,
+        slow_layers: 0,
         band: false,
         band_from: 0.0,
         band_to: 5.0,
@@ -842,6 +846,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         contour_tops: s.contour_tops,
         infill_combine: s.infill_combine,
         curl_slow: s.curl_slow,
+        slow_layers: if s.slow_layers > 0 { s.slow_layers as usize } else { number("slow_down_layers", 0.0).clamp(0.0, 50.0) as usize },
         pauses: if s.pause_at > 0.0 { vec![(s.pause_at as f64, s.pause_change)] } else { Vec::new() },
         precise_wall: s.precise_wall,
         pin_holes: if s.cut_pins && s.cut_at > 0.0 { if s.cut_upper { 2 } else { 1 } } else { 0 },
@@ -1645,7 +1650,7 @@ pub fn settings_ui(
         // What is switched on, in one place: a click switches it off
         // again, without looking for it in the groups below.
         {
-            let switches: [(&mut bool, &str); 21] = [
+            let switches: [(&mut bool, &str); 24] = [
                 (&mut s.scarf, "Slanted seam"),
                 (&mut s.one_top_wall, "One wall on top"),
                 (&mut s.gentle_flow, "Slow down and speed up in steps"),
@@ -1667,6 +1672,9 @@ pub fn settings_ui(
                 (&mut s.raft, "Raft under the part"),
                 (&mut s.trees, "Supports as trees"),
                 (&mut s.support_from_bed, "Supports only standing on the bed"),
+                (&mut s.support_loose, "Supports come off easier"),
+                (&mut s.curl_slow, "Slower over edges that curl up"),
+                (&mut s.band, "Different between two heights"),
             ];
             if switches.iter().any(|(on, _)| **on) {
                 ui.horizontal_wrapped(|ui| {
@@ -1792,6 +1800,15 @@ pub fn settings_ui(
             ui.checkbox(&mut s.one_top_wall, "One wall on top").on_hover_text(
                 "Where a layer is the top of the part, only the outer wall is printed and the lines of the top run right up to it. The top then shows no rings of inner walls, and lettering and logos on it come out cleaner.",
             );
+            ui.horizontal(|ui| {
+                ui.label("Full speed from layer");
+                let mut from = s.slow_layers.max(1) as u32 + 1;
+                if ui.add(egui::DragValue::new(&mut from).speed(0.1).range(2..=21)).on_hover_text(
+                    "The first layer is printed slowly so it sticks. With a higher number here the layers after it speed up bit by bit instead of all at once, which helps a part that tends to come loose. 2: full speed straight after the first layer.",
+                ).changed() {
+                    s.slow_layers = if from <= 2 { 0 } else { (from - 1) as u8 };
+                }
+            });
             ui.checkbox(&mut s.curl_slow, "Slower over edges that curl up").on_hover_text(
                 "An edge that hangs out tends to curl upward as it cools. The wall of the next layer, right above it, is then printed slower too, so the nozzle does not knock into the curled edge. (Slow down for curled perimeters.)",
             );

@@ -538,6 +538,12 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                     Kind::Iron => if s.iron_speed > 0.0 { s.iron_speed } else { s.outer_wall_speed },
                 }
             };
+            // (The first few layers: climbing to the full speed.)
+            let speed = if n > 0 && n < s.slow_layers && speed > s.first_speed && kind != Kind::Bridge {
+                s.first_speed + (speed - s.first_speed) * n as f64 / s.slow_layers as f64
+            } else {
+                speed
+            };
             // (A small round of wall, like that of a screw hole, is
             // printed slower: it comes out rounder.)
             let speed = if n > 0 && s.small_speed > 0.0 && path.closed && matches!(kind, Kind::Wall | Kind::OuterWall) {

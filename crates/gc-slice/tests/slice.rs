@@ -1978,3 +1978,26 @@ fn the_wall_above_an_edge_that_hung_out_can_go_slower_too() {
     assert!(slow_outer(&minded, 23) < 1.0);
     assert_eq!(layer_of(&plain, 10), layer_of(&minded, 10));
 }
+
+#[test]
+fn the_speed_can_climb_over_the_first_few_layers() {
+    let part = block([0.0; 3], [30.0, 30.0, 3.0]);
+    let fastest = |text: &str, layer: usize| -> f64 {
+        let mut on = false;
+        let mut most = 0.0f64;
+        for line in layer_of(text, layer).lines() {
+            if let Some(name) = line.strip_prefix(";TYPE:") {
+                on = name == "Perimeter";
+            } else if let (true, Some(f)) = (on, line.strip_prefix("G1 F")) {
+                most = most.max(f.parse::<f64>().unwrap());
+            }
+        }
+        most
+    };
+    let plain = slice(&part, &Settings::default()).unwrap().gcode;
+    let climbing = slice(&part, &Settings { slow_layers: 4, ..Settings::default() }).unwrap().gcode;
+    let full = fastest(&plain, 1);
+    assert!(fastest(&climbing, 1) < fastest(&climbing, 2) && fastest(&climbing, 2) < fastest(&climbing, 3) && fastest(&climbing, 3) < full);
+    assert_eq!(fastest(&climbing, 4), full);
+    assert_eq!(layer_of(&plain, 6), layer_of(&climbing, 6));
+}
