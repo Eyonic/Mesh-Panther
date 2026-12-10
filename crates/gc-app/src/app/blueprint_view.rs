@@ -4399,6 +4399,15 @@ impl App {
         std::thread::spawn(move || {
             let result = (|| -> Result<PathBuf, String> {
                 let mesh = bp.plate(0.0, bed.max[0] - bed.min[0], 6.0);
+                if let (false, Some((lo, hi))) = (bp.objects.is_empty() || bp.print_one, mesh.bounds()) {
+                    let (need, have) = ([hi[0] - lo[0], hi[1] - lo[1]], [bed.max[0] - bed.min[0], bed.max[1] - bed.min[1]]);
+                    if need[0] > have[0] || need[1] > have[1] {
+                        return Err(format!(
+                            "All objects beside each other need {:.0} × {:.0} mm, and the bed is {:.0} × {:.0} mm. Untick \"All objects in one print\" and print them one at a time.",
+                            need[0], need[1], have[0], have[1]
+                        ));
+                    }
+                }
                 slicing::slice(
                     &slicer,
                     &mesh.to_stl([0.0; 3]),

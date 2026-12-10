@@ -2160,3 +2160,138 @@ fn wider_lines_of_infill_are_fewer_with_about_the_same_plastic() {
     assert!(long_wide < long * 0.85, "{long} {long_wide}");
     assert!((e_wide / e - 1.0).abs() < 0.12, "{e} {e_wide}");
 }
+
+#[test]
+fn small_things_of_their_own() {
+    let part = block([0.0; 3], [30.0, 30.0, 3.0]);
+    let plain = slice(&part, &Settings::default()).unwrap().gcode;
+    // How much plastic and how fast, for one kind of line on one layer.
+    let of = |text: &str, layer: usize, kind: &str| -> (f64, f64) {
+        let (mut on, mut plastic, mut fast) = (false, 0.0f64, 0.0f64);
+        for line in layer_of(text, layer).lines() {
+            if let Some(name) = line.strip_prefix(";TYPE:") {
+                on = name == kind;
+            } else if !on {
+            } else if let Some(f) = line.strip_prefix("G1 F") {
+                fast = fast.max(f.parse::<f64>().unwrap());
+            } else if line.starts_with("G1 X") {
+                if let Some(e) = line.split_whitespace().find_map(|w| w.strip_prefix('E')).and_then(|v| v.parse::<f64>().ok()) {
+                    plastic += e;
+                }
+            }
+        }
+        (plastic, fast)
+    };
+    // The top that shows with a little less plastic; nothing else changes.
+    let lean = slice(&part, &Settings { top_flow: 0.9, ..Settings::default() }).unwrap().gcode;
+    let last = plain.matches(";LAYER_CHANGE").count() - 1;
+    let (was, now) = (of(&plain, last, "Top solid infill").0, of(&lean, last, "Top solid infill").0);
+    assert!(was > 1.0 && (now / was - 0.9).abs() < 0.01, "{was} {now}");
+    assert_eq!(layer_of(&plain, 2), layer_of(&lean, 2));
+    // The filling of the first layer at a speed of its own.
+    let calm = slice(&part, &Settings { first_infill_speed: 12.0, ..Settings::default() }).unwrap().gcode;
+    assert_eq!(of(&calm, 0, "Solid infill").1, 12.0 * 60.0);
+    assert_eq!(of(&calm, 0, "External perimeter").1, of(&plain, 0, "External perimeter").1);
+    // Moves without printing with an acceleration of their own, and
+    // the lines after them with theirs again.
+    let s = Settings { set_accel: true, accel: 1500.0, travel_accel: 4000.0, ..Settings::default() };
+    let text = slice(&part, &s).unwrap().gcode;
+    let set: Vec<&str> = text.lines().filter(|l| l.starts_with("M204 S")).collect();
+    assert!(set.contains(&"M204 S4000") && set.contains(&"M204 S1500"), "{set:?}");
+    for pair in set.windows(2) {
+        assert_ne!(pair[0], pair[1]);
+    }
+    // Every printing line after an M204 for travel is under the printing one.
+    let mut now = "";
+    for line in text.lines() {
+        if line.starts_with("M204 S") {
+            now = line;
+        } else if line.starts_with("G1 X") && line.contains(" E") && !now.is_empty() {
+            assert_ne!(now, "M204 S4000", "{line}");
+        }
+    }
+}
+
+#[test]
+fn infill_before_the_walls_and_how_far_it_reaches_into_them() {
+    let part = block([0.0; 3], [30.0, 30.0, 6.0]);
+    let kinds = |text: &str, layer: usize| -> Vec<String> { layer_of(text, layer).lines().filter_map(|l| l.strip_prefix(";TYPE:")).map(String::from).collect() };
+    let plain = slice(&part, &Settings::default()).unwrap().gcode;
+    let first = slice(&part, &Settings { infill_first: true, ..Settings::default() }).unwrap().gcode;
+    let at = |all: &[String], name: &str| all.iter().position(|k| k == name).unwrap();
+    let (a, b) = (kinds(&plain, 12), kinds(&first, 12));
+    assert!(at(&a, "Internal infill") > at(&a, "External perimeter"), "{a:?}");
+    assert!(at(&b, "Internal infill") < at(&b, "Perimeter"), "{b:?}");
+    // (The first layer stays as it was.)
+    assert_eq!(layer_of(&plain, 0), layer_of(&first, 0));
+    // Further into the walls: the lines of the filling are longer.
+    let reach = |overlap: f64| -> f64 {
+        let text = slice(&part, &Settings { infill_overlap: overlap, ..Settings::default() }).unwrap().gcode;
+        let mut on = false;
+        let (mut lo, mut hi) = (f64::MAX, f64::MIN);
+        for line in layer_of(&text, 1).lines() {
+            if let Some(name) = line.strip_prefix(";TYPE:") {
+                on = name == "Solid infill";
+            } else if on && line.starts_with("G1 X") && line.contains(" E") {
+                let x: f64 = line.split_whitespace().find_map(|w| w.strip_prefix('X')).unwrap().parse().unwrap();
+                (lo, hi) = (lo.min(x), hi.max(x));
+            }
+        }
+        hi - lo
+    };
+    assert!(reach(0.45) > reach(0.25) + 0.1 && reach(0.25) > reach(0.05) + 0.1, "{} {} {}", reach(0.05), reach(0.25), reach(0.45));
+}
+
+#[test]
+fn supports_that_stand_on_the_part_leave_air_and_touch_in_rings() {
+    // A table on a plate: the support under its top stands on the plate.
+    let mut part = block([0.0; 3], [40.0, 40.0, 2.0]);
+    part.extend(block([18.0, 18.0, 2.0], [22.0, 22.0, 10.0]));
+    part.extend(block([5.0, 5.0, 10.0], [35.0, 35.0, 12.0]));
+    let lines = |text: &str, layer: usize| -> usize {
+        let mut on = false;
+        let mut count = 0;
+        for line in layer_of(text, layer).lines() {
+            if let Some(name) = line.strip_prefix(";TYPE:") {
+                on = name == "Support material";
+            } else if on && line.starts_with("G1 X") && line.contains(" E") {
+                count += 1;
+            }
+        }
+        count
+    };
+    let base = Settings { supports: true, ..Settings::default() };
+    let plain = slice(&part, &base).unwrap().gcode;
+    let aired = slice(&part, &Settings { support_air_below: 1, ..base.clone() }).unwrap().gcode;
+    // (Layer 10 is the first above the plate, at 0.2 mm layers.)
+    assert!(lines(&plain, 10) > 0 && lines(&aired, 10) == 0 && lines(&aired, 11) > 0, "{} {} {}", lines(&plain, 10), lines(&aired, 10), lines(&aired, 11));
+    assert_eq!(lines(&plain, 30), lines(&aired, 30));
+    // In rings: the lines where it touches are closed rounds, so there
+    // are corners in all four directions, not long strokes one way.
+    let rings = slice(&part, &Settings { support_roof_rings: true, ..base.clone() }).unwrap().gcode;
+    let roof = (20..50).rev().find(|l| lines(&plain, *l) > 0).unwrap();
+    assert_ne!(layer_of(&plain, roof), layer_of(&rings, roof));
+    assert!(lines(&rings, roof) > 0);
+    assert_eq!(layer_of(&plain, 25), layer_of(&rings, 25));
+}
+
+#[test]
+fn corners_are_taken_gentler_on_the_wall_that_shows() {
+    let part = block([0.0; 3], [30.0, 30.0, 2.0]);
+    let text = slice(&part, &Settings { corner_outer: 4.0, corner: 9.0, ..Settings::default() }).unwrap().gcode;
+    // Every line of the wall that shows is under 4, every other under 9.
+    let (mut now, mut kind, mut seen) = (String::new(), String::new(), [0usize; 2]);
+    for line in text.lines() {
+        if let Some(v) = line.strip_prefix("SET_VELOCITY_LIMIT SQUARE_CORNER_VELOCITY=") {
+            now = v.to_string();
+        } else if let Some(name) = line.strip_prefix(";TYPE:") {
+            kind = name.to_string();
+        } else if line.starts_with("G1 X") && line.contains(" E") {
+            let outer = kind == "External perimeter";
+            assert_eq!(now, if outer { "4.0" } else { "9.0" }, "{kind}");
+            seen[outer as usize] += 1;
+        }
+    }
+    assert!(seen[0] > 10 && seen[1] > 10);
+    assert!(!slice(&part, &Settings::default()).unwrap().gcode.contains("SQUARE_CORNER"));
+}

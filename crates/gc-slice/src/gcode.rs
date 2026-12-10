@@ -97,6 +97,8 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
         let _ = writeln!(g, "SET_PRESSURE_ADVANCE ADVANCE={:.4}", s.pressure_advance);
     }
     let mut accel_now = s.accel;
+    let mut kind_accel = s.accel;
+    let mut corner_now = 0.0f64;
     let mut spiral_before = false;
 
     let thread = std::f64::consts::PI * (s.filament / 2.0).powi(2);
@@ -475,6 +477,10 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                     Some(here) if !layer.inside.is_empty() && gap > 2.0 => inside_way(&layer.inside, here, points[0]).unwrap_or_default(),
                     _ => Vec::new(),
                 };
+                if s.set_accel && s.travel_accel > 0.0 && s.travel_accel != accel_now && gap > 2.0 {
+                    let _ = writeln!(g, "M204 S{:.0}", s.travel_accel);
+                    accel_now = s.travel_accel;
+                }
                 let mut here = at;
                 // (Lifted up a slope: the first stretch of the way climbs.)
                 let mut climb = if lifted && s.lift_slope > 0.0 { s.lift / s.lift_slope.clamp(1.0, 89.0).to_radians().tan() } else { 0.0 };
@@ -537,20 +543,28 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                     Kind::Top => s.accels[4],
                     _ => 0.0,
                 };
-                let accel = if kind == Kind::Bridge && s.bridge_accel > 0.0 {
+                if s.corner_outer > 0.0 && s.corner > 0.0 {
+                    let corner = if kind == Kind::OuterWall { s.corner_outer } else { s.corner };
+                    if corner != corner_now {
+                        let _ = writeln!(g, "SET_VELOCITY_LIMIT SQUARE_CORNER_VELOCITY={corner:.1}");
+                        corner_now = corner;
+                    }
+                }
+                kind_accel = if kind == Kind::Bridge && s.bridge_accel > 0.0 {
                     s.bridge_accel
                 } else if own > 0.0 {
                     own
                 } else {
                     s.accel
                 };
-                if s.set_accel && accel > 0.0 && accel != accel_now {
-                    let _ = writeln!(g, "M204 S{accel:.0}");
-                    accel_now = accel;
-                }
+            }
+            // (Also after a move that had an acceleration of its own.)
+            if s.set_accel && kind_accel > 0.0 && kind_accel != accel_now {
+                let _ = writeln!(g, "M204 S{kind_accel:.0}");
+                accel_now = kind_accel;
             }
             let speed = if n == 0 {
-                s.first_speed
+                if s.first_infill_speed > 0.0 && matches!(kind, Kind::Solid | Kind::Top | Kind::Infill) { s.first_infill_speed } else { s.first_speed }
             } else {
                 match kind {
                     Kind::OuterWall => s.outer_wall_speed,
@@ -596,6 +610,8 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                 // A trickle: a tenth of a line.
                 Kind::Iron => per_mm * (s.iron_spacing.clamp(0.05, 0.5) / s.width) * s.iron_flow.clamp(0.0, 1.0),
                 _ if path.width > 0.0 => ((path.width - h).max(0.0) * h + std::f64::consts::PI * (h / 2.0).powi(2)) / thread * s.flow,
+                Kind::Support if s.support_width > 0.0 => ((s.support_width.clamp(s.width * 0.6, s.width * 1.6) - h).max(0.0) * h + std::f64::consts::PI * (h / 2.0).powi(2)) / thread * s.flow,
+                Kind::Top if n > 0 && s.top_flow > 0.0 => per_mm * s.top_flow.clamp(0.5, 1.5),
                 _ => per_mm,
             };
             // (A tile of a flow print gets its own share of plastic.)

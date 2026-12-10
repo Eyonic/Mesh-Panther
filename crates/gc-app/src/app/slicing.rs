@@ -837,6 +837,24 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         outer_width: number("external_perimeter_extrusion_width", 0.0).clamp(0.0, 1.2),
         top_width: number("top_infill_extrusion_width", 0.0).clamp(0.0, 1.2),
         infill_width: number("infill_extrusion_width", 0.0).clamp(0.0, 1.2),
+        support_width: number("support_material_extrusion_width", 0.0).clamp(0.0, 1.2),
+        support_air_below: match number("support_material_bottom_contact_distance", 0.0) {
+            d if d > 0.0 => (d / (s.layer as f64).max(0.05)).round().clamp(1.0, 3.0) as usize,
+            _ => 0,
+        },
+        support_roof_rings: profile_value(&ini, "support_material_interface_pattern").is_some_and(|v| v.trim() == "concentric"),
+        infill_overlap: match number("infill_overlap", 25.0) {
+            // (In percent of a line, or in mm.)
+            v if v > 1.0 => v / 100.0,
+            v => v / number("extrusion_width", base.width).max(0.2),
+        }
+        .clamp(0.0, 0.5),
+        infill_first: number("infill_first", 0.0) > 0.5,
+        travel_accel: number("travel_acceleration", 0.0).clamp(0.0, 50000.0),
+        corner_outer: number("outer_wall_jerk", 0.0).clamp(0.0, 50.0),
+        corner: number("default_jerk", 0.0).clamp(0.0, 50.0),
+        top_flow: number("top_solid_infill_flow_ratio", 0.0).clamp(0.0, 1.5),
+        first_infill_speed: number("first_layer_infill_speed", 0.0).clamp(0.0, 300.0),
         filament: number("filament_diameter", base.filament).clamp(1.0, 3.5),
         walls: if s.walls >= 1 { (s.walls as usize).min(10) } else { number("perimeters", 3.0).clamp(1.0, 10.0) as usize },
         top: if s.top_layers >= 0 { (s.top_layers as usize).min(30) } else { number("top_solid_layers", 5.0).clamp(0.0, 30.0) as usize },

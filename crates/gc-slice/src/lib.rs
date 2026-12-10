@@ -300,6 +300,35 @@ pub struct Settings {
     /// And of the lines of infill (0: as every line). A little wider
     /// makes the infill stronger and quicker, with the same plastic.
     pub infill_width: f64,
+    /// How far the filling reaches into the walls, as a part of a line's
+    /// width (a quarter is usual; more holds better, less shows less
+    /// on the outside).
+    pub infill_overlap: f64,
+    /// The sparse infill of a layer before its walls (the walls then
+    /// lean on it; its lines may show through a thin wall).
+    pub infill_first: bool,
+    /// Layers of air under a support that stands on the part itself
+    /// (0: it stands right on it).
+    pub support_air_below: usize,
+    /// Where a support touches the part it is laid in rings that follow
+    /// its outline, not in straight lines.
+    pub support_roof_rings: bool,
+    /// And of the lines of supports (0: as every line).
+    pub support_width: f64,
+    /// How fast moves without printing speed up, in mm/s2 (0: as the
+    /// line before them). Only with `set_accel`.
+    pub travel_accel: f64,
+    /// How fast the printer takes a corner (Klipper's square corner
+    /// velocity, mm/s): on the wall that shows, and on everything else.
+    /// Both must be set (0: left as the printer has it).
+    pub corner_outer: f64,
+    pub corner: f64,
+    /// How much plastic the top that shows gets, against other lines
+    /// (0 or 1: as much). A little less leaves no ridges.
+    pub top_flow: f64,
+    /// How fast the filling of the first layer is laid, in mm/s (0: as
+    /// everything on the first layer).
+    pub first_infill_speed: f64,
     /// Round holes that stand upright are printed as holes with a few
     /// flat sides that just clear the circle (polyholes): the nozzle cuts
     /// the corners of a round hole and leaves it too small, and does not
@@ -500,6 +529,16 @@ impl Default for Settings {
             outer_width: 0.0,
             top_width: 0.0,
             infill_width: 0.0,
+            support_width: 0.0,
+            support_air_below: 0,
+            support_roof_rings: false,
+            infill_overlap: 0.25,
+            infill_first: false,
+            travel_accel: 0.0,
+            top_flow: 0.0,
+            corner_outer: 0.0,
+            corner: 0.0,
+            first_infill_speed: 0.0,
             polyholes: false,
             outer_first: false,
             sandwich: false,

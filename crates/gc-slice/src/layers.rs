@@ -453,10 +453,11 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         }
     }
     // The room inside the walls, with the infill a quarter line into them.
+    let overlap = s.infill_overlap.clamp(0.0, 0.5);
     let mut inner: Vec<Shapes> = outlines
         .iter()
         .zip(&heights)
-        .map(|(o, (_, h))| grown(o, -(w / 2.0 + (s.walls as f64 - 0.25) * room_of(*h))))
+        .map(|(o, (_, h))| grown(o, -(w / 2.0 + (s.walls as f64 - overlap) * room_of(*h))))
         .collect();
     // More walls in a spot: there the room begins further in.
     let most_walls = s.spots.iter().filter_map(|spot| spot.walls).max().unwrap_or(0).min(12);
@@ -465,7 +466,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             for walls in s.walls + 1..=most_walls {
                 let there = in_spots(heights[i].0, &|spot| spot.walls.is_some_and(|n| n.min(12) >= walls));
                 if !there.is_empty() {
-                    inner[i] = without(&inner[i], &without(&there, &grown(&outlines[i], -(w / 2.0 + (walls as f64 - 0.25) * room_of(heights[i].1)))));
+                    inner[i] = without(&inner[i], &without(&there, &grown(&outlines[i], -(w / 2.0 + (walls as f64 - overlap) * room_of(heights[i].1)))));
                 }
             }
         }
@@ -588,6 +589,16 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             }
             carried = opened(&carried, w);
             supports[i] = carried.clone();
+        }
+        // (Air under a support that stands on the part.)
+        if !s.tree_supports && s.support_air_below > 0 {
+            for i in (1..n).rev() {
+                for below in i.saturating_sub(s.support_air_below.min(3))..i {
+                    if !supports[i].is_empty() {
+                        supports[i] = opened(&without(&supports[i], &grown(&outlines[below], s.support_gap * 0.5)), w);
+                    }
+                }
+            }
         }
         if s.tree_supports {
             (supports, stems) = crate::tree::grow(&hang_at, &outlines, &heights, s);
@@ -745,8 +756,22 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             for points in fill::lines(&without(&supports[i], &close), far, 0.0) {
                 paths.push(Path { kind: Kind::Support, points, closed: false, slow: Vec::new(), width: 0.0, lift: Vec::new() });
             }
-            for points in fill::lines(&close, sp + s.support_roof_spacing.max(0.0), std::f64::consts::FRAC_PI_2) {
-                paths.push(Path { kind: Kind::Support, points, closed: false, slow: Vec::new(), width: 0.0, lift: Vec::new() });
+            if s.support_roof_rings {
+                let room = sp + s.support_roof_spacing.max(0.0);
+                let mut left = grown(&close, -room / 2.0);
+                for _ in 0..2000 {
+                    if left.is_empty() {
+                        break;
+                    }
+                    for ring in left.iter().flatten().filter(|c| c.len() > 2) {
+                        paths.push(Path { kind: Kind::Support, points: ring.clone(), closed: true, slow: Vec::new(), width: 0.0, lift: Vec::new() });
+                    }
+                    left = grown(&left, -room);
+                }
+            } else {
+                for points in fill::lines(&close, sp + s.support_roof_spacing.max(0.0), std::f64::consts::FRAC_PI_2) {
+                    paths.push(Path { kind: Kind::Support, points, closed: false, slow: Vec::new(), width: 0.0, lift: Vec::new() });
+                }
             }
         }
         let mut by_island: Vec<(Shapes, Vec<Path>)> = Vec::new();
@@ -1254,9 +1279,16 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         }
         // Of each island its walls, then what fills it, before the next.
         for (island, mine) in by_island {
-            paths.extend(mine);
             let (here, rest): (Vec<Path>, Vec<Path>) = fills.into_iter().partition(|f| fill::inside(&island, f.points[0]));
-            paths.extend(here);
+            if s.infill_first && i > 0 && !s.vase {
+                let (sparse, solid): (Vec<Path>, Vec<Path>) = here.into_iter().partition(|f| f.kind == Kind::Infill);
+                paths.extend(sparse);
+                paths.extend(mine);
+                paths.extend(solid);
+            } else {
+                paths.extend(mine);
+                paths.extend(here);
+            }
             fills = rest;
             // (The top that shows last, in the order it was laid out.)
             let (here, rest): (Vec<Path>, Vec<Path>) = tops.into_iter().partition(|f| fill::inside(&island, f.points[0]));
