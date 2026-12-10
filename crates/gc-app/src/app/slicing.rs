@@ -35,6 +35,8 @@ pub struct SliceSettings {
     pub under_roofs: bool,
     /// Its own slicer makes the seam a slanted overlap.
     pub scarf: bool,
+    /// Its own slicer gives the outside a rough skin.
+    pub fuzzy: bool,
 }
 
 impl Default for SliceSettings {
@@ -54,6 +56,7 @@ impl Default for SliceSettings {
             trees: false,
             under_roofs: false,
             scarf: false,
+            fuzzy: false,
         }
     }
 }
@@ -204,6 +207,7 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         trees: matches!(profile_value(ini, "support_material_style"), Some("organic") | Some("tree")),
         under_roofs: matches!(profile_value(ini, "fill_pattern"), Some("supportcubic") | Some("lightning")),
         scarf: false,
+        fuzzy: matches!(profile_value(ini, "fuzzy_skin"), Some("external") | Some("all")),
     }
 }
 
@@ -336,6 +340,23 @@ pub fn slice_own(stl: &[u8], out: &Path, s: SliceSettings, bed: Bed, tail: &str)
             [(s.pattern as usize).min(5)],
         infill_thins: s.under_roofs,
         scarf: s.scarf,
+        fuzzy: if s.fuzzy { number("fuzzy_skin_thickness", 0.3).clamp(0.05, 1.0) } else { 0.0 },
+        fuzzy_step: number("fuzzy_skin_point_dist", 0.8).clamp(0.2, 5.0),
+        wipe: profile_value(&ini, "wipe") == Some("1"),
+        first_nozzle: {
+            // (As much hotter or colder for the first layer as the profile
+            // has it.)
+            let (first, other) = (number("first_layer_temperature", 0.0), number("temperature", 0.0));
+            if first > 0.0 && other > 0.0 && first != other { (s.nozzle as f64 + first - other).clamp(150.0, 320.0) } else { 0.0 }
+        },
+        fan: if profile_value(&ini, "cooling") == Some("0") && profile_value(&ini, "fan_always_on") == Some("0") {
+            0.0
+        } else {
+            (number("max_fan_speed", 100.0) / 100.0).clamp(0.0, 1.0)
+        },
+        fan_from: number("disable_fan_first_layers", 1.0).clamp(0.0, 100.0) as usize,
+        bridge_flow: number("bridge_flow_ratio", 1.0).clamp(0.5, 1.5),
+        slowest: number("min_print_speed", base.slowest).clamp(1.0, 100.0),
         accel: match number("default_acceleration", 0.0) {
             a if a > 0.0 => a,
             _ => number("machine_max_acceleration_extruding", 0.0),
@@ -429,9 +450,10 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "honeycomb" => s.pattern = 5,
             "light-inside" => s.under_roofs = true,
             "slanted-seam" => s.scarf = true,
+            "rough" => s.fuzzy = true,
             other => match other.strip_suffix('%').and_then(|n| n.parse::<f32>().ok()) {
                 Some(infill) => s.infill = infill.clamp(0.0, 100.0),
-                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, light-inside, slanted-seam, or an infill like 20%")),
+                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, light-inside, slanted-seam, rough, or an infill like 20%")),
             },
         }
     }
@@ -467,9 +489,8 @@ pub fn own_start_and_end(ini: &str, s: &gc_slice::Settings, bed: Bed, top: f64, 
     names.number("z_offset", 0.0);
     names.number("max_print_height", bed.height as f64);
     names.profile(ini);
-    for key in ["temperature", "first_layer_temperature"] {
-        names.number(key, s.nozzle);
-    }
+    names.number("temperature", s.nozzle);
+    names.number("first_layer_temperature", if s.first_nozzle > 0.0 { s.first_nozzle } else { s.nozzle });
     for key in ["bed_temperature", "first_layer_bed_temperature"] {
         names.number(key, s.bed);
     }
@@ -601,6 +622,9 @@ pub fn settings_ui(
         );
         ui.checkbox(&mut s.scarf, "Slanted seam").on_hover_text(
             "The outer wall of every layer begins thin and low and ends thinning out over its own beginning, so the seam is a long overlap and no bump or groove. New and not yet proven on a real print.",
+        );
+        ui.checkbox(&mut s.fuzzy, "Rough skin").on_hover_text(
+            "The outside wall wobbles in and out a little (fuzzy skin): it hides the layer lines and gives grip. Holes and the first layer stay smooth, so the part still fits and sticks.",
         );
         ui.checkbox(&mut s.iron, "Smooth the top").on_hover_text(
             "The nozzle goes over the top of the part once more with a trickle of plastic (ironing). Takes extra time.",

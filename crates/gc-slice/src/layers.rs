@@ -59,7 +59,10 @@ pub fn cut(triangles: &[Triangle], z: f32) -> Shapes {
     }
     // Follow the pieces from end to end until each is back where it began.
     let mut loops: Vec<Vec<P>> = Vec::new();
-    let starts: Vec<[u32; 2]> = next.keys().copied().collect();
+    // (Always from the same place: the same part gives the same lines
+    // every time.)
+    let mut starts: Vec<[u32; 2]> = next.keys().copied().collect();
+    starts.sort_unstable();
     for start in starts {
         while let Some((mut at, mut at_key)) = next.get_mut(&start).and_then(|v| v.pop()) {
             let mut points = vec![at];
@@ -124,7 +127,56 @@ pub fn fewer(points: &[P], slack: f64) -> Vec<P> {
             todo.push((i, b));
         }
     }
-    (0..points.len()).filter(|&i| keep[i]).map(|i| points[i]).collect()
+    let mut out: Vec<P> = (0..points.len()).filter(|&i| keep[i]).map(|i| points[i]).collect();
+    // (The two points it began from were kept whatever they are: one in
+    // the middle of a straight side goes too. Such a point, a hair off
+    // the line, makes a bump when the outline is grown.)
+    let mut a = 0;
+    while out.len() > 3 && a < out.len() {
+        let (before, at, after) = (out[(a + out.len() - 1) % out.len()], out[a], out[(a + 1) % out.len()]);
+        let (dx, dy) = (after[0] - before[0], after[1] - before[1]);
+        let long = (dx * dx + dy * dy).sqrt();
+        let between = (at[0] - before[0]) * dx + (at[1] - before[1]) * dy;
+        if long > 1e-9 && between > 0.0 && between < long * long && ((at[0] - before[0]) * dy - (at[1] - before[1]) * dx).abs() / long <= slack {
+            out.remove(a);
+        } else {
+            a += 1;
+        }
+    }
+    out
+}
+
+/// Shapes without the points that lie right on the line between their
+/// neighbours. Such a point is no corner, but growing an outline makes a
+/// bump of up to a line's width at it now and then.
+fn tidy(shapes: &Shapes) -> Shapes {
+    shapes
+        .iter()
+        .map(|shape| {
+            shape
+                .iter()
+                .map(|contour| {
+                    let mut out = contour.clone();
+                    let mut a = 0;
+                    while out.len() > 3 && a < out.len() {
+                        let (before, at, after) = (out[(a + out.len() - 1) % out.len()], out[a], out[(a + 1) % out.len()]);
+                        let (dx, dy) = (after[0] - before[0], after[1] - before[1]);
+                        let long = (dx * dx + dy * dy).sqrt();
+                        let off = if long > 1e-9 { ((at[0] - before[0]) * dy - (at[1] - before[1]) * dx).abs() / long } else { 0.0 };
+                        let between = (at[0] - before[0]) * dx + (at[1] - before[1]) * dy;
+                        if dist(before, at) < 1e-6 || (off < 1e-4 && between > 0.0 && between < long * long) {
+                            out.remove(a);
+                            // (The one before it is looked at again.)
+                            a = a.saturating_sub(1);
+                        } else {
+                            a += 1;
+                        }
+                    }
+                    out
+                })
+                .collect()
+        })
+        .collect()
 }
 
 /// A shape made `by` mm bigger all round (smaller when negative), with
@@ -134,7 +186,7 @@ pub fn grown(shapes: &Shapes, by: f64) -> Shapes {
         return Shapes::new();
     }
     let style = OutlineStyle::new(by).line_join(LineJoin::Round(0.2));
-    shapes.outline(&style).into_iter().map(|shape| shape.into_iter().map(|c| fewer(&c, 0.005)).filter(|c| c.len() >= 3).collect()).collect()
+    tidy(shapes).outline(&style).into_iter().map(|shape| shape.into_iter().map(|c| fewer(&c, 0.005)).filter(|c| c.len() >= 3).collect()).collect()
 }
 
 /// The same, with corners that stay sharp: for putting back on what was
@@ -144,7 +196,7 @@ fn grown_sharp(shapes: &Shapes, by: f64) -> Shapes {
         return Shapes::new();
     }
     let style = OutlineStyle::new(by).line_join(LineJoin::Miter(0.5));
-    shapes.outline(&style).into_iter().map(|shape| shape.into_iter().map(|c| fewer(&c, 0.005)).filter(|c| c.len() >= 3).collect()).collect()
+    tidy(shapes).outline(&style).into_iter().map(|shape| shape.into_iter().map(|c| fewer(&c, 0.005)).filter(|c| c.len() >= 3).collect()).collect()
 }
 
 fn both(a: &Shapes, b: &Shapes) -> Shapes {
@@ -420,7 +472,11 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                 let kind = if k == 0 { Kind::OuterWall } else { Kind::Wall };
                 // (Only where there is room for the line on both sides of a strip:
                 // two lines on top of each other are worse than none.)
-                for contour in grown_sharp(&grown(&island, -(w * 0.95 + k as f64 * sp)), w * 0.45).into_iter().flatten() {
+                let rings = grown_sharp(&grown(&island, -(w * 0.95 + k as f64 * sp)), w * 0.45);
+                for (hole, contour) in rings.into_iter().flat_map(|shape| shape.into_iter().enumerate().map(|(c, contour)| (c > 0, contour))) {
+                    // (A rough skin on the outside that shows, not in holes
+                    // and not on the bed.)
+                    let contour = if s.fuzzy > 0.0 && k == 0 && i > 0 && !hole { rough(&contour, s.fuzzy, s.fuzzy_step, i as u64) } else { contour };
                     if contour.len() >= 3 {
                         // Where the line hangs out over the layer below, it is
                         // printed slower: by how much of its width has nothing
@@ -717,6 +773,37 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
     layers
 }
 
+/// A closed line made rough: a point every `step` mm or so, each moved
+/// in or out by up to half of `by` mm. The same every time for the same
+/// layer.
+fn rough(contour: &[P], by: f64, step: f64, seed: u64) -> Vec<P> {
+    let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xD1B5_4A32_D192_ED03 ^ contour.len() as u64;
+    let mut chance = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let step = step.max(0.2);
+    let mut out = Vec::new();
+    let mut next = step * (0.75 + 0.5 * chance());
+    for a in 0..contour.len() {
+        let (p, q) = (contour[a], contour[(a + 1) % contour.len()]);
+        let long = dist(p, q);
+        if long < 1e-9 {
+            continue;
+        }
+        let side = [(q[1] - p[1]) / long, (p[0] - q[0]) / long];
+        while next < long {
+            let off = (chance() - 0.5) * by;
+            out.push([p[0] + (q[0] - p[0]) * next / long + side[0] * off, p[1] + (q[1] - p[1]) * next / long + side[1] * off]);
+            next += step * (0.75 + 0.5 * chance());
+        }
+        next -= long;
+    }
+    if out.len() < 3 { contour.to_vec() } else { out }
+}
+
 /// The skirt: a line around the part at a distance, and more of them
 /// outside it on the first layer for as long as it takes to get the
 /// plastic flowing.
@@ -879,4 +966,30 @@ fn bridged(piece: &Shapes, below: &Shapes) -> (f64, f64) {
         }
     }
     best
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_point_in_the_middle_of_a_straight_side_makes_no_bump_when_the_shape_is_grown() {
+        // A round of 32 sides with one more point on a side, right on it
+        // or a hair off: shrunk and grown, it stays round.
+        for off in [-1e-5, -1e-6, -1e-7, 0.0, 1e-7, 1e-6, 1e-5] {
+            for part in [0.1, 0.3, 0.5, 0.55, 0.9] {
+                let mut ring: Vec<P> = (0..32).map(|k| (k as f64 * std::f64::consts::TAU / 32.0).sin_cos()).map(|(s, c)| [110.0 + 30.0 * c, 110.0 + 30.0 * s]).collect();
+                let (a, b) = (ring[5], ring[6]);
+                let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                let long = dx.hypot(dy);
+                ring.insert(6, [a[0] + dx * part + dy / long * off, a[1] + dy * part - dx / long * off]);
+                let shapes: Shapes = vec![vec![ring]];
+                let far = |s: &Shapes| s.iter().flatten().flatten().map(|p| (p[0] - 110.0).hypot(p[1] - 110.0)).fold(0.0, f64::max);
+                let smaller = grown(&shapes, -0.418);
+                assert!(far(&smaller) < 29.59, "a bump out to {} with the point {off} off at {part}", far(&smaller));
+                let wall = grown_sharp(&smaller, 0.198);
+                assert!(far(&wall) < 29.79, "a bump out to {} with the point {off} off at {part}", far(&wall));
+            }
+        }
+    }
 }

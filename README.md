@@ -615,6 +615,13 @@ What it does:
   beginning, so the seam is a long overlap and no bump;
 - a wall that hangs out over the layer below goes slower the further it
   hangs: in three steps, down to well under the speed of a bridge;
+- "Rough skin": the outside wall wobbles in and out a little, which
+  hides layer lines and gives grip; holes and the first layer stay
+  smooth;
+- from your profile too: the nozzle wipes back over the line while the
+  plastic is pulled back, the fan (how hard, from which layer), a
+  hotter or colder first layer, and how much plastic a bridge gets;
+- the same part gives the very same file every time;
 - how long the print takes is worked out with the speeding up and
   slowing down of your profile counted (within a few percent of what
   PrusaSlicer says for the same part);
@@ -652,7 +659,7 @@ What it does not do yet: more than one material, short ways round instead of acr
 been proven on a real print yet, so PrusaSlicer stays the standard.
 
 From a terminal, with your printer profile: `gcode-cad --slice part.stl
-part.gcode [20%] [supports|trees] [raft] [best-side] [smooth] [fine] [lines|squares|triangles|gyroid|cubes|honeycomb] [light-inside] [slanted-seam]`.
+part.gcode [20%] [supports|trees] [raft] [best-side] [smooth] [fine] [lines|squares|triangles|gyroid|cubes|honeycomb] [light-inside] [slanted-seam] [rough]`.
 
 Two tools to judge what it makes, both in `crates/gc-slice/examples`:
 

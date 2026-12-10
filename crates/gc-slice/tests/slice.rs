@@ -689,3 +689,72 @@ fn the_further_a_wall_hangs_out_the_slower_it_goes() {
     // layer below 30.
     assert!(speeds.contains(&540.0) && speeds.contains(&900.0) && speeds.contains(&1800.0), "{speeds:?}");
 }
+
+#[test]
+fn the_nozzle_wipes_back_over_the_line_while_the_plastic_is_pulled_back() {
+    // Two towers: the nozzle hops from the one to the other every layer.
+    let mut part = block([0.0; 3], [10.0, 10.0, 3.0]);
+    part.extend(block([30.0, 0.0, 0.0], [40.0, 10.0, 3.0]));
+    let base = Settings { skirt: false, ..Settings::default() };
+    let (plain, wiped) = (slice(&part, &base).unwrap(), slice(&part, &Settings { wipe: true, ..base.clone() }).unwrap());
+    assert!(!plain.gcode.lines().any(|l| l.starts_with("G1 X") && l.contains(" E-")));
+    assert!(wiped.gcode.lines().filter(|l| l.starts_with("G1 X") && l.contains(" E-")).count() > 20);
+    assert!((wiped.filament_mm / plain.filament_mm - 1.0).abs() < 1e-6);
+    // All that is pulled back comes back, to the last digit.
+    let mut pulled = 0.0f64;
+    for line in wiped.gcode.lines().filter(|l| l.starts_with("G1")) {
+        let Some(e) = line.split_whitespace().find_map(|w| w.strip_prefix('E')).and_then(|e| e.parse::<f64>().ok()) else {
+            continue;
+        };
+        if e < 0.0 {
+            pulled -= e;
+        } else if !line.contains('X') {
+            assert!((pulled - e).abs() < 1e-6, "pulled back {pulled}, pushed out {e}");
+            pulled = 0.0;
+        } else {
+            assert!(pulled < 1e-6, "printing with {pulled} mm pulled back: {line}");
+        }
+    }
+}
+
+#[test]
+fn the_fan_and_a_hotter_first_layer_are_as_asked() {
+    let part = block([0.0; 3], [10.0, 10.0, 2.0]);
+    let text = slice(&part, &Settings { first_nozzle: 215.0, fan: 0.5, fan_from: 3, ..Settings::default() }).unwrap().gcode;
+    assert!(text.contains("M109 S215"));
+    assert!(!layer_of(&text, 0).contains("M104") && layer_of(&text, 1).contains("M104 S210"));
+    assert!(layer_of(&text, 3).contains("M106 S128") && !layer_of(&text, 1).contains("M106") && !layer_of(&text, 4).contains("M106"));
+    assert!(!slice(&part, &Settings { fan: 0.0, ..Settings::default() }).unwrap().gcode.contains("M106"));
+}
+
+#[test]
+fn a_rough_skin_wobbles_the_outside_and_leaves_holes_and_the_first_layer_smooth() {
+    // A block with a square hole through it.
+    let mut part: Vec<Triangle> = Vec::new();
+    for (lo, hi) in [([0.0, 0.0], [30.0, 10.0]), ([0.0, 20.0], [30.0, 30.0]), ([0.0, 10.0], [10.0, 20.0]), ([20.0, 10.0], [30.0, 20.0])] {
+        part.extend(block([lo[0], lo[1], 0.0], [hi[0], hi[1], 3.0]));
+    }
+    let base = Settings { skirt: false, ..Settings::default() };
+    let rough = slice(&part, &Settings { fuzzy: 0.3, ..base.clone() }).unwrap();
+    let smooth = slice(&part, &base).unwrap();
+    // How far the outer wall strays from the straight sides of the block
+    // (95.22 and 124.78) and of the hole (105.22 and 114.78 from the middle).
+    let stray = |text: &str, layer: usize, sides: [f64; 2]| {
+        printed(layer_of(text, layer), "External perimeter")
+            .iter()
+            .filter(|(_, b)| [b[0], b[1]].iter().all(|v| (104.0..116.0).contains(v)) == (sides[0] > 100.0))
+            .filter(|(_, b)| [b[0], b[1]].iter().any(|v| sides.iter().any(|s| (v - s).abs() < 0.3)))
+            .map(|(_, b)| [b[0], b[1]].iter().flat_map(|v| sides.iter().map(move |s| (v - s).abs())).fold(f64::MAX, f64::min))
+            .fold(0.0, f64::max)
+    };
+    let (outside, hole) = ([95.22, 124.78], [104.78, 115.22]);
+    assert!(stray(&smooth.gcode, 5, outside) < 0.01);
+    let wobble = stray(&rough.gcode, 5, outside);
+    assert!((0.08..=0.151).contains(&wobble), "{wobble}");
+    let (in_hole, on_bed) = (stray(&rough.gcode, 5, hole), stray(&rough.gcode, 0, outside));
+    // (The corners of the wall round a hole are round by themselves.)
+    assert!((in_hole - stray(&smooth.gcode, 5, hole)).abs() < 1e-9 && on_bed < 0.01, "{in_hole} in the hole, {on_bed} on the bed");
+    // Many short lines, and about as much plastic.
+    assert!(printed(layer_of(&rough.gcode, 5), "External perimeter").len() > 150);
+    assert!((rough.filament_mm / smooth.filament_mm - 1.0).abs() < 0.03);
+}

@@ -11,6 +11,7 @@ fn away(a: P, b: P) -> f64 {
 /// The G-code of a sliced part: relative extrusion, millimetres.
 pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
     let mut g = String::new();
+    let first_nozzle = if s.first_nozzle > 0.0 { s.first_nozzle } else { s.nozzle };
     let _ = writeln!(g, "; made by gcode-cad's own slicer");
     let _ = writeln!(g, "; layer {} mm, line {} mm, {} walls, {}% infill", s.layer, s.width, s.walls, s.infill);
     if s.start.trim().is_empty() {
@@ -18,12 +19,12 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
             g,
             "G90\nM83\nM140 S{bed}\nM104 S150\nG28\nG1 Z20 F600\nM190 S{bed}\nM109 S{nozzle}\nG92 E0\n",
             bed = s.bed,
-            nozzle = s.nozzle
+            nozzle = first_nozzle
         );
     } else {
         // (A start that does not heat by itself is heated for.)
         if !s.start.contains("M109") && !s.start.contains("M104") {
-            let _ = write!(g, "M140 S{bed}\nM104 S{nozzle}\nM190 S{bed}\nM109 S{nozzle}\n", bed = s.bed, nozzle = s.nozzle);
+            let _ = write!(g, "M140 S{bed}\nM104 S{nozzle}\nM190 S{bed}\nM109 S{nozzle}\n", bed = s.bed, nozzle = first_nozzle);
         }
         g.push_str(s.start.trim_end());
         g.push('\n');
@@ -34,6 +35,8 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
     let mut at: Option<P> = None;
     let (mut filament, mut travel) = (0.0f64, 0.0f64);
     let mut pulled_back = false;
+    // The line just printed, from where the nozzle is: wiped along.
+    let mut trail: Vec<P> = Vec::new();
     // Every move the nozzle makes, for working out how long it all takes.
     let mut moves: Vec<Move> = Vec::new();
     // Where each layer begins in the text, and at which move: for telling
@@ -44,14 +47,17 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
         marks.push((g.len(), moves.len()));
         let _ = writeln!(g, "G1 Z{:.3} F600", layer.z);
         moves.push(Move::still(layer.height / 10.0));
-        if n == 1 {
-            g.push_str("M106 S255\n");
+        if n == s.fan_from && s.fan > 0.0 {
+            let _ = writeln!(g, "M106 S{:.0}", s.fan.min(1.0) * 255.0);
+        }
+        if n == 1 && first_nozzle != s.nozzle {
+            let _ = writeln!(g, "M104 S{}", s.nozzle);
         }
         // A line is a flat strip with round sides.
         let h = layer.height;
         let per_mm = ((s.width - h) * h + std::f64::consts::PI * (h / 2.0).powi(2)) / thread * s.flow;
         // (Over open air the line is a round thread, as thick as the hole.)
-        let bridge_per_mm = std::f64::consts::PI * (s.nozzle_hole / 2.0).powi(2) / thread * s.flow;
+        let bridge_per_mm = std::f64::consts::PI * (s.nozzle_hole / 2.0).powi(2) / thread * s.flow * s.bridge_flow;
         let mut left: Vec<&crate::Path> = layer.paths.iter().collect();
         // How long this layer takes as it is, and how much slower it must
         // go to take long enough.
@@ -159,8 +165,37 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
             let gap = at.map_or(f64::MAX, |here| away(here, points[0]));
             if gap > 1e-6 {
                 if gap > 2.0 && !pulled_back && s.retract > 0.0 {
-                    let _ = writeln!(g, "G1 E-{:.3} F{:.0}", s.retract, s.retract_speed * 60.0);
-                    moves.push(Move::still(s.retract / s.retract_speed.max(1.0)));
+                    // (Wiping: back over the line just printed for as long
+                    // as pulling back takes.)
+                    let mut left = s.retract;
+                    if s.wipe && trail.len() > 1 {
+                        let speed = s.travel_speed * 0.8;
+                        let reach = s.retract / s.retract_speed.max(1.0) * speed;
+                        let mut gone = 0.0;
+                        let _ = writeln!(g, "G1 F{:.0}", speed * 60.0);
+                        for pair in trail.windows(2) {
+                            let long = away(pair[0], pair[1]);
+                            if long < 1e-6 {
+                                continue;
+                            }
+                            let d = long.min(reach - gone);
+                            let to = [pair[0][0] + (pair[1][0] - pair[0][0]) * d / long, pair[0][1] + (pair[1][1] - pair[0][1]) * d / long];
+                            // (To the digits written, so all of it comes
+                            // back exactly.)
+                            let e = if gone + d >= reach - 1e-9 { left } else { ((s.retract * d / reach * 1e5).round() / 1e5).min(left) };
+                            let _ = writeln!(g, "G1 X{:.3} Y{:.3} E-{:.5}", to[0], to[1], e);
+                            moves.push(Move::line(pair[0], to, speed));
+                            travel += d;
+                            (left, gone, at) = (left - e, gone + d, Some(to));
+                            if gone >= reach - 1e-9 {
+                                break;
+                            }
+                        }
+                    }
+                    if left > 4e-6 {
+                        let _ = writeln!(g, "G1 E-{:.5} F{:.0}", left, s.retract_speed * 60.0);
+                        moves.push(Move::still(left / s.retract_speed.max(1.0)));
+                    }
                     pulled_back = true;
                 }
                 let _ = writeln!(g, "G1 X{:.3} Y{:.3} F{:.0}", points[0][0], points[0][1], s.travel_speed * 60.0);
@@ -214,7 +249,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                 speed
             };
             // (A small layer is printed slower, to give it time to cool.)
-            let speed = if kind == Kind::Bridge { s.bridge_speed } else { (speed * cool).max(speed.min(10.0)) };
+            let speed = if kind == Kind::Bridge { s.bridge_speed } else { (speed * cool).max(speed.min(s.slowest.max(1.0))) };
             let per_mm = match kind {
                 Kind::Bridge => bridge_per_mm,
                 // A trickle: a tenth of a line.
@@ -272,6 +307,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                     moves.push(Move::line(pair[0].0, pair[1].0, speed));
                 }
                 at = steps.last().map(|step| step.0);
+                trail.clear();
                 continue;
             }
             let mut speed_now = 0.0;
@@ -299,6 +335,12 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                 moves.push(Move::line(pair[0], pair[1], speed));
             }
             at = points.last().copied();
+            // (Wiped back along an open line; along a round one, on over
+            // its beginning.)
+            trail = points;
+            if !path.closed {
+                trail.reverse();
+            }
         }
     }
     if s.retract > 0.0 {

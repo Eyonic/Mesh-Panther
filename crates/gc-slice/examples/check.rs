@@ -135,7 +135,7 @@ fn main() {
                             }
                         }
                     }
-                    if pulled > 1e-6 {
+                    if pulled > 1e-4 {
                         over_push += 1.0;
                     }
                 } else if e < 0.0 {

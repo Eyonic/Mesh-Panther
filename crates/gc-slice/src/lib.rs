@@ -129,9 +129,29 @@ pub struct Settings {
     /// Retraction in mm and mm/s.
     pub retract: f64,
     pub retract_speed: f64,
+    /// While the plastic is pulled back the nozzle goes back over the
+    /// line it just printed, so the last drop is wiped off there and not
+    /// left as a blob.
+    pub wipe: bool,
     /// Temperatures in degrees.
     pub nozzle: f64,
     pub bed: f64,
+    /// The nozzle during the first layer, in degrees (0: as all others).
+    pub first_nozzle: f64,
+    /// How hard the fan blows (0 to 1), and from which layer on (0 is
+    /// the first).
+    pub fan: f64,
+    pub fan_from: usize,
+    /// A bridge gets this much of its plastic (1 = as worked out).
+    pub bridge_flow: f64,
+    /// A small layer is slowed down to cool, but never under this speed
+    /// in mm/s.
+    pub slowest: f64,
+    /// A rough skin: the wall that shows wobbles in and out by this many
+    /// mm in all (0: smooth), with a point every `fuzzy_step` mm. Hides
+    /// layer lines and gives grip. Holes stay smooth, so things still fit.
+    pub fuzzy: f64,
+    pub fuzzy_step: f64,
     /// More or less plastic than worked out (1 = as worked out).
     pub flow: f64,
     /// A small picture of the part in the file, for the screen of the
@@ -196,8 +216,16 @@ impl Default for Settings {
             most_flow: 0.0,
             retract: 5.0,
             retract_speed: 60.0,
+            wipe: false,
             nozzle: 210.0,
             bed: 60.0,
+            first_nozzle: 0.0,
+            fan: 1.0,
+            fan_from: 1,
+            bridge_flow: 1.0,
+            slowest: 10.0,
+            fuzzy: 0.0,
+            fuzzy_step: 0.8,
             flow: 1.0,
             picture: false,
             progress: false,
