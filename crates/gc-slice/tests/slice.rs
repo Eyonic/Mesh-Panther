@@ -1112,3 +1112,29 @@ fn flow_tiles_each_get_their_own_share_and_a_fast_tower_asks_more_at_every_step(
         assert!((wide - (6.0 + hole as f64 * 0.1)).abs() < 0.01, "{across:?}");
     }
 }
+
+#[test]
+fn a_round_hole_gets_flat_sides_that_clear_the_circle() {
+    let strip = gc_slice::fit_part();
+    let base = Settings { skirt: false, ..Settings::default() };
+    // The wall round the first hole (6 mm across, its middle 28 mm left of
+    // the middle of the strip... of the whole print, which the lip and
+    // the peg's foot move): how near the middle it comes, and how far.
+    let reach = |settings: &Settings| {
+        let sliced = slice(&strip, settings).unwrap();
+        let wall = printed(layer_of(&sliced.gcode, 10), "External perimeter");
+        // (The smallest ring of wall: found by its middle.)
+        let ring: Vec<&([f64; 2], [f64; 2])> = wall.iter().filter(|(a, _)| (a[0] - 77.0).hypot(a[1] - 99.0) < 4.5).collect();
+        // (How near the middle the wall comes: at the middle of a side.)
+        let near = ring.iter().map(|(a, b)| ((a[0] + b[0]) / 2.0 - 77.0).hypot((a[1] + b[1]) / 2.0 - 99.0)).fold(f64::MAX, f64::min);
+        let far = ring.iter().map(|(a, _)| (a[0] - 77.0).hypot(a[1] - 99.0)).fold(0.0, f64::max);
+        (ring.len(), near, far)
+    };
+    let (round, flat) = (reach(&base), reach(&Settings { polyholes: true, ..base.clone() }));
+    // Round: 48 short sides, the wall 0.22 outside the 3 mm.
+    assert!(round.0 >= 40 && (round.1 - 3.21).abs() < 0.03 && (round.2 - 3.22).abs() < 0.03, "{round:?}");
+    // Flat: twelve sides; their middles where the round wall was, their
+    // corners further out.
+    assert!((12..=24).contains(&flat.0), "{flat:?}");
+    assert!((flat.1 - 3.21).abs() < 0.03 && flat.2 > 3.3 && flat.2 < 3.4, "{flat:?}");
+}

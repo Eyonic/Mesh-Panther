@@ -321,6 +321,29 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             }
         }
     }
+    if s.polyholes {
+        for outline in &mut outlines {
+            let mut flats = Shapes::new();
+            for hole in outline.iter().flat_map(|shape| shape.iter().skip(1)).filter(|hole| hole.len() >= 10) {
+                // Round: every point as far from the middle as the others.
+                let count = hole.len() as f64;
+                let mid = [hole.iter().map(|p| p[0]).sum::<f64>() / count, hole.iter().map(|p| p[1]).sum::<f64>() / count];
+                let far: Vec<f64> = hole.iter().map(|p| dist(*p, mid)).collect();
+                let r = far.iter().fold(0.0f64, |a, b| a.max(*b));
+                if !(0.5..=12.0).contains(&r) || far.iter().any(|d| r - d > (r * 0.02).max(0.03)) {
+                    continue;
+                }
+                // (Two sides for every mm across, and never fewer than
+                // the hole had: flat sides that touch the circle.)
+                let sides = ((r * 4.0).round() as usize).max(5).min(hole.len());
+                let out = r / (std::f64::consts::PI / sides as f64).cos();
+                flats.push(vec![(0..sides).map(|k| (k as f64 * std::f64::consts::TAU / sides as f64).sin_cos()).map(|(sin, cos)| [mid[0] + out * cos, mid[1] + out * sin]).collect()]);
+            }
+            if !flats.is_empty() {
+                *outline = without(outline, &flats.simplify_shape(FillRule::NonZero));
+            }
+        }
+    }
     if s.hole_grow > 0.0 {
         for outline in &mut outlines {
             // (Each hole as a shape of its own, grown, and taken out again.)

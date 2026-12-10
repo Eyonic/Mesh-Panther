@@ -44,6 +44,8 @@ pub struct SliceSettings {
     pub hole_grow: f32,
     /// Its own slicer prints this many of the part side by side.
     pub copies: u32,
+    /// Its own slicer prints round holes with flat sides, true to size.
+    pub polyholes: bool,
     /// Its own slicer puts round pads under sharp corners.
     pub ears: bool,
     /// Its own slicer prints the wall that shows between the inner ones.
@@ -75,6 +77,7 @@ impl Default for SliceSettings {
             fuzzy: false,
             hole_grow: 0.0,
             copies: 1,
+            polyholes: false,
             ears: false,
             sandwich: false,
             vase: false,
@@ -234,6 +237,7 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         fuzzy: matches!(profile_value(ini, "fuzzy_skin"), Some("external") | Some("all")),
         hole_grow: tuned("hole_grow").clamp(0.0, 1.0) as f32,
         copies: 1,
+        polyholes: false,
         ears: false,
         sandwich: false,
         vase: profile_value(ini, "spiral_vase") == Some("1"),
@@ -431,6 +435,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
             .map(|key| number(key, 0.0).clamp(0.0, 50000.0)),
         ears: if s.ears { 12.0 } else { 0.0 },
         sandwich: s.sandwich,
+        polyholes: s.polyholes,
         most_flow: match (number("filament_max_volumetric_speed", 0.0), number("max_volumetric_speed", 0.0)) {
             (a, b) if a > 0.0 && b > 0.0 => a.min(b),
             (a, b) => a.max(b),
@@ -530,6 +535,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "rings" => s.pattern = 6,
             "vase" => s.vase = true,
             "ears" => s.ears = true,
+            "polyholes" => s.polyholes = true,
             "sandwich" => s.sandwich = true,
             "inside-travel" => s.inside_travel = true,
             "light-inside" => s.under_roofs = true,
@@ -542,7 +548,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             }
             other => match other.strip_suffix('%').and_then(|n| n.parse::<f32>().ok()) {
                 Some(infill) => s.infill = infill.clamp(0.0, 100.0),
-                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, vase, ears, sandwich, inside-travel, light-inside, adaptive, slanted-seam, rough, x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
+                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, vase, ears, polyholes, sandwich, inside-travel, light-inside, adaptive, slanted-seam, rough, x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
             },
         }
     }
@@ -901,6 +907,9 @@ pub fn settings_ui(
                 "Printed holes come out a little smaller than drawn. This makes every hole and opening inside the part that much wider all round, so a screw or a shaft fits. 0.1 mm is a usual value; a tuning print with a hole tells you yours.",
             );
         });
+        ui.checkbox(&mut s.polyholes, "Round holes with flat sides, true to size").on_hover_text(
+            "A round hole that stands upright is printed with a few flat sides that just clear the circle (a polyhole). The nozzle cuts the corners of a round hole, which leaves it too small; flat sides come out as drawn, so a shaft or a screw of that size goes in.",
+        );
         ui.checkbox(&mut s.ears, "Pads under sharp corners").on_hover_text(
             "A round pad on the bed under every sharp corner of the part (mouse ears). Corners are where a print lifts first; the pads hold them down, with far less to cut off afterwards than a brim all round.",
         );
