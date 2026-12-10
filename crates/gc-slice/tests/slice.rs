@@ -2075,3 +2075,23 @@ fn the_top_can_be_filled_with_rings_with_about_as_much_plastic() {
     let ((lines, _), (rings, _)) = (top(false), top(true));
     assert!(lines > 1.0 && (rings / lines - 1.0).abs() < 0.08, "{lines} {rings}");
 }
+
+#[test]
+fn layers_can_be_thinner_between_two_heights() {
+    let part = block([0.0; 3], [20.0, 20.0, 10.0]);
+    let text = slice(&part, &Settings { layer_between: Some(([4.0, 6.0], 0.1)), ..Settings::default() }).unwrap().gcode;
+    let (mut z, mut thin, mut other_thin) = (0.0f64, 0usize, 0usize);
+    for line in text.lines() {
+        if let Some(v) = line.strip_prefix(";Z:") {
+            z = v.parse().unwrap();
+        } else if let Some(v) = line.strip_prefix(";HEIGHT:") {
+            let h: f64 = v.parse().unwrap();
+            if (h - 0.1).abs() < 1e-6 {
+                if z > 4.0 && z <= 6.0 + 0.11 { thin += 1 } else { other_thin += 1 }
+            }
+        }
+    }
+    assert!((19..=21).contains(&thin) && other_thin == 0, "{thin} {other_thin}");
+    // The part is as tall as before.
+    assert!((z - 10.0).abs() < 0.21, "{z}");
+}

@@ -288,6 +288,12 @@ pub fn heights_of(placed: &[Triangle], s: &Settings) -> Vec<(f64, f64)> {
             h = if level < 1e-6 { thick } else { (s.layer * 0.5 / level).clamp(thin, thick) };
             h = (h * 100.0).round() / 100.0;
         }
+        // (A height asked for by hand, between two levels.)
+        if let Some(([low, high], asked)) = s.layer_between {
+            if from >= low - 1e-6 && from < high - 1e-6 {
+                h = asked.clamp(0.04, (s.nozzle_hole * 0.8).max(0.04));
+            }
+        }
     }
     heights
 }

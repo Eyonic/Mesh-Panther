@@ -125,6 +125,8 @@ pub struct SliceSettings {
     pub band_to: f32,
     pub band_infill: f32,
     pub band_walls: u8,
+    /// And layers this high there (0: as everywhere).
+    pub band_layer: f32,
     /// Its own slicer stops the print at this height in mm (0: never),
     /// for another filament or just to wait.
     pub pause_at: f32,
@@ -202,6 +204,7 @@ impl Default for SliceSettings {
             band_to: 5.0,
             band_infill: 60.0,
             band_walls: 0,
+            band_layer: 0.0,
             pause_at: 0.0,
             pause_change: true,
             all_settings: false,
@@ -403,6 +406,7 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         band_to: 5.0,
         band_infill: 60.0,
         band_walls: 0,
+        band_layer: 0.0,
         pause_at: 0.0,
         pause_change: true,
         all_settings: false,
@@ -851,6 +855,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         contour_tops: s.contour_tops,
         infill_combine: s.infill_combine,
         curl_slow: s.curl_slow,
+        layer_between: (s.band && s.band_to > s.band_from && s.band_layer > 0.0).then(|| ([s.band_from as f64, s.band_to as f64], s.band_layer as f64)),
         seam_tuck: s.seam_tuck,
         slow_layers: if s.slow_layers > 0 { s.slow_layers as usize } else { number("slow_down_layers", 0.0).clamp(0.0, 50.0) as usize },
         pauses: if s.pause_at > 0.0 { vec![(s.pause_at as f64, s.pause_change)] } else { Vec::new() },
@@ -1054,13 +1059,14 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "mind-curl" => s.curl_slow = true,
             "tuck-seam" => s.seam_tuck = true,
             _ if word.starts_with("band@") => {
-                // band@FROM-TO:INFILL[:WALLS], like band@4-8:80:4
+                // band@FROM-TO:INFILL[:WALLS[:LAYER]], like band@4-8:80:4:0.1
                 let bad = || format!("{word}: wanted like band@4-8:80 (from 4 to 8 mm, 80 % infill)");
                 let mut parts = word[5..].split(':');
                 let (from, to) = parts.next().and_then(|r| r.split_once('-')).ok_or_else(bad)?;
                 (s.band, s.band_from, s.band_to) = (true, from.parse().map_err(|_| bad())?, to.parse().map_err(|_| bad())?);
                 s.band_infill = parts.next().ok_or_else(bad)?.parse().map_err(|_| bad())?;
                 s.band_walls = parts.next().map_or(Ok(0), |w| w.parse()).map_err(|_| bad())?;
+                s.band_layer = parts.next().map_or(Ok(0.0), |w| w.parse()).map_err(|_| bad())?;
             }
             _ if word.starts_with("change@") || word.starts_with("pause@") => {
                 let (kind, at) = word.split_once('@').unwrap();
@@ -1747,6 +1753,8 @@ pub fn settings_ui(
                     ui.add(egui::DragValue::new(&mut s.band_infill).speed(1.0).range(0.0..=100.0).suffix(" %"));
                     ui.label("walls");
                     ui.add(egui::DragValue::new(&mut s.band_walls).speed(0.1).range(0..=10)).on_hover_text("0: as everywhere");
+                    ui.label("layers");
+                    ui.add(egui::DragValue::new(&mut s.band_layer).speed(0.01).range(0.0..=0.32).suffix(" mm")).on_hover_text("How high the layers are there: thin for a piece that must look good, thick for one that does not show. 0: as everywhere");
                 });
             }
             ui.checkbox(&mut s.infill_combine, "Infill every other layer, twice as thick").on_hover_text(

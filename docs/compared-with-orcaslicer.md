@@ -14,11 +14,11 @@ left out on purpose.
 | Walls of changing width everywhere (Arachne) | one line down the middle in thin places only | large |
 | Pull-back details: speed of pushing back, extra on restart, least travel | **done** (from the profile); not: on layer change, hop only above a height | |
 | Seam: gap, inner seams staggered, wipe along the loop, slanted seam only where it helps | gap (`seam_gap` in the profile) and a step inward at the end ("Tuck the seam in") **done**; the rest not | small to medium |
-| Bridges: thick bridges, density, a second bridge layer over infill, counterbore holes | flow, speed, acceleration, and tops over infill laid as bridges | medium |
+| Bridges: thick bridges, density, a second bridge layer over infill, counterbore holes | round thick lines, flow, speed, acceleration, and tops over infill laid as bridges; not: density, counterbore holes | small |
 | Overhangs: slow for curled walls, extra walls, every other layer reversed | slowing in steps, and slower over an edge that curls **done**; the rest not | medium |
 | Ironing: pattern, flow, spacing, inset, speed | flow, spacing and speed **done** (from the profile) | |
 | G-code of your own at every layer and at a filament change; scripts afterwards; name of the file | at every layer **done** (`before_layer_gcode`, `layer_gcode` with the layer's number and height); the rest not | small |
-| Layer heights set by hand | automatic only | medium |
+| Layer heights set by hand | automatic, or a height of its own between two levels ("Different between two heights") **done**; no curve drawn by hand | medium |
 | Modifier bodies, settings per height range, bodies that take away | paint, a few values per part, and infill and walls between two heights **done**; modifier bodies not | medium |
 | Flow slowing down ahead of a slower line | climbing only | medium |
 | Pressure advance by acceleration too, with its own tuning print | by flow, table written by hand | medium |
