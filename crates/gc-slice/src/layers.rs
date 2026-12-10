@@ -1234,7 +1234,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                 Some(above) => opened(&without(&inner[i], above), w),
                 None => inner[i].clone(),
             };
-            for points in fill::lines(&top, 0.1, angle + std::f64::consts::FRAC_PI_2) {
+            for points in fill::lines(&top, s.iron_spacing.clamp(0.05, 0.5), angle + std::f64::consts::FRAC_PI_2) {
                 paths.push(Path { kind: Kind::Iron, points, closed: false, slow: Vec::new(), width: 0.0, lift: Vec::new() });
             }
         }

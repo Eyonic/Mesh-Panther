@@ -1832,3 +1832,41 @@ fn short_hops_are_made_without_pulling_back_up_to_the_length_asked() {
     let (_, slow_back) = pulls(2.0, 20.0);
     assert!(slow_back >= 1);
 }
+
+#[test]
+fn g_code_of_your_own_is_written_at_every_layer_with_its_number_and_height() {
+    let part = block([0.0; 3], [10.0, 10.0, 2.0]);
+    let text = slice(&part, &Settings { before_layer: "; before [layer_num]".into(), at_layer: "TIMELAPSE_TAKE_FRAME ; {layer_z}".into(), ..Settings::default() }).unwrap().gcode;
+    let layers = text.matches(";LAYER_CHANGE").count();
+    assert_eq!(text.matches("; before ").count(), layers);
+    assert_eq!(text.matches("TIMELAPSE_TAKE_FRAME").count(), layers);
+    assert!(text.contains("; before 0\n") && text.contains(&format!("; before {}\n", layers - 1)));
+    // After the nozzle is at its height, which it names.
+    let at = text.find("TIMELAPSE_TAKE_FRAME").unwrap();
+    let z = text[..at].lines().rev().find_map(|l| l.strip_prefix("G1 Z")).unwrap().split(' ').next().unwrap().to_string();
+    assert!(text[at..].lines().next().unwrap().ends_with(&z));
+}
+
+#[test]
+fn the_wall_that_shows_can_stop_short_of_its_beginning() {
+    let part = block([0.0; 3], [20.0, 20.0, 2.0]);
+    let outer = |gap: f64| -> f64 {
+        let text = slice(&part, &Settings { seam_gap: gap, ..Settings::default() }).unwrap().gcode;
+        let (mut on, mut at, mut long) = (false, [0.0f64; 2], 0.0);
+        for line in layer_of(&text, 5).lines() {
+            if let Some(name) = line.strip_prefix(";TYPE:") {
+                on = name == "External perimeter";
+            } else if line.starts_with("G1 X") {
+                let value = |c: char| line.split_whitespace().find_map(|w| w.strip_prefix(c)).and_then(|v| v.parse::<f64>().ok()).unwrap();
+                let to = [value('X'), value('Y')];
+                if on && line.contains(" E") {
+                    long += (to[0] - at[0]).hypot(to[1] - at[1]);
+                }
+                at = to;
+            }
+        }
+        long
+    };
+    let (closed, short) = (outer(0.0), outer(0.3));
+    assert!((closed - short - 0.3).abs() < 0.01, "{closed} {short}");
+}

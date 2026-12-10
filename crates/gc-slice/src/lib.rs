@@ -147,7 +147,15 @@ pub struct Settings {
     pub bridge_speed: f64,
     /// The top is gone over once more with a hot nozzle and a trickle of
     /// plastic, to make it smooth.
+    /// The wall that shows stops this many mm short of its own beginning,
+    /// so the two ends do not pile up into a bump (0: closes fully).
+    pub seam_gap: f64,
     pub iron: bool,
+    /// Its lines this far apart, with this share of a line's plastic,
+    /// at this speed (0: that of the wall that shows).
+    pub iron_spacing: f64,
+    pub iron_flow: f64,
+    pub iron_speed: f64,
     /// Thin layers where the outside slopes, thick ones where it stands
     /// upright (between half and 1.4 times the layer height).
     pub adaptive: bool,
@@ -359,6 +367,10 @@ pub struct Settings {
     /// G-code before and after the print; empty: a plain, safe one.
     pub start: String,
     pub end: String,
+    /// G-code of your own before every layer begins and when the nozzle
+    /// has come to its height. `[layer_num]` and `[layer_z]` are filled in.
+    pub before_layer: String,
+    pub at_layer: String,
 }
 
 impl Default for Settings {
@@ -398,7 +410,11 @@ impl Default for Settings {
             raft_layers: 0,
             nozzle_hole: 0.4,
             bridge_speed: 25.0,
+            seam_gap: 0.0,
             iron: false,
+            iron_spacing: 0.1,
+            iron_flow: 0.15,
+            iron_speed: 0.0,
             adaptive: false,
             layer_seconds: 6.0,
             wall_speed: 60.0,
@@ -475,6 +491,8 @@ impl Default for Settings {
             centre: [110.0, 110.0],
             start: String::new(),
             end: String::new(),
+            before_layer: String::new(),
+            at_layer: String::new(),
         }
     }
 }

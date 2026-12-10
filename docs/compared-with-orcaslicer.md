@@ -10,14 +10,14 @@ left out on purpose.
 |---|---|---|
 | Fan harder on bridges and overhangs | **done** (from `bridge_fan_speed` in the profile) | |
 | Pause or filament change at a height | **done** ("Stop at a height") | |
-| Supports: gap above and below, pattern where they touch, tree settings | one layer of air, fixed; nothing to set | medium |
+| Supports: gap above and below, pattern where they touch, tree settings | air above settable ("Come off easier", or the contact distance of the profile); the rest fixed | medium |
 | Walls of changing width everywhere (Arachne) | one line down the middle in thin places only | large |
-| Pull-back details: speed of pushing back, extra on restart, least travel, on layer change, hop only above a height | length, speed, wipe and lift along a slope | small |
-| Seam: gap, inner seams staggered, wipe along the loop, slanted seam only where it helps | places, paint and one fixed slanted seam | small to medium |
-| Bridges: thick bridges, density, a second bridge layer over infill, counterbore holes | flow, speed and acceleration only | medium |
+| Pull-back details: speed of pushing back, extra on restart, least travel | **done** (from the profile); not: on layer change, hop only above a height | |
+| Seam: gap, inner seams staggered, wipe along the loop, slanted seam only where it helps | gap **done** (`seam_gap` in the profile); the rest not | small to medium |
+| Bridges: thick bridges, density, a second bridge layer over infill, counterbore holes | flow, speed, acceleration, and tops over infill laid as bridges | medium |
 | Overhangs: slow for curled walls, extra walls, every other layer reversed | slowing in steps only | medium |
-| Ironing: pattern, flow, spacing, inset, speed | one switch | small |
-| G-code of your own at every layer and at a filament change; scripts afterwards; name of the file | start and end only | small |
+| Ironing: pattern, flow, spacing, inset, speed | flow, spacing and speed **done** (from the profile) | |
+| G-code of your own at every layer and at a filament change; scripts afterwards; name of the file | at every layer **done** (`before_layer_gcode`, `layer_gcode` with the layer's number and height); the rest not | small |
 | Layer heights set by hand | automatic only | medium |
 | Modifier bodies, settings per height range, bodies that take away | paint and a few values per part | medium |
 | Flow slowing down ahead of a slower line | climbing only | medium |

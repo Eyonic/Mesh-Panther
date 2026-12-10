@@ -870,6 +870,10 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         retract: number("retract_length", base.retract).clamp(0.0, 10.0),
         retract_speed: number("retract_speed", base.retract_speed).clamp(5.0, 200.0),
         retract_least: number("retract_before_travel", 2.0).clamp(0.0, 50.0),
+        seam_gap: number("seam_gap", 0.0).clamp(0.0, 1.0),
+        iron_spacing: number("ironing_spacing", base.iron_spacing).clamp(0.05, 0.5),
+        iron_flow: (number("ironing_flowrate", base.iron_flow * 100.0) / 100.0).clamp(0.02, 0.6),
+        iron_speed: number("ironing_speed", 0.0).clamp(0.0, 200.0),
         retract_back_speed: number("deretract_speed", 0.0).clamp(0.0, 200.0),
         retract_extra: number("retract_restart_extra", 0.0).clamp(-1.0, 2.0),
         flow: number("extrusion_multiplier", 1.0).clamp(0.5, 1.5),
@@ -944,7 +948,14 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
     // One that cannot be read is said so, and a plain one is used.
     let (top, count) = gc_slice::top_of(&triangles, &settings);
     let (start, end, note) = own_start_and_end(&ini, &settings, bed, top, count);
-    let settings = gc_slice::Settings { start, end, ..settings };
+    // (G-code of your own at every layer, when it asks nothing but the
+    // number and the height of the layer.)
+    let own = |key: &str| {
+        let text = profile_value(&ini, key).unwrap_or("").replace("\\n", "\n");
+        let plain = ["[layer_num]", "{layer_num}", "[layer_z]", "{layer_z}"].iter().fold(text.clone(), |t, name| t.replace(name, ""));
+        if plain.contains(['{', '[']) || plain.lines().all(|l| l.trim().is_empty() || l.trim_start().starts_with(';')) { String::new() } else { text }
+    };
+    let settings = gc_slice::Settings { start, end, before_layer: own("before_layer_gcode"), at_layer: own("layer_gcode"), ..settings };
     let sliced = gc_slice::slice(&triangles, &settings)?;
     let mut gcode = sliced.gcode;
     if let Some(note) = note {

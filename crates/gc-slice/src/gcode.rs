@@ -158,9 +158,22 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
             let _ = writeln!(g, "{}", if *change { "M600 ; another filament" } else { "PAUSE ; wait here" });
         }
         marks.push((g.len(), moves.len()));
+        let own = |text: &str| {
+            let mut text = text.to_string();
+            for (name, value) in [("layer_num", format!("{n}")), ("layer_z", format!("{:.3}", layer.z))] {
+                text = text.replace(&format!("[{name}]"), &value).replace(&format!("{{{name}}}"), &value);
+            }
+            text
+        };
+        if !s.before_layer.trim().is_empty() {
+            let _ = writeln!(g, "{}", own(s.before_layer.trim_end()));
+        }
         if !layer.spiral {
             let _ = writeln!(g, "G1 Z{:.3} F600", layer.z);
             moves.push(Move::still(layer.height / 10.0));
+        }
+        if !s.at_layer.trim().is_empty() {
+            let _ = writeln!(g, "{}", own(s.at_layer.trim_end()));
         }
         if let Some(tune) = &s.tune {
             let step = (((layer.z - layer.height / 2.0) / tune.every.max(0.2)).floor() as usize).min(tune.steps.max(2) - 1);
@@ -522,7 +535,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                     Kind::Top => s.top_speed,
                     Kind::Bridge => s.bridge_speed,
                     Kind::Thin => if s.thin_speed > 0.0 { s.thin_speed } else { s.outer_wall_speed },
-                    Kind::Iron => s.outer_wall_speed,
+                    Kind::Iron => if s.iron_speed > 0.0 { s.iron_speed } else { s.outer_wall_speed },
                 }
             };
             // (A small round of wall, like that of a screw hole, is
@@ -549,7 +562,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
             let per_mm = match kind {
                 Kind::Bridge => bridge_per_mm,
                 // A trickle: a tenth of a line.
-                Kind::Iron => per_mm * 0.1 * (0.1 / s.width) * 10.0 * 0.15,
+                Kind::Iron => per_mm * (s.iron_spacing.clamp(0.05, 0.5) / s.width) * s.iron_flow.clamp(0.0, 1.0),
                 _ if path.width > 0.0 => ((path.width - h).max(0.0) * h + std::f64::consts::PI * (h / 2.0).powi(2)) / thread * s.flow,
                 _ => per_mm,
             };
@@ -659,6 +672,24 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                 at = steps.last().map(|step| step.0);
                 trail.clear();
                 continue;
+            }
+            // (The wall that shows stops a little short of its beginning.)
+            let mut points = points;
+            if s.seam_gap > 0.0 && n > 0 && kind == Kind::OuterWall && path.closed && !layer.spiral && round > s.seam_gap * 8.0 {
+                let mut left = s.seam_gap;
+                while points.len() > 2 && left > 0.0 {
+                    let (a, b) = (points[points.len() - 2], points[points.len() - 1]);
+                    let long = away(a, b);
+                    if long <= left + 1e-9 {
+                        points.pop();
+                        left -= long;
+                    } else {
+                        let part = (long - left) / long;
+                        let last = points.len() - 1;
+                        points[last] = [a[0] + (b[0] - a[0]) * part, a[1] + (b[1] - a[1]) * part];
+                        left = 0.0;
+                    }
+                }
             }
             let mut speed_now = 0.0;
             // (How much plastic a second the line before this one ended
