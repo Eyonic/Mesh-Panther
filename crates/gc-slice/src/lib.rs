@@ -159,6 +159,9 @@ pub struct Settings {
     pub picture: bool,
     /// How far the print is, told to the printer at every layer (M73).
     pub progress: bool,
+    /// A print for tuning the printer: one setting changes step by step
+    /// as the print rises.
+    pub tune: Option<Tune>,
     /// Where the middle of the part goes on the bed, in mm.
     pub centre: P,
     /// G-code before and after the print; empty: a plain, safe one.
@@ -229,10 +232,73 @@ impl Default for Settings {
             flow: 1.0,
             picture: false,
             progress: false,
+            tune: None,
             centre: [110.0, 110.0],
             start: String::new(),
             end: String::new(),
         }
+    }
+}
+
+/// What a tuning print changes as it rises.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tuned {
+    /// The nozzle temperature in degrees: look for the step with the
+    /// cleanest bridge and the fewest threads between the towers.
+    Temperature,
+    /// Klipper's pressure advance: look for the step with the sharpest
+    /// corners, neither bulging nor rounded off.
+    PressureAdvance,
+    /// How far the plastic is pulled back in mm: look for the lowest
+    /// step with no threads between the towers.
+    Retraction,
+}
+
+/// A tuning print: what changes, from what (at the bed) to what (at the
+/// top), in how many steps, each so many mm high.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tune {
+    pub what: Tuned,
+    pub from: f64,
+    pub to: f64,
+    pub steps: usize,
+    pub every: f64,
+}
+
+impl Tune {
+    /// The value in a step (the lowest is 0).
+    pub fn value(&self, step: usize) -> f64 {
+        let last = self.steps.max(2) - 1;
+        self.from + (self.to - self.from) * step.min(last) as f64 / last as f64
+    }
+
+    /// The part to print: for pressure advance one hollow square tower
+    /// with sharp corners; else two thin towers the nozzle hops between
+    /// (with a bridge from the one to the other in every step when the
+    /// temperature is tuned). A groove all round marks where a step
+    /// begins.
+    pub fn part(&self) -> Vec<Triangle> {
+        fn block(lo: [f64; 3], hi: [f64; 3]) -> Vec<Triangle> {
+            let c = |i: usize| [0, 1, 2].map(|a| if i >> a & 1 == 0 { lo[a] as f32 } else { hi[a] as f32 });
+            let faces = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
+            faces.iter().flat_map(|f| [[c(f[0]), c(f[1]), c(f[2])], [c(f[0]), c(f[2]), c(f[3])]]).collect()
+        }
+        let towers: Vec<([f64; 2], [f64; 2])> = match self.what {
+            Tuned::PressureAdvance => vec![([0.0, 0.0], [40.0, 40.0])],
+            _ => vec![([0.0, 0.0], [12.0, 12.0]), ([32.0, 0.0], [44.0, 12.0])],
+        };
+        let mut part = Vec::new();
+        for step in 0..self.steps.max(2) {
+            let (z0, z1) = (step as f64 * self.every, (step + 1) as f64 * self.every);
+            for (lo, hi) in &towers {
+                part.extend(block([lo[0] + 0.4, lo[1] + 0.4, z0], [hi[0] - 0.4, hi[1] - 0.4, z0 + 0.4]));
+                part.extend(block([lo[0], lo[1], z0 + 0.4], [hi[0], hi[1], z1]));
+            }
+            if self.what == Tuned::Temperature {
+                part.extend(block([11.0, 2.0, z1 - 1.0], [33.0, 10.0, z1]));
+            }
+        }
+        part
     }
 }
 

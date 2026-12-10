@@ -655,6 +655,16 @@ What it does:
   is no profile, or when it cannot be read: the file then says so in its
   first line).
 
+Tuning prints: in the Printer window, under "Tune the printer", or
+`gcode-cad --tune temperature|pressure|pull-back FROM TO OUT.gcode`. A
+small print on which one setting changes step by step from the bed up,
+with a groove where each step begins: two towers with a bridge in every
+step for the nozzle temperature, a square tower for Klipper's pressure
+advance, two towers the nozzle hops between for how far the plastic is
+pulled back. The file lists the value of every step, and the screen of
+the printer shows it while printing. Nothing is sent to the printer
+until you send it yourself.
+
 What it does not do yet: more than one material, short ways round instead of across the part. It has not
 been proven on a real print yet, so PrusaSlicer stays the standard.
 

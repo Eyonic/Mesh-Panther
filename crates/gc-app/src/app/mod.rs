@@ -27,7 +27,7 @@ use crate::loader::{Loaded, Loading, Poll, Source};
 use crate::settings::{self, Settings};
 
 pub use selftest::SelfTestOptions;
-pub use slicing::{install_profile, slice_file, SliceSettings};
+pub use slicing::{install_profile, slice_file, tune_file, SliceSettings};
 
 /// While the camera moves, draw at most this many moves per frame.
 const MOVING_BUDGET: u32 = 1_500_000;

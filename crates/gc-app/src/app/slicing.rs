@@ -302,7 +302,12 @@ pub fn slice(
 /// G-code are plain ones of its own (the profile's are written in
 /// PrusaSlicer's own language).
 pub fn slice_own(stl: &[u8], out: &Path, s: SliceSettings, bed: Bed, tail: &str) -> Result<PathBuf, String> {
-    let triangles = gc_slice::read_stl(stl)?;
+    slice_triangles(gc_slice::read_stl(stl)?, out, s, bed, tail, None)
+}
+
+/// The same from triangles; with `tune`, as a tuning print: hollow, and
+/// one setting changing step by step.
+fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSettings, bed: Bed, tail: &str, tune: Option<gc_slice::Tune>) -> Result<PathBuf, String> {
     let (triangles, turned) = if s.best_side { gc_slice::best_side_down(&triangles) } else { (triangles, false) };
     // A part bigger than the bed is not sliced: it would be printed off
     // the edge.
@@ -408,8 +413,11 @@ pub fn slice_own(stl: &[u8], out: &Path, s: SliceSettings, bed: Bed, tail: &str)
         centre: [centre[0] as f64, centre[1] as f64],
         picture: true,
         progress: true,
+        tune,
         ..base
     };
+    // (A tuning print is a hollow tower: two walls and a floor.)
+    let settings = if tune.is_some() { gc_slice::Settings { infill: 0.0, top: 0, walls: 2, supports: false, raft_layers: 0, scarf: false, fuzzy: 0.0, ..settings } } else { settings };
     // The start and end G-code of the profile, filled in for this print.
     // One that cannot be read is said so, and a plain one is used.
     let (top, count) = gc_slice::top_of(&triangles, &settings);
@@ -457,8 +465,14 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             },
         }
     }
+    slice_own(&bytes, out, s, bed_of(&ini), "")?;
+    Ok(format!("Sliced {} to {} with gcode-cad's own slicer", stl.display(), out.display()))
+}
+
+/// The bed of a printer profile.
+fn bed_of(ini: &str) -> Bed {
     let mut bed = Bed::default();
-    if let Some(shape) = profile_value(&ini, "bed_shape") {
+    if let Some(shape) = profile_value(ini, "bed_shape") {
         let corners: Vec<[f32; 2]> = shape
             .split(',')
             .filter_map(|c| c.split_once('x'))
@@ -469,11 +483,44 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             bed.max = [0, 1].map(|a| corners.iter().map(|c| c[a]).fold(f32::MIN, f32::max));
         }
     }
-    if let Some(high) = profile_value(&ini, "max_print_height").and_then(first_number) {
+    if let Some(high) = profile_value(ini, "max_print_height").and_then(first_number) {
         bed.height = high;
     }
-    slice_own(&bytes, out, s, bed, "")?;
-    Ok(format!("Sliced {} to {} with gcode-cad's own slicer", stl.display(), out.display()))
+    bed
+}
+
+/// A tuning print for the printer of the profile on this computer:
+/// `what` is temperature, pressure or pull-back; says what to look for.
+pub fn tune_file(what: &str, from: f64, to: f64, out: &Path) -> Result<String, String> {
+    use gc_slice::Tuned;
+    let (what, steps, every, look) = match what {
+        "temperature" => (Tuned::Temperature, (((from - to).abs() / 5.0).round() as usize + 1).clamp(2, 12), 8.0, "the step with the cleanest bridge and the fewest threads between the towers"),
+        "pressure" => (Tuned::PressureAdvance, 11, 3.0, "the step with the sharpest corners: not bulging, not rounded off"),
+        "pull-back" => (Tuned::Retraction, 9, 3.0, "the lowest step with no threads between the towers"),
+        other => return Err(format!("\"{other}\" is not one of: temperature, pressure, pull-back")),
+    };
+    let fits = match what {
+        Tuned::Temperature => (170.0..=300.0).contains(&from) && (170.0..=300.0).contains(&to),
+        Tuned::PressureAdvance => (0.0..=2.0).contains(&from) && (0.0..=2.0).contains(&to),
+        Tuned::Retraction => (0.0..=10.0).contains(&from) && (0.0..=10.0).contains(&to),
+    };
+    if !fits || from == to {
+        return Err("Those values do not fit: a temperature is between 170 and 300 degrees, pressure advance between 0 and 2, pulling back between 0 and 10 mm, and the first and the last must differ.".to_string());
+    }
+    let tune = gc_slice::Tune { what, from, to, steps, every };
+    let ini = profile().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+    let mut s = SliceSettings { own: true, supports: false, ..settings_from_profile(&ini) };
+    if what == Tuned::Temperature {
+        // (The first layer at the hottest of the two, to stick.)
+        s.nozzle = from.max(to) as f32;
+    }
+    slice_triangles(tune.part(), out, s, bed_of(&ini), "", Some(tune))?;
+    let values: Vec<String> = (0..steps).map(|k| format!("{:.*}", if what == Tuned::Temperature { 0 } else { 3 }, tune.value(k))).collect();
+    Ok(format!(
+        "Made {}: {steps} steps of {every} mm, from the bed up: {}. Look for {look}.",
+        out.display(),
+        values.join(", ")
+    ))
 }
 
 /// The start and end G-code of a profile filled in for a print, and a

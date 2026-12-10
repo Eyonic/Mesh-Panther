@@ -55,6 +55,10 @@ pub struct PrinterPanel {
     note: Option<Result<String, String>>,
     /// The window has been put in its starting place.
     placed: bool,
+    /// The tuning print asked for: 0 temperature, 1 pressure advance,
+    /// 2 pulling back; and its first and last value for each.
+    tune_what: usize,
+    tune_range: [[f64; 2]; 3],
 }
 
 impl PrinterPanel {
@@ -80,6 +84,8 @@ impl PrinterPanel {
             armed_stop: false,
             note: None,
             placed: false,
+            tune_what: 0,
+            tune_range: [[220.0, 190.0], [0.0, 0.1], [1.0, 5.0]],
         }
     }
 
@@ -397,6 +403,7 @@ impl App {
         let idle = !self.busy();
         let mut open = true;
         let mut ask: Option<bool> = None;
+        let mut tune: Option<(&'static str, f64, f64)> = None;
         let panel = &mut self.printer;
         let mut window = egui::Window::new("Printer")
             .open(&mut open)
@@ -613,6 +620,39 @@ impl App {
                         });
                     }
                 }
+                egui::CollapsingHeader::new("Tune the printer").id_salt("tune-the-printer").default_open(std::env::var_os("GCODE_CAD_SHOW_TUNING").is_some()).show(ui, |ui| {
+                    const WHAT: [(&str, &str, &str, f64, [f64; 2]); 3] = [
+                        ("Temperature", "temperature", " °C", 1.0, [170.0, 300.0]),
+                        ("Pressure advance", "pressure", "", 0.005, [0.0, 2.0]),
+                        ("Pulling back", "pull-back", " mm", 0.1, [0.0, 10.0]),
+                    ];
+                    ui.label("A small print on which one setting changes step by step from the bed up. Print it, look which step came out best, and use that value.");
+                    ui.horizontal(|ui| {
+                        egui::ComboBox::from_id_salt("tune-what").selected_text(WHAT[panel.tune_what.min(2)].0).show_ui(ui, |ui| {
+                            for (n, what) in WHAT.iter().enumerate() {
+                                ui.selectable_value(&mut panel.tune_what, n, what.0);
+                            }
+                        });
+                        let (_, _, unit, speed, range) = WHAT[panel.tune_what.min(2)];
+                        let [from, to] = &mut panel.tune_range[panel.tune_what.min(2)];
+                        ui.label("from");
+                        ui.add(egui::DragValue::new(from).speed(speed).range(range[0]..=range[1]).suffix(unit));
+                        ui.label("to");
+                        ui.add(egui::DragValue::new(to).speed(speed).range(range[0]..=range[1]).suffix(unit));
+                    });
+                    ui.weak(match panel.tune_what {
+                        0 => "Two towers with a bridge in every step. Best: the cleanest bridge and the fewest threads between the towers.",
+                        1 => "A square tower (Klipper only). Best: the sharpest corners, not bulging and not rounded off.",
+                        _ => "Two towers the nozzle hops between. Best: the lowest step with no threads between them.",
+                    });
+                    if icons::button(ui, "Make the tuning print")
+                        .on_hover_text("Makes the G-code and opens it here. Nothing is sent to the printer until you send it yourself.")
+                        .clicked()
+                    {
+                        let range = panel.tune_range[panel.tune_what.min(2)];
+                        tune = Some((WHAT[panel.tune_what.min(2)].1, range[0], range[1]));
+                    }
+                });
                 match &panel.note {
                     Some(Ok(text)) => {
                         ui.label(text);
@@ -628,6 +668,17 @@ impl App {
         }
         if let Some(start) = ask {
             self.printer_ask_send(start);
+        }
+        if let Some((what, from, to)) = tune {
+            let folder = eframe::storage_dir("gcode-cad").unwrap_or_else(std::env::temp_dir).join("tuning");
+            let out = folder.join(format!("tuning-{what}.gcode"));
+            match std::fs::create_dir_all(&folder).map_err(|e| e.to_string()).and_then(|()| super::slicing::tune_file(what, from, to, &out)) {
+                Ok(done) => {
+                    self.printer.note = Some(Ok(done));
+                    self.request_open(&out, ctx);
+                }
+                Err(why) => self.printer.note = Some(Err(why)),
+            }
         }
     }
 }

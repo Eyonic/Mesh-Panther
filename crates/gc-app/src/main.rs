@@ -35,6 +35,9 @@ USAGE:
         with a photo instead of G-code: [--turned] [--flat] [--width MM] [--thickness MM] [--stl OUT.stl] [--save-as OUT.gcode]
     gcode-cad --slice PART.stl OUT.gcode [20%] [supports|trees] [raft] [best-side] [smooth] [fine] [lines|squares|triangles|gyroid|cubes|honeycomb] [light-inside] [slanted-seam] [rough]
                                         slice with gcode-cad's own slicer and your printer profile
+    gcode-cad --tune temperature|pressure|pull-back FROM TO OUT.gcode
+                                           a print for tuning your printer: the setting changes
+                                           step by step from the bed up (pressure: Klipper only)
     gcode-cad --printer-profile FILE.gcode take the printer settings (start and end G-code,
                                            speeds, retraction) from a file PrusaSlicer made;
                                            parts designed here are then sliced the same way
@@ -75,6 +78,10 @@ fn main() -> ExitCode {
         Some("--slice") => match (args.get(1), args.get(2)) {
             (Some(stl), Some(out)) => report(app::slice_file(&PathBuf::from(stl), &PathBuf::from(out), &args[3..]).map(|done| println!("{done}"))),
             _ => usage_error("--slice needs an STL file and a name for the G-code"),
+        },
+        Some("--tune") => match (args.get(1), args.get(2).and_then(|n| n.parse::<f64>().ok()), args.get(3).and_then(|n| n.parse::<f64>().ok()), args.get(4)) {
+            (Some(what), Some(from), Some(to), Some(out)) => report(app::tune_file(what, from, to, &PathBuf::from(out)).map(|done| println!("{done}"))),
+            _ => usage_error("--tune needs what to tune (temperature, pressure or pull-back), the first and the last value, and a name for the G-code"),
         },
         Some("--render") => match headless::RenderArgs::parse(&args[1..]) {
             Ok(render) => report(headless::render(&render)),

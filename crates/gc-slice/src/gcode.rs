@@ -14,6 +14,21 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
     let first_nozzle = if s.first_nozzle > 0.0 { s.first_nozzle } else { s.nozzle };
     let _ = writeln!(g, "; made by gcode-cad's own slicer");
     let _ = writeln!(g, "; layer {} mm, line {} mm, {} walls, {}% infill", s.layer, s.width, s.walls, s.infill);
+    if let Some(tune) = &s.tune {
+        let (what, unit) = match tune.what {
+            crate::Tuned::Temperature => ("nozzle temperature", " C"),
+            crate::Tuned::PressureAdvance => ("pressure advance", ""),
+            crate::Tuned::Retraction => ("pulling back", " mm"),
+        };
+        let _ = writeln!(g, "; a tuning print: {what}, in {} steps of {} mm, from the bed up", tune.steps, tune.every);
+        for step in 0..tune.steps {
+            let digits = if tune.what == crate::Tuned::Temperature { 0 } else { 3 };
+            let _ = writeln!(g, "; step {}: {:.*}{unit}", step + 1, digits, tune.value(step));
+        }
+    }
+    // (How far the plastic is pulled back: a tuning print changes it.)
+    let mut retract = s.retract;
+    let mut step_now: Option<usize> = None;
     if s.start.trim().is_empty() {
         let _ = write!(
             g,
@@ -50,7 +65,33 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
         if n == s.fan_from && s.fan > 0.0 {
             let _ = writeln!(g, "M106 S{:.0}", s.fan.min(1.0) * 255.0);
         }
-        if n == 1 && first_nozzle != s.nozzle {
+        if let Some(tune) = &s.tune {
+            let step = (((layer.z - layer.height / 2.0) / tune.every.max(0.2)).floor() as usize).min(tune.steps.max(2) - 1);
+            // (The first layer keeps its own temperature, to stick.)
+            if step_now != Some(step) && !(tune.what == crate::Tuned::Temperature && n == 0) {
+                step_now = Some(step);
+                let value = tune.value(step);
+                match tune.what {
+                    crate::Tuned::Temperature => {
+                        let _ = writeln!(g, "M104 S{value:.0}\nM117 {value:.0} C");
+                    }
+                    crate::Tuned::PressureAdvance => {
+                        let _ = writeln!(g, "SET_PRESSURE_ADVANCE ADVANCE={value:.4}\nM117 PA {value:.4}");
+                    }
+                    crate::Tuned::Retraction => {
+                        // (Pushed back out first by as much as it was pulled.)
+                        if pulled_back {
+                            let _ = writeln!(g, "G1 E{:.3} F{:.0}", retract, s.retract_speed * 60.0);
+                            pulled_back = false;
+                        }
+                        retract = value.max(0.0);
+                        let _ = writeln!(g, "M117 pull back {value:.2} mm");
+                    }
+                }
+            }
+        }
+        let tuned_heat = s.tune.is_some_and(|t| t.what == crate::Tuned::Temperature);
+        if n == 1 && first_nozzle != s.nozzle && !tuned_heat {
             let _ = writeln!(g, "M104 S{}", s.nozzle);
         }
         // A line is a flat strip with round sides.
@@ -164,13 +205,13 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
             // when that is more than a hop.
             let gap = at.map_or(f64::MAX, |here| away(here, points[0]));
             if gap > 1e-6 {
-                if gap > 2.0 && !pulled_back && s.retract > 0.0 {
+                if gap > 2.0 && !pulled_back && retract > 0.0 {
                     // (Wiping: back over the line just printed for as long
                     // as pulling back takes.)
-                    let mut left = s.retract;
+                    let mut left = retract;
                     if s.wipe && trail.len() > 1 {
                         let speed = s.travel_speed * 0.8;
-                        let reach = s.retract / s.retract_speed.max(1.0) * speed;
+                        let reach = retract / s.retract_speed.max(1.0) * speed;
                         let mut gone = 0.0;
                         let _ = writeln!(g, "G1 F{:.0}", speed * 60.0);
                         for pair in trail.windows(2) {
@@ -182,7 +223,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                             let to = [pair[0][0] + (pair[1][0] - pair[0][0]) * d / long, pair[0][1] + (pair[1][1] - pair[0][1]) * d / long];
                             // (To the digits written, so all of it comes
                             // back exactly.)
-                            let e = if gone + d >= reach - 1e-9 { left } else { ((s.retract * d / reach * 1e5).round() / 1e5).min(left) };
+                            let e = if gone + d >= reach - 1e-9 { left } else { ((retract * d / reach * 1e5).round() / 1e5).min(left) };
                             let _ = writeln!(g, "G1 X{:.3} Y{:.3} E-{:.5}", to[0], to[1], e);
                             moves.push(Move::line(pair[0], to, speed));
                             travel += d;
@@ -205,8 +246,8 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                 }
             }
             if pulled_back {
-                let _ = writeln!(g, "G1 E{:.3} F{:.0}", s.retract, s.retract_speed * 60.0);
-                moves.push(Move::still(s.retract / s.retract_speed.max(1.0)));
+                let _ = writeln!(g, "G1 E{:.3} F{:.0}", retract, s.retract_speed * 60.0);
+                moves.push(Move::still(retract / s.retract_speed.max(1.0)));
                 pulled_back = false;
             }
             if kind_now != Some(kind) {
@@ -343,8 +384,8 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
             }
         }
     }
-    if s.retract > 0.0 {
-        let _ = writeln!(g, "G1 E-{:.3} F{:.0}", s.retract, s.retract_speed * 60.0);
+    if retract > 0.0 {
+        let _ = writeln!(g, "G1 E-{:.3} F{:.0}", retract, s.retract_speed * 60.0);
     }
     let so_far = took(&moves, s.accel);
     let seconds = so_far.last().copied().unwrap_or(0.0);

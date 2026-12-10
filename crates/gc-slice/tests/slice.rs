@@ -758,3 +758,41 @@ fn a_rough_skin_wobbles_the_outside_and_leaves_holes_and_the_first_layer_smooth(
     assert!(printed(layer_of(&rough.gcode, 5), "External perimeter").len() > 150);
     assert!((rough.filament_mm / smooth.filament_mm - 1.0).abs() < 0.03);
 }
+
+#[test]
+fn a_tuning_print_changes_one_setting_step_by_step_as_it_rises() {
+    use gc_slice::{Tune, Tuned};
+    let hollow = Settings { infill: 0.0, top: 0, walls: 2, ..Settings::default() };
+    // Temperature: two towers with a bridge in each step; the first layer
+    // keeps its own heat, after that each step its own.
+    let tune = Tune { what: Tuned::Temperature, from: 220.0, to: 200.0, steps: 5, every: 8.0 };
+    let sliced = slice(&tune.part(), &Settings { tune: Some(tune), nozzle: 220.0, ..hollow.clone() }).unwrap();
+    assert_eq!(sliced.layers, 200);
+    assert!(!layer_of(&sliced.gcode, 0).contains("M104") && layer_of(&sliced.gcode, 1).contains("M104 S220"));
+    for (step, heat) in [(1, 215), (2, 210), (3, 205), (4, 200)] {
+        assert!(layer_of(&sliced.gcode, step * 40).contains(&format!("M104 S{heat}")), "step {step}");
+        assert!(!layer_of(&sliced.gcode, step * 40 + 1).contains("M104"));
+        assert!(layer_of(&sliced.gcode, step * 40 - 5).contains(";TYPE:Bridge infill"), "a bridge under step {step}");
+    }
+    assert!(sliced.gcode.contains("; step 5: 200 C"));
+    // Pressure advance: one tower, told to Klipper at every step.
+    let tune = Tune { what: Tuned::PressureAdvance, from: 0.0, to: 0.1, steps: 11, every: 5.0 };
+    let sliced = slice(&tune.part(), &Settings { tune: Some(tune), ..hollow.clone() }).unwrap();
+    assert!(layer_of(&sliced.gcode, 0).contains("SET_PRESSURE_ADVANCE ADVANCE=0.0000"));
+    assert!(layer_of(&sliced.gcode, 125).contains("SET_PRESSURE_ADVANCE ADVANCE=0.0500"));
+    assert_eq!(sliced.gcode.matches("SET_PRESSURE_ADVANCE").count(), 11);
+    // Pulling back: further at every step, and all of it pushed out again.
+    let tune = Tune { what: Tuned::Retraction, from: 1.0, to: 5.0, steps: 5, every: 5.0 };
+    let sliced = slice(&tune.part(), &Settings { tune: Some(tune), ..hollow }).unwrap();
+    for (step, far) in [(0, "E-1.000"), (2, "E-3.000"), (4, "E-5.000")] {
+        let layer = layer_of(&sliced.gcode, step * 25 + 10);
+        assert!(layer.contains(far) && layer.contains(&far.replace('-', "")), "step {step}: {far}");
+    }
+    let (mut pulled, mut most) = (0.0f64, 0.0f64);
+    for e in sliced.gcode.lines().filter(|l| l.starts_with("G1 E")).filter_map(|l| l.split_whitespace().nth(1)?.strip_prefix('E')?.parse::<f64>().ok()) {
+        pulled -= e;
+        most = most.max(pulled);
+        assert!(pulled > -1e-6, "more pushed out than pulled back");
+    }
+    assert!((most - 5.0).abs() < 1e-6 && (pulled - 5.0).abs() < 1e-6, "{most} at most, {pulled} at the end");
+}
