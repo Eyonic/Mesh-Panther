@@ -1,0 +1,193 @@
+# The slicer inside the program
+
+Under the print settings, "Use gcode-cad's own slicer" slices inside
+gcode-cad, without PrusaSlicer. It is written in Rust for gcode-cad
+(`crates/gc-slice`), with OrcaSlicer as the measure of what a slicer
+should be able to do; none of OrcaSlicer's code is in it.
+
+At first only a few plain choices are in view: **Make it Quick, Everyday,
+Good-looking or Strong**. "All settings" opens the rest in groups, with a
+box to find a setting by a word (the trade's words too: scarf, ironing,
+brim), a row that shows what is switched on, and warnings that come with
+a button that does what helps.
+
+**Painting on the part.** With the brush ("Paint on the part") you drag
+over the part in the 3D view. Five kinds of paint: stronger (more infill,
+another infill shape or more walls only there), the seam here, no
+supports, supports here, and rough skin. The paint is kept in the file.
+
+What it does:
+
+- walls, each layer's begin at the same corner at the back, slower where
+  a wall hangs out over the layer below;
+- one line down the middle where the part, or the room between two
+  walls, is too thin for a wall on each side: as wide as the part is
+  there, also when it forks, runs round or changes in width;
+- a closed ring inside the walls where the outside slopes, so the skin
+  of the part is nowhere thin
+- crossing infill (squares, triangles) joined along the walls, small
+  closed patches filled with rings
+- bodies in one file that run through each other printed as one solid
+- supports only where a bridge cannot carry: a span up to 60 mm from
+  side to side is laid as a bridge with nothing under it
+- the seam, the height of the skirt and the infill shape taken from the
+  printer profile
+- a part bigger than the bed or taller than the printer is refused,
+  with the sizes in the message
+- finer layers where the outside slopes or curves, if you tick
+  "Finer layers on slopes"
+- closed layers on top and below, and the top smoothed once more on
+  request (ironing);
+- small layers printed slower, so they have time to cool;
+- infill as lines, squares, triangles, gyroid waves, cubes (standing on
+  a corner: strong every way, also upward) or a honeycomb (six-sided
+  cells with walls two lines thick);
+- "Less infill deep inside": all of the infill only in the few mm under
+  a top, half of it under that and a quarter deeper down, each line
+  that stays right over one below; a quarter less plastic and time on a
+  tall part;
+- "Adaptive" infill density: all of the infill near every surface (along
+  the walls, under a top, above a floor) and a quarter of it deep
+  inside; on a solid block a quarter less plastic;
+- from one line of infill to the next inside the part the plastic is
+  not pulled back: nothing shows there;
+- "Slanted seam": the outer wall of a layer begins low and thin, rises
+  to its height over 12 mm and ends thinning out over its own
+  beginning, so the seam is a long overlap and no bump;
+- a wall that hangs out over the layer below goes slower the further it
+  hangs: in three steps, down to well under the speed of a bridge;
+- "Rough skin": the outside wall wobbles in and out a little, which
+  hides layer lines and gives grip; holes and the first layer stay
+  smooth;
+- from your profile too: the nozzle wipes back over the line while the
+  plastic is pulled back, the fan (how hard, from which layer), a
+  hotter or colder first layer, and how much plastic a bridge gets;
+- "Copies": so many of the part side by side in one print, as square a
+  block as fits the bed (it says how many fit when it is too many);
+- "Holes wider by": every hole and opening inside the part that much
+  wider all round, so a screw or a shaft fits; the outside stays;
+- the underside on the bed is filled from one side to the other like
+  the top, and the outer wall goes first when your profile says so;
+- "Vase": after the closed bottom one single wall that climbs round and
+  round without stopping, so there is no seam;
+- "Travel inside the part": where going straight to the next line would
+  leave the part and come back in, the nozzle goes along the inside of
+  the wall;
+- infill as rings that follow the walls;
+- from your profile too: how fast the printer speeds up (M204, gentler
+  on bridges), lifting the nozzle on a hop, supports only from the bed;
+- the part bigger or smaller, turned on the bed, mirrored, or lying on
+  another side, without changing the design;
+- with more than one copy on the bed each is named in the file, so
+  Klipper can leave out one that came loose while the others go on
+  (`[exclude_object]` in the printer's settings);
+- the fill running two, three or four ways, layer after layer;
+- the seam at the back, the front, the left or the right of the part,
+  at the nearest corner, or scattered;
+- "Another part on the bed": other STL files printed beside the part
+  in the same print, laid out in rows, each named for Klipper;
+- "Lying on": any side of the part's box, or one of its own flat
+  sides, the biggest first, wherever that faces;
+- supports only where they can stand on the bed, under what lies
+  flatter than an angle you set, and bridges left free up to a length;
+- walls, closed layers on top and underneath, a brim and the overall
+  speed set for one part, or left as your printer settings say;
+- "One part after the other": each part from the bed to its top before
+  the next, laid far enough apart for the print head (you give its
+  size), the lowest first;
+- "Make it Quick, Everyday, Good-looking or Strong": one click sets
+  the handful of settings that go with it;
+- "Cut at height": only the piece under or over a level cut is printed,
+  for a part too tall for the printer; with "Holes for pins" both
+  pieces get holes at the same places in the cut, for bits of filament
+  that line them up;
+- infill "Only what holds the top up": a vault leaning in to the walls
+  under every top, hollow below it (lightning infill);
+- "One wall on top": no rings of inner walls in the top that shows;
+- "Round holes with flat sides, true to size" (polyholes);
+- "Pads under sharp corners" (mouse ears), and "Outer wall between the
+  inner ones" (inner, outer, inner);
+- from your profile too: a seam somewhere else on every layer, the
+  outline a little bigger or smaller, the way the infill runs, roofs and
+  floors by thickness, a skirt as high as the part against draught, and
+  how fast each kind of line speeds up;
+- the same part gives the very same file every time;
+- how long the print takes is worked out with the speeding up and
+  slowing down of your profile counted (within a few percent of what
+  PrusaSlicer says for the same part);
+- the top that shows is filled from one side to the other, never from
+  two sides at once, so it shines evenly without ridges, and at the
+  speed for tops in your profile;
+- a small picture of the part in the file, which the screen of the
+  printer shows beside its name, and at every layer how far the print
+  is and how many minutes are left (M73);
+- never more plastic a second than your profile says the hot end melts:
+  lines that would ask more are printed slower;
+- the first layer a little smaller all round if your profile asks for it
+  (against the "elephant foot" of a squashed first layer);
+- bridges: slow round lines from side to side over open air;
+- supports under what hangs in the air or slopes flatter than the angle
+  in your printer profile: a little wider than what they carry so they
+  stand firm, close layers where they meet the part and on the bed, a
+  layer of air above them; what a bridge can carry gets none;
+- "Lay it on its best side": the part is turned onto the side where the
+  least hangs in the air and the most lies on the bed, when that is
+  clearly better than how it lies;
+- supports as trees on request: a thin plate under what hangs, on
+  trunks that lean together as they go down, grow thicker and keep off
+  the part; about half the plastic of a block under everything;
+- a raft on request: throwaway layers under the part, a little wider,
+  with a tenth of a mm of air so the part comes off;
+- a skirt (with more loops around a small part, until the plastic
+  flows) or a brim; retraction on longer hops;
+- speeds and line width from your printer profile, and its start and end
+  G-code with the `{sums}` and `{if}`s filled in (a plain one when there
+  is no profile, or when it cannot be read: the file then says so in its
+  first line).
+
+Tuning prints: in the Printer window, under "Tune the printer", or
+`gcode-cad --tune WHAT FROM TO OUT.gcode`. A small print on which one
+setting changes step by step, with a groove where each step begins:
+
+- `temperature`: two towers with a bridge in every step;
+- `pressure`: a square tower for Klipper's pressure advance;
+- `pull-back`: two towers the nozzle hops between;
+- `flow`: flat tiles side by side, each with its own share of plastic,
+  counted from the one with the lip;
+- `max-flow`: a long thin tower printed faster at every step, to find
+  how much plastic a second the hot end melts;
+- `corners`: a square tower with fast walls, Klipper's speed through
+  sharp corners changing; `shaper`: the same for the frequency of its
+  input shaper; `speed`: the walls faster at every step, to find the
+  speeds without fine stripes;
+- `fit` (no values): a strip with six holes from 6.0 to 6.5 mm and a
+  6.0 mm peg, to find how much wider holes must be made.
+
+The file lists the value of every step, and the screen of the printer
+shows it while printing. "Keep it for new prints" (or `gcode-cad --tuned
+WHAT VALUE`) writes the value that came out best into your printer
+settings on this computer, so every part sliced from now on uses it.
+Nothing is sent to the printer until you send it yourself.
+
+What it does not do yet: more than one material. It has not
+been proven on a real print yet, so PrusaSlicer stays the standard.
+
+From a terminal, with your printer profile: `gcode-cad --slice part.stl
+part.gcode [quick|good-looking|strong] [20%] [supports|trees] [supports-from-bed] [supports-under30] [raft] [best-side] [smooth] [fine] [lines|squares|triangles|gyroid|cubes|honeycomb|rings] [vase] [ears] [polyholes] [one-top-wall] [tidy-corners] [exact-outside] [gentle-flow] [seam-back|seam-front|seam-left|seam-right|seam-nearest|seam-scattered] [sandwich] [inside-travel] [light-inside|adaptive|roof-only] [slanted-seam] [rough] [three-ways|four-ways] [x3] [holes+0.1] [size150] [turn90] [mirror] [below20|above20] [pins] [also=OTHER.stl] [one-by-one] [walls3] [top5] [bottom4] [brim5] [speed80] [on-front|on-back|on-left|on-right|upside-down|on-flat1]`.
+
+Two tools to judge what it makes, both in `crates/gc-slice/examples`:
+
+- `cargo run --release -p gc-slice --example compare A.gcode B.gcode`
+  lays two sliced files of the same part side by side (PrusaSlicer's and
+  its own, say): per kind of line how far is printed and how much plastic
+  goes in, the travel, the retractions, the layers that differ most.
+- `cargo run --release -p gc-slice --example check FILE.gcode 220 220 280`
+  tests whether a file is safe and sane to send: homed and hot before any
+  plastic, every move on the bed, no blobs, sensible speeds and flow,
+  everything switched off at the end.
+
+Try it from a terminal: `cargo run --release -p gc-slice --example slice
+part.stl part.gcode [infill%] [supports|-] [lines|grid|triangles|gyroid]`.
+
+---
+[Back to the front page](../README.md)
