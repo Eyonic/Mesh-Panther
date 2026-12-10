@@ -1139,6 +1139,9 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         }
         if s.infill > 0.5 || !painted.is_empty() {
             let open = if s.infill > 0.5 { painted.iter().fold(open.clone(), |left, (there, _, _)| without(&left, there)) } else { Shapes::new() };
+            // (Wider lines of infill lie as much further apart.)
+            let infill_wide = if s.infill_width > 0.0 { s.infill_width.clamp(w * 0.8, w * 1.6) } else { w };
+            let sp = sp + infill_wide - w;
             let room = sp / (s.infill.max(0.5) / 100.0).min(1.0);
             let pattern = |open: &Shapes, room: f64, shape: Pattern| -> Vec<Vec<P>> {
                 match shape {
@@ -1227,6 +1230,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             };
             open_before = (plain && !doubled && !open.is_empty()).then(|| (i, open.clone()));
             let thick = if doubled { 2.0 * w - heights[i].1 * (1.0 - std::f64::consts::FRAC_PI_4) } else { 0.0 };
+            let thick = if thick == 0.0 && infill_wide != w { infill_wide } else { thick };
             for points in runs {
                 fills.push(Path { kind: Kind::Infill, points, closed: false, slow: Vec::new(), width: thick, lift: Vec::new() });
             }

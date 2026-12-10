@@ -2134,3 +2134,29 @@ fn with_gentle_flow_a_fast_line_comes_down_before_a_slower_one_that_follows_it()
     assert!(sudden.1 > 0, "{sudden:?}");
     assert!(gentle.1 == 0 && gentle.0 < sudden.0, "{sudden:?} {gentle:?}");
 }
+
+#[test]
+fn wider_lines_of_infill_are_fewer_with_about_the_same_plastic() {
+    let part = block([0.0; 3], [40.0, 40.0, 6.0]);
+    let infill = |wide: f64| -> (f64, f64) {
+        let text = slice(&part, &Settings { infill_width: wide, infill: 20.0, ..Settings::default() }).unwrap().gcode;
+        let (mut on, mut at, mut long, mut e) = (false, [0.0f64; 2], 0.0, 0.0);
+        for line in layer_of(&text, 15).lines() {
+            if let Some(name) = line.strip_prefix(";TYPE:") {
+                on = name == "Internal infill";
+            } else if line.starts_with("G1 X") {
+                let value = |c: char| line.split_whitespace().find_map(|w| w.strip_prefix(c)).and_then(|v| v.parse::<f64>().ok());
+                let to = [value('X').unwrap(), value('Y').unwrap()];
+                if on && line.contains(" E") {
+                    long += (to[0] - at[0]).hypot(to[1] - at[1]);
+                    e += value('E').unwrap();
+                }
+                at = to;
+            }
+        }
+        (long, e)
+    };
+    let ((long, e), (long_wide, e_wide)) = (infill(0.0), infill(0.6));
+    assert!(long_wide < long * 0.85, "{long} {long_wide}");
+    assert!((e_wide / e - 1.0).abs() < 0.12, "{e} {e_wide}");
+}

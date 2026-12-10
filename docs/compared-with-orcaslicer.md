@@ -22,7 +22,7 @@ left out on purpose.
 | Modifier bodies, settings per height range, bodies that take away | paint, a few values per part, and infill and walls between two heights **done**; modifier bodies not | medium |
 | Flow slowing down ahead of a slower line | **done** (with "Slow down and speed up in steps"), where the next line begins where the last one stopped | |
 | Pressure advance by acceleration too, with its own tuning print | by flow, table written by hand | medium |
-| Line width per kind of line (first layer, infill, supports) | general, outer wall, top | small |
+| Line width per kind of line (first layer, infill, supports) | general, outer wall, top, and infill **done** (`infill_extrusion_width` in the profile); first layer and supports not | small |
 | Cornering per kind of line, travel acceleration | not there | small |
 | Speeds: first-layer infill, number of slow layers, where supports touch | slow layers **done** ("Full speed from layer"); the rest not | small |
 | Pattern of top and bottom, flow of the top, overlap of infill and wall | lines from one side, or rings (`top_fill_pattern = concentric` in the profile) **done**; the rest not | small |

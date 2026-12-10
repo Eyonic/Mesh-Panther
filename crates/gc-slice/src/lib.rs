@@ -297,6 +297,9 @@ pub struct Settings {
     /// truer sizes and a smoother top.
     pub outer_width: f64,
     pub top_width: f64,
+    /// And of the lines of infill (0: as every line). A little wider
+    /// makes the infill stronger and quicker, with the same plastic.
+    pub infill_width: f64,
     /// Round holes that stand upright are printed as holes with a few
     /// flat sides that just clear the circle (polyholes): the nozzle cuts
     /// the corners of a round hole and leaves it too small, and does not
@@ -496,6 +499,7 @@ impl Default for Settings {
             pin_hole: [2.0, 6.0],
             outer_width: 0.0,
             top_width: 0.0,
+            infill_width: 0.0,
             polyholes: false,
             outer_first: false,
             sandwich: false,
