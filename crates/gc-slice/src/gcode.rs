@@ -1112,11 +1112,10 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
     if s.accel > 0.0 {
         let _ = writeln!(g, "; (speeding up and slowing down counted, at {:.0} mm/s2)", s.accel);
     }
+    let g = if s.arcs { crate::arcs::weld(&g, 0.03) } else { g };
     Sliced { gcode: g, layers: layers.len(), filament_mm: filament, seconds, travel_mm: travel }
 }
 
-/// What part of its plastic a line of a closed layer of this length
-/// gets: measured values, straight in between.
 /// The point of a closed round nearest to `p`.
 fn nearest_on_ring(ring: &[P], p: P) -> P {
     let (mut best, mut least) = (ring[0], f64::MAX);
@@ -1134,6 +1133,8 @@ fn nearest_on_ring(ring: &[P], p: P) -> P {
     best
 }
 
+/// What part of its plastic a line of a closed layer of this length
+/// gets: measured values, straight in between.
 pub(crate) fn short_line(long: f64) -> f64 {
     const TABLE: [(f64, f64); 10] =
         [(0.0, 0.0), (0.2, 0.4444), (0.4, 0.6145), (0.6, 0.7059), (0.8, 0.7619), (1.5, 0.8571), (2.0, 0.8889), (3.0, 0.9231), (5.0, 0.952), (10.0, 1.0)];

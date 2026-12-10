@@ -2,7 +2,7 @@
 //! send to a printer? Every test says in a line what it looked at.
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let text = std::fs::read_to_string(&args[1]).expect("read the G-code");
+    let text = gc_slice::arcs::straighten(&std::fs::read_to_string(&args[1]).expect("read the G-code"), 0.01);
     let bed: Vec<f64> = args[2..].iter().filter_map(|a| a.parse().ok()).collect();
     let bed = if bed.len() == 3 { [bed[0], bed[1], bed[2]] } else { [220.0, 220.0, 280.0] };
     let thread = std::f64::consts::PI * (1.75f64 / 2.0).powi(2);

@@ -8,6 +8,7 @@
 
 #[allow(dead_code)]
 pub mod arachne;
+pub mod arcs;
 mod fill;
 mod gcode;
 mod layers;
@@ -121,6 +122,9 @@ pub struct Settings {
     /// height is off from a whole number of layers is spread over the
     /// last few layers.
     pub exact_height: bool,
+    /// Round stretches are written as arcs (`G2`/`G3`) instead of many
+    /// short lines. The printer must know arcs (Klipper: `[gcode_arcs]`).
+    pub arcs: bool,
     /// Where a narrow hole stands on a wide one (a sunk hole for a
     /// screw head, printed with the head's side down), the first layer
     /// over the wide hole is laid right across it as a thin skin, to be
@@ -578,6 +582,7 @@ impl Default for Settings {
             scarf: false,
             scarf_not_sharper: 0.0,
             exact_height: false,
+            arcs: false,
             hole_skin: false,
             infill_no_retract: false,
             skirt: true,

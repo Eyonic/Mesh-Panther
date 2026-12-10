@@ -36,7 +36,7 @@ left out on purpose.
 | Raft: gap and how much wider | gap (`raft_contact_distance`) and how much wider (`raft_expansion`) **done**, from the profile | |
 | Bed mesh only under the print | **done**: the start code of the profile can use `first_layer_print_min`, `_max`, `_size` and `adaptive_bed_mesh_min`, `_max` (for `BED_MESH_CALIBRATE MESH_MIN=… MESH_MAX=…`) | |
 | Exact Z height, one extra wall every other layer, infill first, direction of the walls, timelapse | infill first ("Infill before the walls", or `infill_first`) and the direction of the walls (`wall_direction = cw`) and one wall more every other layer ("One wall more every other layer", or `alternate_extra_wall`) **done**; and a photo at every layer for a timelapse ("A photo at every layer": Klipper's `TIMELAPSE_TAKE_FRAME`) **done**; and the exact height ("Exactly as tall as drawn", or `precise_z_height`: what the height is off from whole layers is spread over the last few) **done** | |
-| Arcs (G2/G3), pull-back by the firmware | pull-back by the firmware **done**; arcs not (little gain on Klipper) | small |
+| Arcs (G2/G3), pull-back by the firmware | pull-back by the firmware **done**; arcs **done** ("Curves as arcs", `arcs`, or `arc_fitting = emit_center` / `enable_arc_fitting`: off unless asked for, because Klipper needs `[gcode_arcs]`; a Benchy's file is a third smaller, same plastic and time) | |
 
 ## Measured against PrusaSlicer (2026-12-10)
 

@@ -39,7 +39,7 @@ fn usual(name: &str) -> &'static str {
 }
 
 fn read(path: &str) -> File {
-    let text = std::fs::read_to_string(path).expect("read the G-code");
+    let text = gc_slice::arcs::straighten(&std::fs::read_to_string(path).expect("read the G-code"), 0.01);
     let mut f = File { lo: [f64::MAX; 2], hi: [f64::MIN; 2], ..File::default() };
     let (mut at, mut z, mut e_abs, mut relative, mut feed) = ([0.0f64; 2], 0.0f64, 0.0f64, false, 1800.0f64);
     let mut kind = "other";

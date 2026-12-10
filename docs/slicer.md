@@ -134,6 +134,10 @@ What it does:
   part, with up to six points you drag or type: thin layers where the
   part must look good, thick ones where it does not show, changing
   evenly in between (`curve@0:0.2,10:0.1,20:0.28`);
+- "Curves as arcs": round stretches are written as one arc (G2/G3)
+  instead of many short lines, for a smaller file. Only for a printer
+  that knows arcs: with Klipper, `[gcode_arcs]` must be in printer.cfg
+  (`arcs` on the command line);
 - "Exactly as tall as drawn": the last few layers are each made a little
   thinner or thicker, so a part of 10.1 mm comes out 10.1 mm tall and not
   10.0 or 10.2 (`exact-height` on the command line);
