@@ -72,6 +72,9 @@ pub struct SliceSettings {
     /// How fast its own slicer prints, in percent of the printer
     /// settings' speeds.
     pub speed: f32,
+    /// The quick choice last clicked: 1 quick, 2 everyday, 3 good-looking,
+    /// 4 strong (0: none).
+    pub made_for: u8,
     /// Its own slicer prints the parts on the bed one after the other.
     pub one_by_one: bool,
     /// For that: how far the print head reaches round the nozzle, and how
@@ -142,6 +145,7 @@ impl Default for SliceSettings {
             bottom_layers: -1,
             brim: -1.0,
             speed: 100.0,
+            made_for: 0,
             one_by_one: false,
             head_round: 40.0,
             head_under: 20.0,
@@ -324,6 +328,7 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         bottom_layers: -1,
         brim: -1.0,
         speed: 100.0,
+        made_for: 0,
         one_by_one: false,
         head_round: number_of(ini, "extruder_clearance_radius", 40.0),
         head_under: number_of(ini, "extruder_clearance_height", 20.0),
@@ -506,6 +511,27 @@ fn cut_level(triangles: Vec<gc_slice::Triangle>, s: &SliceSettings) -> Vec<gc_sl
         }
     }
     out
+}
+
+impl SliceSettings {
+    /// The handful of settings that go with what matters most for a
+    /// part: 1 quick, 2 everyday, 3 good-looking, 4 strong. Where the part
+    /// lies, its size, supports and temperatures stay as they are.
+    pub fn make_it(&mut self, what: u8) {
+        let ini = profile().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+        let usual = settings_from_profile(&ini);
+        // First everything this touches back to plain.
+        (self.layer, self.infill, self.pattern) = (usual.layer, usual.infill, usual.pattern);
+        (self.walls, self.top_layers, self.bottom_layers, self.speed, self.fill_ways) = (-1, -1, -1, 100.0, 0);
+        (self.scarf, self.one_top_wall, self.fine, self.iron, self.under_roofs, self.adaptive, self.vault) = (false, false, false, false, false, false, false);
+        match what {
+            1 => (self.layer, self.infill, self.speed, self.under_roofs) = (0.28, 10.0, 130.0, true),
+            3 => (self.layer, self.fine, self.scarf, self.one_top_wall, self.speed) = (0.16, true, true, true, 85.0),
+            4 => (self.walls, self.top_layers, self.bottom_layers, self.infill, self.pattern, self.fill_ways) = (4, 6, 5, 40.0, 4, 1),
+            _ => {}
+        }
+        self.made_for = what;
+    }
 }
 
 /// A number of a profile, or what is usual.
@@ -805,6 +831,9 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
                 add_to_plate(Path::new(&also[5..]))?;
             }
             "pins" => s.cut_pins = true,
+            "quick" => s.make_it(1),
+            "good-looking" => s.make_it(3),
+            "strong" => s.make_it(4),
             "one-by-one" => s.one_by_one = true,
             n if n.strip_prefix("walls").is_some_and(|n| n.parse::<i16>().is_ok_and(|n| (1..=10).contains(&n))) => s.walls = n[5..].parse().unwrap_or(-1),
             n if n.strip_prefix("top").is_some_and(|n| n.parse::<i16>().is_ok_and(|n| (0..=30).contains(&n))) => s.top_layers = n[3..].parse().unwrap_or(-1),
@@ -833,7 +862,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             }
             other => match other.strip_suffix('%').and_then(|n| n.parse::<f32>().ok()) {
                 Some(infill) => s.infill = infill.clamp(0.0, 100.0),
-                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, vase, ears, polyholes, one-top-wall, seam-back, seam-front, seam-left, seam-right, seam-nearest, seam-scattered, sandwich, inside-travel, light-inside, roof-only, adaptive, slanted-seam, rough, three-ways, four-ways, mirror, on-front, on-back, on-left, on-right, upside-down, on-flat1 (its biggest flat side; up to on-flat6), size150 (percent), turn90 (degrees), below20 or above20 (only the piece under or over that height in mm), pins (holes for pins in the cut), also=OTHER.stl (another part on the same bed), one-by-one (the parts one after the other), walls3, top5, bottom4 (so many walls and closed layers), brim5 (a brim so many mm wide), speed80 (percent of the usual speeds), supports-from-bed, supports-under30 (supports under what lies flatter than so many degrees), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
+                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, vase, ears, polyholes, one-top-wall, seam-back, seam-front, seam-left, seam-right, seam-nearest, seam-scattered, sandwich, inside-travel, light-inside, roof-only, adaptive, slanted-seam, rough, three-ways, four-ways, mirror, on-front, on-back, on-left, on-right, upside-down, on-flat1 (its biggest flat side; up to on-flat6), size150 (percent), turn90 (degrees), below20 or above20 (only the piece under or over that height in mm), pins (holes for pins in the cut), quick, good-looking or strong (a set of settings for what matters most; give it first), also=OTHER.stl (another part on the same bed), one-by-one (the parts one after the other), walls3, top5, bottom4 (so many walls and closed layers), brim5 (a brim so many mm wide), speed80 (percent of the usual speeds), supports-from-bed, supports-under30 (supports under what lies flatter than so many degrees), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
             },
         }
     }
@@ -1247,6 +1276,24 @@ pub fn settings_ui(
         s.own = true;
     }
     if s.own {
+        // What matters most for this part: one click sets the handful of
+        // settings that go with it; everything can still be changed below.
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Make it");
+            for (n, (name, hover)) in [
+                ("Quick", "A rough try-out as fast as it goes: thick layers, little infill, faster. For checking that a part fits before printing it properly."),
+                ("Everyday", "Back to plain settings: the layer height and infill of your printer settings, nothing special switched on."),
+                ("Good-looking", "Thin layers, finer still on slopes, a slanted seam, a top without rings in it, and a little slower. Takes two to three times as long."),
+                ("Strong", "Four walls, more closed layers, 40 % infill in cubes running three ways. For parts that carry a load."),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if ui.selectable_label(s.made_for == n as u8 + 1, name).on_hover_text(hover).clicked() {
+                    s.make_it(n as u8 + 1);
+                }
+            }
+        });
         egui::CollapsingHeader::new("Walls and speed").default_open(shown).show(ui, |ui| {
             // (A number, or "as my printer": the box ticked means your own.)
             let own_number = |ui: &mut egui::Ui, label: &str, value: &mut i16, usual: i16, lowest: i16, hover: &str| {
