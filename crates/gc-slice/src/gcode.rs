@@ -57,6 +57,18 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
     if s.set_accel && s.accel > 0.0 {
         let _ = writeln!(g, "M204 S{:.0}", s.accel);
     }
+    for (n, b) in s.objects.iter().enumerate().filter(|_| s.objects.len() > 1) {
+        let (lo, hi) = ([b[0] + s.centre[0], b[1] + s.centre[1]], [b[2] + s.centre[0], b[3] + s.centre[1]]);
+        let _ = writeln!(
+            g,
+            "EXCLUDE_OBJECT_DEFINE NAME=part_{} CENTER={:.3},{:.3} POLYGON=[[{:.3},{:.3}],[{:.3},{:.3}],[{:.3},{:.3}],[{:.3},{:.3}],[{:.3},{:.3}]]",
+            n + 1,
+            (lo[0] + hi[0]) / 2.0,
+            (lo[1] + hi[1]) / 2.0,
+            lo[0], lo[1], hi[0], lo[1], hi[0], hi[1], lo[0], hi[1], lo[0], lo[1],
+        );
+    }
+    let mut object_now: Option<usize> = None;
     if s.pressure_advance > 0.0 && s.tune.is_none_or(|t| t.what != crate::Tuned::PressureAdvance) {
         let _ = writeln!(g, "SET_PRESSURE_ADVANCE ADVANCE={:.4}", s.pressure_advance);
     }
@@ -244,6 +256,23 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
             }
             if points.len() < 2 {
                 continue;
+            }
+            // Which part on the bed this line belongs to (a skirt round
+            // them all to none).
+            if s.objects.len() > 1 {
+                let middle = points[points.len() / 2];
+                let object = (kind != Kind::Skirt)
+                    .then(|| s.objects.iter().position(|b| (b[0] - 2.5..=b[2] + 2.5).contains(&(middle[0] - s.centre[0])) && (b[1] - 2.5..=b[3] + 2.5).contains(&(middle[1] - s.centre[1]))))
+                    .flatten();
+                if object != object_now {
+                    if let Some(was) = object_now {
+                        let _ = writeln!(g, "EXCLUDE_OBJECT_END NAME=part_{}", was + 1);
+                    }
+                    if let Some(is) = object {
+                        let _ = writeln!(g, "EXCLUDE_OBJECT_START NAME=part_{}", is + 1);
+                    }
+                    object_now = object;
+                }
             }
             // To its beginning without printing; the plastic pulled back
             // when that is more than a hop.
@@ -514,6 +543,9 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
             if !path.closed {
                 trail.reverse();
             }
+        }
+        if let Some(was) = object_now.take() {
+            let _ = writeln!(g, "EXCLUDE_OBJECT_END NAME=part_{}", was + 1);
         }
         spiral_before = layer.spiral;
     }

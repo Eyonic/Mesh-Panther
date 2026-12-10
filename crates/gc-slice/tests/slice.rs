@@ -1176,3 +1176,45 @@ fn the_fill_can_run_three_ways_layer_after_layer() {
         assert!(lines.len() > 3 && lines.iter().all(|way| (way - want).abs() < 0.5 || (way - want).abs() > 179.5), "layer {layer}: {lines:?}");
     }
 }
+
+#[test]
+fn parts_side_by_side_are_each_named_for_the_printer_to_leave_one_out() {
+    let mut both = block([0.0; 3], [20.0, 20.0, 2.0]);
+    both.extend(block([26.0, 0.0, 0.0], [46.0, 20.0, 2.0]));
+    let objects = vec![[-23.0, -10.0, -3.0, 10.0], [3.0, -10.0, 23.0, 10.0]];
+    let text = slice(&both, &Settings { objects, ..Settings::default() }).unwrap().gcode;
+    assert!(text.contains("EXCLUDE_OBJECT_DEFINE NAME=part_1 CENTER=97.000,110.000 POLYGON=[[87.000,100.000],[107.000,100.000],[107.000,120.000],[87.000,120.000],[87.000,100.000]]"));
+    assert!(text.contains("EXCLUDE_OBJECT_DEFINE NAME=part_2 CENTER=123.000,110.000"));
+    // Everything printed between a part's start and end lies in its box;
+    // nothing but the skirt is printed outside them; each one is closed.
+    let mut inside: Option<usize> = None;
+    let (mut kind, mut at) = (String::new(), [0.0f64; 2]);
+    let mut printed_in = [0usize; 2];
+    for line in text.lines() {
+        if let Some(name) = line.strip_prefix("EXCLUDE_OBJECT_START NAME=part_") {
+            assert!(inside.is_none());
+            inside = Some(name.parse::<usize>().unwrap() - 1);
+        } else if line.starts_with("EXCLUDE_OBJECT_END") {
+            assert!(inside.take().is_some());
+        } else if let Some(k) = line.strip_prefix(";TYPE:") {
+            kind = k.to_string();
+        } else if line.starts_with("G1 X") {
+            let num = |tag: char| line.split_whitespace().find_map(|w| w.strip_prefix(tag)).and_then(|n| n.parse::<f64>().ok());
+            let to = [num('X').unwrap(), num('Y').unwrap()];
+            if num('E').is_some_and(|e| e > 0.0) && (to[0] - at[0]).hypot(to[1] - at[1]) > 0.5 {
+                match inside {
+                    Some(n) => {
+                        let (lo, hi) = ([87.0, 113.0][n] - 0.1, [107.0, 133.0][n] + 0.1);
+                        assert!((lo..=hi).contains(&to[0]) && (lo..=hi).contains(&at[0]), "{line} in part {}", n + 1);
+                        printed_in[n] += 1;
+                    }
+                    None => assert_eq!(kind, "Skirt/Brim", "{line}"),
+                }
+            }
+            at = to;
+        }
+    }
+    assert!(inside.is_none() && printed_in[0] > 100 && printed_in[1] > 100);
+    // One part alone is not named.
+    assert!(!slice(&block([0.0; 3], [20.0, 20.0, 2.0]), &Settings { objects: vec![[-10.0, -10.0, 10.0, 10.0]], ..Settings::default() }).unwrap().gcode.contains("EXCLUDE_OBJECT"));
+}

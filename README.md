@@ -642,6 +642,9 @@ What it does:
   on bridges), lifting the nozzle on a hop, supports only from the bed;
 - the part bigger or smaller, turned on the bed, mirrored, or lying on
   another side, without changing the design;
+- with more than one copy on the bed each is named in the file, so
+  Klipper can leave out one that came loose while the others go on
+  (`[exclude_object]` in the printer's settings);
 - the fill running two, three or four ways, layer after layer;
 - "Round holes with flat sides, true to size" (polyholes);
 - "Pads under sharp corners" (mouse ears), and "Outer wall between the

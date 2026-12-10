@@ -224,6 +224,12 @@ pub struct Settings {
     /// (0: as `accel`): the wall that shows, the other walls, infill,
     /// closed layers, the top that shows, the first layer.
     pub accels: [f64; 6],
+    /// The parts on the bed when there is more than one: the box round
+    /// each (lowest x and y, highest x and y), measured from the middle
+    /// of them all. Each is named in the file, so that Klipper can leave
+    /// one out that came loose while the others go on (needs
+    /// `[exclude_object]` in the printer's settings).
+    pub objects: Vec<[f64; 4]>,
     /// Klipper's pressure advance for this print (0: left as the printer
     /// has it).
     pub pressure_advance: f64,
@@ -320,6 +326,7 @@ impl Default for Settings {
             top_thick: 0.0,
             bottom_thick: 0.0,
             accels: [0.0; 6],
+            objects: Vec::new(),
             pressure_advance: 0.0,
             tune: None,
             centre: [110.0, 110.0],

@@ -398,7 +398,7 @@ fn placed(mut triangles: Vec<gc_slice::Triangle>, s: &SliceSettings) -> Vec<gc_s
 fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSettings, bed: Bed, tail: &str, tune: Option<gc_slice::Tune>) -> Result<PathBuf, String> {
     let triangles = placed(triangles, &s);
     let (triangles, turned) = if s.best_side { gc_slice::best_side_down(&triangles) } else { (triangles, false) };
-    let triangles = if s.copies > 1 { side_by_side(&triangles, s.copies.min(100) as usize, bed)? } else { triangles };
+    let (triangles, objects) = if s.copies > 1 { side_by_side(&triangles, s.copies.min(100) as usize, bed)? } else { (triangles, Vec::new()) };
     // A part bigger than the bed is not sliced: it would be printed off
     // the edge.
     let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
@@ -529,6 +529,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         picture: true,
         progress: true,
         pressure_advance: tuned("pressure_advance").clamp(0.0, 2.0),
+        objects,
         tune,
         ..base
     };
@@ -649,7 +650,7 @@ fn bed_of(ini: &str) -> Bed {
 
 /// So many of a part in rows on the bed, 6 mm apart: as square a block
 /// as fits.
-fn side_by_side(triangles: &[gc_slice::Triangle], copies: usize, bed: Bed) -> Result<Vec<gc_slice::Triangle>, String> {
+fn side_by_side(triangles: &[gc_slice::Triangle], copies: usize, bed: Bed) -> Result<(Vec<gc_slice::Triangle>, Vec<[f64; 4]>), String> {
     const GAP: f32 = 6.0;
     let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
     for p in triangles.iter().flatten() {
@@ -675,12 +676,22 @@ fn side_by_side(triangles: &[gc_slice::Triangle], copies: usize, bed: Bed) -> Re
             None => "Not even two of this part fit on the bed side by side.".to_string(),
         });
     };
-    Ok((0..copies)
+    // (The box round each, from the middle of the block.)
+    let rows = copies.div_ceil(across);
+    let middle = [(across as f32 * (wide + GAP) - GAP) / 2.0, (rows as f32 * (deep + GAP) - GAP) / 2.0];
+    let boxes = (0..copies)
+        .map(|n| {
+            let (dx, dy) = ((n % across) as f32 * (wide + GAP) - middle[0], (n / across) as f32 * (deep + GAP) - middle[1]);
+            [dx as f64, dy as f64, (dx + wide) as f64, (dy + deep) as f64]
+        })
+        .collect();
+    let all = (0..copies)
         .flat_map(|n| {
             let (dx, dy) = ((n % across) as f32 * (wide + GAP), (n / across) as f32 * (deep + GAP));
             triangles.iter().map(move |t| t.map(|p| [p[0] + dx, p[1] + dy, p[2]]))
         })
-        .collect())
+        .collect();
+    Ok((all, boxes))
 }
 
 /// A tuning print for the printer of the profile on this computer:
