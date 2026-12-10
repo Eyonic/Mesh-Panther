@@ -2868,3 +2868,48 @@ fn the_thinnest_line_of_even_walls_can_be_set() {
     assert!(printed(&base));
     assert!(!printed(&Settings { wall_least_part: 0.3, ..base.clone() }));
 }
+
+#[test]
+fn a_brim_inside_holes_a_wider_raft_and_pulling_back_at_every_layer() {
+    // A frame of 30 mm with a hole of 10 mm in its middle.
+    let mut part = block([0.0, 0.0, 0.0], [30.0, 10.0, 2.0]);
+    part.extend(block([0.0, 20.0, 0.0], [30.0, 30.0, 2.0]));
+    part.extend(block([0.0, 0.0, 0.0], [10.0, 30.0, 2.0]));
+    part.extend(block([20.0, 0.0, 0.0], [30.0, 30.0, 2.0]));
+    let base = Settings { skirt: false, brim: 3.0, ..Settings::default() };
+    let mid = base.centre;
+    // Of the brim's lines: how many lie outside the frame and how many
+    // inside its hole.
+    let brim = |where_: u8| -> (usize, usize, usize) {
+        let text = slice(&part, &Settings { brim_where: where_, ..base.clone() }).unwrap().gcode;
+        let lines = printed(layer_of(&text, 0), "Skirt/Brim");
+        let far = |p: [f64; 2]| (p[0] - mid[0]).abs().max((p[1] - mid[1]).abs());
+        (lines.iter().filter(|l| far(l.0) > 15.0 && far(l.1) > 15.0).count(), lines.iter().filter(|l| far(l.0) < 5.0 && far(l.1) < 5.0).count(), lines.len())
+    };
+    let (outside, inside, all) = brim(0);
+    assert!(outside > 20 && inside == 0 && outside == all, "{outside} {inside} {all}");
+    let (outside, inside, all) = brim(1);
+    assert!(outside == 0 && inside > 20 && inside == all, "{outside} {inside} {all}");
+    let (outside, inside, all) = brim(2);
+    assert!(outside > 20 && inside > 20 && outside + inside == all, "{outside} {inside} {all}");
+    // A raft made wider reaches that much further out.
+    let reach = |wider: f64| -> f64 {
+        let text = slice(&part, &Settings { skirt: false, raft_layers: 2, raft_wider: wider, ..Settings::default() }).unwrap().gcode;
+        layer_of(&text, 0).lines().filter(|l| l.starts_with("G1 X") && l.contains(" E")).filter_map(|l| l.split_whitespace().find_map(|w| w.strip_prefix('X')).and_then(|v| v.parse::<f64>().ok())).fold(0.0, f64::max) - mid[0]
+    };
+    let (usual, wide) = (reach(-1.0), reach(4.0));
+    assert!(usual > 16.0 && (wide - usual - 2.5).abs() < 0.2, "{usual} {wide}");
+    // Pulled back at every change of layer when asked; a frame printed
+    // without it needs no pulling back between layers that begin where
+    // the last one stopped.
+    let pulls = |on: bool| -> (usize, usize) {
+        let sliced = slice(&part, &Settings { skirt: false, retract_layer_change: on, ..Settings::default() }).unwrap();
+        (sliced.gcode.lines().filter(|l| l.starts_with("G1 E-")).count(), sliced.layers)
+    };
+    let ((plain, layers), (asked, _)) = (pulls(false), pulls(true));
+    assert!(asked >= layers - 1 && asked > plain, "{plain} {asked} {layers}");
+    // And pushed back again every time.
+    let text = slice(&part, &Settings { skirt: false, retract_layer_change: true, ..Settings::default() }).unwrap().gcode;
+    let back = text.lines().filter(|l| l.starts_with("G1 E") && !l.starts_with("G1 E-")).count();
+    assert!((back as i64 - asked as i64).abs() <= 1, "{back} {asked}");
+}

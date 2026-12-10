@@ -129,6 +129,15 @@ pub struct Settings {
     /// A slit this wide between the brim and the part, so it breaks off
     /// clean (0: against the part).
     pub brim_gap: f64,
+    /// Where the brim lies: 0 round the outside of the part, 1 only
+    /// inside its holes, 2 both.
+    pub brim_where: u8,
+    /// How much wider than the part the raft is all round, in mm (under
+    /// 0: 1.5).
+    pub raft_wider: f64,
+    /// The plastic is pulled back at every change of layer, also when
+    /// the next layer begins where the last one stopped.
+    pub retract_layer_change: bool,
     /// Supports under what hangs in the air.
     pub supports: bool,
     /// Supports as trees: a thin plate under what hangs, on trunks that
@@ -534,6 +543,9 @@ impl Default for Settings {
             seam_random: false,
             brim: 0.0,
             brim_gap: 0.0,
+            brim_where: 0,
+            raft_wider: -1.0,
+            retract_layer_change: false,
             supports: false,
             tree_supports: false,
             bridge_span: 60.0,

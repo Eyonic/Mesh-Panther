@@ -236,6 +236,13 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
         if !s.before_layer.trim().is_empty() {
             let _ = writeln!(g, "{}", own(s.before_layer.trim_end()));
         }
+        // (Pulled back before going up, when asked: nothing oozes onto
+        // the layer just finished on the way to the next.)
+        if s.retract_layer_change && n > 0 && !layer.spiral && !pulled_back && retract > 0.0 {
+            let _ = if s.firmware_retract { writeln!(g, "G10") } else { writeln!(g, "G1 E-{:.5} F{:.0}", retract, s.retract_speed * 60.0) };
+            moves.push(Move::still(retract / s.retract_speed.max(1.0)));
+            pulled_back = true;
+        }
         if !layer.spiral {
             let _ = writeln!(g, "G1 Z{:.3} F600", layer.z);
             moves.push(Move::still(layer.height / 10.0));

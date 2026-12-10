@@ -694,7 +694,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         }
     }
     // A raft lies under the part and its supports, a little wider.
-    let foot = if s.raft_layers > 0 { grown(&either(&outlines[0], &supports[0]), 1.5) } else { Shapes::new() };
+    let foot = if s.raft_layers > 0 { grown(&either(&outlines[0], &supports[0]), if s.raft_wider >= 0.0 { s.raft_wider.min(20.0) } else { 1.5 }) } else { Shapes::new() };
     let shield = if s.draft_shield { outlines.iter().chain(&supports).fold(Shapes::new(), |all, o| either(&all, o)) } else { Shapes::new() };
     let mut layers = Vec::with_capacity(n);
     let mut last_at: Option<P> = None;
@@ -809,10 +809,23 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         }
         if i == 0 && s.brim > 0.0 && s.raft_layers == 0 {
             // Rings against the outside of the part, the outermost first.
-            for k in (1..=(s.brim / sp).round() as usize).rev() {
+            for k in (1..=(s.brim / sp).round() as usize).rev().filter(|_| s.brim_where != 1) {
                 for shape in grown(&outlines[0], w / 2.0 + k as f64 * sp + s.brim_gap.clamp(0.0, 2.0)) {
                     if let Some(outside) = shape.first() {
                         paths.push(Path { kind: Kind::Skirt, points: outside.clone(), closed: true, slow: Vec::new(), width: 0.0, lift: Vec::new(), more: Vec::new() });
+                    }
+                }
+            }
+            // And inside its holes, when asked: rings against the wall of
+            // the hole, the one furthest from it first.
+            if s.brim_where >= 1 {
+                let holes: Vec<Vec<P>> = outlines[0].iter().flat_map(|shape| shape.iter().skip(1).cloned()).collect();
+                let holes = holes.simplify_shape(FillRule::EvenOdd);
+                for k in (1..=(s.brim / sp).round() as usize).rev() {
+                    for shape in grown(&holes, -(w / 2.0 + k as f64 * sp + s.brim_gap.clamp(0.0, 2.0))) {
+                        if let Some(outside) = shape.first() {
+                            paths.push(Path { kind: Kind::Skirt, points: outside.clone(), closed: true, slow: Vec::new(), width: 0.0, lift: Vec::new(), more: Vec::new() });
+                        }
                     }
                 }
             }
