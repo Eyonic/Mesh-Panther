@@ -30,6 +30,22 @@ pub const NOT_YET: &[&str] = &[
 ];
 
 /// How to print.
+/// A ball somewhere in the part inside which it is made differently:
+/// more or less infill, another infill shape, more walls. Many of them
+/// side by side are a painted patch.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spot {
+    /// Its middle, measured like the part's triangles, and how big it is.
+    pub at: [f64; 3],
+    pub radius: f64,
+    /// Infill in percent in there (none: as everywhere).
+    pub infill: Option<f64>,
+    /// The shape of the infill in there (none: as everywhere).
+    pub pattern: Option<Pattern>,
+    /// Walls in there, when that is more than everywhere.
+    pub walls: Option<usize>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     /// Layer height in mm, and that of the first layer.
@@ -258,6 +274,8 @@ pub struct Settings {
     /// one out that came loose while the others go on (needs
     /// `[exclude_object]` in the printer's settings).
     pub objects: Vec<[f64; 4]>,
+    /// Places where the part is made differently.
+    pub spots: Vec<Spot>,
     /// The parts in `objects` printed one after the other, each from the
     /// bed to its top, in the order given here (their numbers). Whoever
     /// asks must have made sure the print head clears what already
@@ -369,6 +387,7 @@ impl Default for Settings {
             bottom_thick: 0.0,
             accels: [0.0; 6],
             objects: Vec::new(),
+            spots: Vec::new(),
             one_by_one: Vec::new(),
             pressure_advance: 0.0,
             tune: None,

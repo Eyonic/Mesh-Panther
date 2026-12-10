@@ -639,6 +639,13 @@ impl App {
         self.enter_design(session);
     }
 
+    /// The part on screen and where it stands on the bed, for painting on it.
+    pub(super) fn design_solid(&self) -> Option<(&gc_blueprint::Mesh, glam::Vec3)> {
+        let centre = self.bed_centre();
+        let session = self.design.as_ref()?;
+        Some((&session.mesh, glam::Vec3::new(centre[0], centre[1], 0.0)))
+    }
+
     fn bed_centre(&self) -> [f32; 2] {
         [
             (self.bed.min[0] + self.bed.max[0]) / 2.0,

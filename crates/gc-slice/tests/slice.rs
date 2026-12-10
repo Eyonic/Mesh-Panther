@@ -1427,3 +1427,44 @@ fn the_wall_that_shows_and_the_top_can_be_laid_narrower() {
     assert!(printed(layer_of(&narrow, 14), "Top solid infill").len() > printed(layer_of(&plain, 14), "Top solid infill").len());
     assert!((per_mm(layer_of(&narrow, 8), "Perimeter") - per_mm(layer_of(&plain, 8), "Perimeter")).abs() < 1e-6);
 }
+
+#[test]
+fn a_spot_in_the_part_gets_its_own_infill_shape_and_walls() {
+    use gc_slice::{Pattern, Spot};
+    // (The block's corner is at the origin; it is centred on the bed at
+    // 110, 110, so x 0 is 90 there.)
+    let part = block([0.0; 3], [40.0, 40.0, 10.0]);
+    let base = Settings { skirt: false, pattern: Pattern::Lines, ..Settings::default() };
+    let long_in = |text: &str, kind: &str, x: std::ops::Range<f64>| -> f64 {
+        printed(text, kind).iter().filter(|(a, b)| x.contains(&((a[0] + b[0]) / 2.0))).map(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1])).sum()
+    };
+    let plain = slice(&part, &base).unwrap().gcode;
+    // A ball of 8 mm at the left, halfway up: 60 % infill in there.
+    let spot = Spot { at: [10.0, 20.0, 5.0], radius: 8.0, infill: Some(60.0), pattern: None, walls: None };
+    let dense = slice(&part, &Settings { spots: vec![spot], ..base.clone() }).unwrap().gcode;
+    let (left, right) = (93.0..107.0, 113.0..127.0);
+    assert!(long_in(layer_of(&dense, 25), "Internal infill", left.clone()) > long_in(layer_of(&plain, 25), "Internal infill", left.clone()) * 1.8);
+    // (By as much as the round of the ball there is bigger than its
+    // share at 15 %: about 200 mm² at 60 % against 15 %.)
+    let more = long_in(layer_of(&dense, 25), "Internal infill", 0.0..300.0) - long_in(layer_of(&plain, 25), "Internal infill", 0.0..300.0);
+    assert!((200.0..300.0).contains(&more), "{more}");
+    let _ = right;
+    // Only as high as the ball reaches (it ends at 13 mm; the part at 10,
+    // closed from 9): layer 8 is below the ball's widest but inside it,
+    // and the first open layer under the ball's foot... the ball starts
+    // at -3, so every open layer has some; less of it near its ends.
+    assert!(long_in(layer_of(&dense, 8), "Internal infill", left.clone()) < long_in(layer_of(&dense, 25), "Internal infill", left.clone()));
+    // Another shape in there: rings, and nothing else changes outside.
+    let rings = slice(&part, &Settings { spots: vec![Spot { infill: None, pattern: Some(Pattern::Concentric), ..spot }], ..base.clone() }).unwrap().gcode;
+    assert_ne!(layer_of(&rings, 25), layer_of(&plain, 25));
+    // More walls in there: more inner wall on that side only, and the
+    // wall that shows untouched.
+    let walled = slice(&part, &Settings { spots: vec![Spot { at: [0.0, 20.0, 5.0], radius: 10.0, infill: None, pattern: None, walls: Some(6) }], ..base.clone() }).unwrap().gcode;
+    let (near, far) = (90.0..100.0, 120.0..130.0);
+    assert!(long_in(layer_of(&walled, 25), "Perimeter", near.clone()) > long_in(layer_of(&plain, 25), "Perimeter", near) + 20.0);
+    assert!((long_in(layer_of(&walled, 25), "Perimeter", far.clone()) - long_in(layer_of(&plain, 25), "Perimeter", far)).abs() < 1.0);
+    assert_eq!(printed(layer_of(&walled, 25), "External perimeter"), printed(layer_of(&plain, 25), "External perimeter"));
+    // A spot outside the part changes nothing.
+    let away = slice(&part, &Settings { spots: vec![Spot { at: [200.0, 0.0, 5.0], ..spot }], ..base }).unwrap().gcode;
+    assert_eq!(away, plain);
+}

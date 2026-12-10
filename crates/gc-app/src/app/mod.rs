@@ -7,6 +7,7 @@ mod design_view;
 mod icons;
 mod edit_panel;
 mod overlays;
+mod paint;
 mod printer_view;
 mod selftest;
 mod slicing;
@@ -1458,7 +1459,10 @@ impl App {
 
         // With a shape tool, a drag on the part draws on it.
         let camera = self.camera;
-        let drawing = !cube_used
+        // (A brush for a patch that is made differently goes first.)
+        let painting = !cube_used && self.paint_on_part(ui, &response, rect, aspect);
+        let drawing = !painting
+            && !cube_used
             && self.blueprint_draw_on_part(ui, &response, |pos| {
                 let ndc = glam::Vec2::new(
                     (pos.x - rect.left()) / rect.width() * 2.0 - 1.0,
@@ -1481,7 +1485,7 @@ impl App {
         let before = self.camera;
         let shift = ui.input(|i| i.modifiers.shift);
         let drag = response.drag_delta() * ppp;
-        if drawing {
+        if drawing || painting {
         } else if response.dragged_by(egui::PointerButton::Primary) && !shift {
             self.camera.orbit(drag.x, drag.y);
         } else if response.dragged_by(egui::PointerButton::Secondary)
@@ -1515,7 +1519,7 @@ impl App {
             self.fit(aspect);
         } else if self.blueprint_penning() {
             // (The pen's clicks were taken above.)
-        } else if response.clicked() && !cube_used && self.blueprint.is_some() {
+        } else if response.clicked() && !cube_used && !painting && self.blueprint.is_some() {
             // A click on the part puts the selected shape on that face.
             if let Some(pos) = response.interact_pointer_pos() {
                 let ndc = glam::Vec2::new(

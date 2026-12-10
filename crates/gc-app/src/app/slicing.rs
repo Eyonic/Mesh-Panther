@@ -442,7 +442,7 @@ pub fn slice_own(stl: &[u8], out: &Path, s: SliceSettings, bed: Bed, tail: &str)
 
 /// The part as it was asked to lie: another side down, turned on the
 /// bed, mirrored, bigger or smaller.
-fn placed(mut triangles: Vec<gc_slice::Triangle>, s: &SliceSettings) -> Vec<gc_slice::Triangle> {
+fn placed_whole(mut triangles: Vec<gc_slice::Triangle>, s: &SliceSettings) -> Vec<gc_slice::Triangle> {
     // (On one of its own flat sides, wherever that faces.)
     if s.side_down >= 6 {
         if let Some(way) = gc_slice::flat_sides(&triangles).get(s.side_down as usize - 6) {
@@ -452,7 +452,7 @@ fn placed(mut triangles: Vec<gc_slice::Triangle>, s: &SliceSettings) -> Vec<gc_s
     let size = if s.size.is_finite() && s.size > 0.0 { (s.size / 100.0).clamp(0.01, 100.0) } else { 1.0 };
     let (sin, cos) = if s.turn.is_finite() { s.turn.to_radians().sin_cos() } else { (0.0, 1.0) };
     if size == 1.0 && s.turn == 0.0 && s.side_down == 0 && !s.mirror {
-        return cut_level(triangles, s);
+        return triangles;
     }
     for triangle in &mut triangles {
         for p in triangle.iter_mut() {
@@ -474,7 +474,13 @@ fn placed(mut triangles: Vec<gc_slice::Triangle>, s: &SliceSettings) -> Vec<gc_s
             triangle.swap(1, 2);
         }
     }
-    cut_level(triangles, s)
+    triangles
+}
+
+/// The same, and cut level where that was asked.
+#[cfg(test)]
+fn placed(triangles: Vec<gc_slice::Triangle>, s: &SliceSettings) -> Vec<gc_slice::Triangle> {
+    cut_level(placed_whole(triangles, s), s)
 }
 
 /// The piece of the part under or over a level cut. (The cut is left
@@ -542,8 +548,28 @@ fn number_of(ini: &str, key: &str, usual: f32) -> f32 {
 /// The same from triangles; with `tune`, as a tuning print: hollow, and
 /// one setting changing step by step.
 fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSettings, bed: Bed, tail: &str, tune: Option<gc_slice::Tune>) -> Result<PathBuf, String> {
-    let triangles = placed(triangles, &s);
-    let (triangles, turned) = if s.best_side { gc_slice::best_side_down(&triangles) } else { (triangles, false) };
+    // The dabs of a painted patch go along through every turn the part
+    // makes, as specks on it.
+    let painted = if tune.is_none() && s.own { patch().lock().map(|p| p.clone()).unwrap_or_default() } else { Patch::default() };
+    let mut triangles = triangles;
+    let whole = triangles.len();
+    triangles.extend(painted.dabs.iter().map(|(at, _)| [*at; 3]));
+    let triangles = placed_whole(triangles, &s);
+    let (mut triangles, turned) = if s.best_side { gc_slice::best_side_down(&triangles) } else { (triangles, false) };
+    let dabs: Vec<[f32; 3]> = triangles.split_off(whole).iter().map(|t| t[0]).collect();
+    let triangles = cut_level(triangles, &s);
+    let grown_by = if s.size.is_finite() && s.size > 0.0 { (s.size / 100.0).clamp(0.01, 100.0) } else { 1.0 };
+    let spot_at = |at: [f32; 3], r: f32, dx: f64, dy: f64| gc_slice::Spot {
+        at: [at[0] as f64 + dx, at[1] as f64 + dy, at[2] as f64],
+        radius: (r * grown_by) as f64,
+        infill: Some(painted.infill.clamp(0.0, 100.0) as f64),
+        pattern: match painted.pattern {
+            0 => None,
+            n => Some([gc_slice::Pattern::Lines, gc_slice::Pattern::Grid, gc_slice::Pattern::Triangles, gc_slice::Pattern::Gyroid, gc_slice::Pattern::Cubic, gc_slice::Pattern::Honeycomb, gc_slice::Pattern::Concentric][(n as usize - 1).min(6)]),
+        },
+        walls: (painted.walls > 0).then_some(painted.walls as usize),
+    };
+    let mut spots: Vec<gc_slice::Spot> = Vec::new();
     let others = if tune.is_none() && s.own { plate() } else { Vec::new() };
     let mut one_by_one: Vec<usize> = Vec::new();
     let (triangles, objects) = if s.one_by_one && tune.is_none() && s.own && (!others.is_empty() || s.copies > 1) {
@@ -578,8 +604,14 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         }
         in_rows(parts, bed)?
     } else if s.copies > 1 {
-        side_by_side(&triangles, s.copies.min(100) as usize, bed)?
+        let (all, boxes) = side_by_side(&triangles, s.copies.min(100) as usize, bed)?;
+        // (The patch on every copy.)
+        for b in &boxes {
+            spots.extend(dabs.iter().zip(&painted.dabs).map(|(at, (_, r))| spot_at(*at, *r, b[0] - boxes[0][0], b[1] - boxes[0][1])));
+        }
+        (all, boxes)
     } else {
+        spots.extend(dabs.iter().zip(&painted.dabs).map(|(at, (_, r))| spot_at(*at, *r, 0.0, 0.0)));
         (triangles, Vec::new())
     };
     // A part bigger than the bed is not sliced: it would be printed off
@@ -733,6 +765,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         pressure_advance: tuned("pressure_advance").clamp(0.0, 2.0),
         objects,
         one_by_one,
+        spots,
         tune,
         ..base
     };
@@ -890,6 +923,39 @@ fn bed_of(ini: &str) -> Bed {
         bed.height = high;
     }
     bed
+}
+
+/// A patch painted on the part, inside which its own slicer makes it
+/// differently; until the program closes.
+#[derive(Clone, Debug)]
+pub struct Patch {
+    /// The dabs of the brush: where on the part (in its own measure) and
+    /// how big.
+    pub dabs: Vec<([f32; 3], f32)>,
+    /// The brush is in the hand: a drag over the part paints.
+    pub painting: bool,
+    /// How big the brush is, in mm.
+    pub brush: f32,
+    /// Infill in the patch, in percent.
+    pub infill: f32,
+    /// The infill shape in the patch: 0 as everywhere, else one more than
+    /// the shape's number.
+    pub pattern: u8,
+    /// Walls in the patch (0: as everywhere).
+    pub walls: u8,
+}
+
+impl Default for Patch {
+    fn default() -> Self {
+        Patch { dabs: Vec::new(), painting: false, brush: 6.0, infill: 60.0, pattern: 0, walls: 0 }
+    }
+}
+
+static PATCH: std::sync::Mutex<Patch> = std::sync::Mutex::new(Patch { dabs: Vec::new(), painting: false, brush: 6.0, infill: 60.0, pattern: 0, walls: 0 });
+
+/// The painted patch.
+pub fn patch() -> &'static std::sync::Mutex<Patch> {
+    &PATCH
 }
 
 /// The other parts printed on the same bed as the one being sliced
@@ -1414,6 +1480,60 @@ pub fn settings_ui(
                 "A round hole that stands upright is printed with a few flat sides that just clear the circle (a polyhole). The nozzle cuts the corners of a round hole, which leaves it too small; flat sides come out as drawn, so a shaft or a screw of that size goes in.",
             );
         });
+        egui::CollapsingHeader::new("Paint a stronger patch").default_open(shown).show(ui, |ui| {
+            let Ok(mut patch) = PATCH.lock() else {
+                return;
+            };
+            ui.label("Paint where the part must be stronger, a screw hole or a hinge say, and only there it gets more infill, another infill shape or more walls.");
+            ui.horizontal(|ui| {
+                if ui.selectable_label(patch.painting, "🖌 Paint on the part").on_hover_text("With the brush in the hand, drag over the part in the 3D view. Hold Shift to turn the view. Click here again to put the brush down.").clicked() {
+                    patch.painting = !patch.painting;
+                }
+                ui.label("Brush");
+                ui.add(egui::DragValue::new(&mut patch.brush).speed(0.2).range(1.0..=50.0).suffix(" mm")).on_hover_text("How far round a dab of the brush reaches, into the part too.");
+            });
+            ui.horizontal(|ui| {
+                ui.label("Infill there");
+                ui.add(egui::Slider::new(&mut patch.infill, 0.0..=100.0).suffix(" %").fixed_decimals(0));
+            });
+            ui.horizontal(|ui| {
+                ui.label("Infill shape there");
+                const SHAPES: [&str; 8] = ["As everywhere", "Lines", "Squares", "Triangles", "Gyroid waves", "Cubes", "Honeycomb", "Rings"];
+                egui::ComboBox::from_id_salt("patch-shape").selected_text(SHAPES[patch.pattern.min(7) as usize]).show_ui(ui, |ui| {
+                    for (n, name) in SHAPES.iter().enumerate() {
+                        ui.selectable_value(&mut patch.pattern, n as u8, *name);
+                    }
+                });
+            });
+            ui.horizontal(|ui| {
+                let mut more = patch.walls > 0;
+                ui.checkbox(&mut more, "Walls there").on_hover_text("More walls inside the patch than everywhere else: the strongest way to strengthen a spot.");
+                if more {
+                    if patch.walls == 0 {
+                        patch.walls = 5;
+                    }
+                    ui.add(egui::DragValue::new(&mut patch.walls).speed(0.1).range(1..=12));
+                } else {
+                    patch.walls = 0;
+                    ui.weak("as everywhere");
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.weak(match patch.dabs.len() {
+                    0 => "Nothing painted yet.".to_string(),
+                    1 => "1 dab painted.".to_string(),
+                    n => format!("{n} dabs painted."),
+                });
+                if !patch.dabs.is_empty() {
+                    if ui.small_button("Undo a dab").clicked() {
+                        patch.dabs.pop();
+                    }
+                    if ui.small_button("Wipe it off").clicked() {
+                        patch.dabs.clear();
+                    }
+                }
+            });
+        });
         egui::CollapsingHeader::new("On the bed").default_open(shown).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label("Size");
@@ -1669,6 +1789,55 @@ mod tests {
         let _ = std::fs::remove_file(&out);
         assert_eq!(text.matches(";LAYER_CHANGE").count(), 50);
         assert!(text.contains(";TYPE:External perimeter") && text.ends_with("; the design\n"));
+    }
+
+    #[test]
+    fn a_painted_patch_turns_with_the_part() {
+        // A bar of 40 by 20 by 10 mm, painted at its left end.
+        let c = |i: usize| [(i & 1) as f32 * 40.0, (i >> 1 & 1) as f32 * 20.0, (i >> 2 & 1) as f32 * 10.0];
+        let mut stl = String::from("solid bar\n");
+        for f in [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]] {
+            for t in [[f[0], f[1], f[2]], [f[0], f[2], f[3]]] {
+                stl.push_str("facet normal 0 0 0\nouter loop\n");
+                for v in t {
+                    stl.push_str(&format!("vertex {} {} {}\n", c(v)[0], c(v)[1], c(v)[2]));
+                }
+                stl.push_str("endloop\nendfacet\n");
+            }
+        }
+        // Where on the bed the weight of all the infill lies.
+        let lean = |turn: f32, painted: bool| -> [f64; 2] {
+            *patch().lock().unwrap() = Patch { dabs: if painted { vec![([6.0, 10.0, 5.0], 6.0)] } else { Vec::new() }, infill: 80.0, ..Patch::default() };
+            let out = std::env::temp_dir().join(format!("gcode-cad-patch-{}-{turn}-{painted}.gcode", std::process::id()));
+            slice_own(stl.as_bytes(), &out, SliceSettings { own: true, turn, ..SliceSettings::default() }, Bed::default(), "").unwrap();
+            *patch().lock().unwrap() = Patch::default();
+            let text = std::fs::read_to_string(&out).unwrap();
+            let _ = std::fs::remove_file(&out);
+            let (mut at, mut infill, mut all) = ([0.0f64; 2], false, Vec::new());
+            for line in text.lines() {
+                if let Some(kind) = line.strip_prefix(";TYPE:") {
+                    infill = kind == "Internal infill";
+                }
+                if !line.starts_with("G1 ") {
+                    continue;
+                }
+                let value = |letter: char| line.split_whitespace().find_map(|w| w.strip_prefix(letter)).and_then(|v| v.parse::<f64>().ok());
+                let to = [value('X').unwrap_or(at[0]), value('Y').unwrap_or(at[1])];
+                if infill && value('E').is_some_and(|e| e > 0.0) && to != at {
+                    all.push(([(at[0] + to[0]) / 2.0, (at[1] + to[1]) / 2.0], (to[0] - at[0]).hypot(to[1] - at[1])));
+                }
+                at = to;
+            }
+            let long: f64 = all.iter().map(|(_, l)| l).sum();
+            let mid = [0, 1].map(|k| all.iter().map(|(p, l)| p[k] * l).sum::<f64>() / long.max(1e-9));
+            mid
+        };
+        let (plain, flat, turned) = (lean(0.0, false), lean(0.0, true), lean(90.0, true));
+        let plain_turned = lean(90.0, false);
+        // Lying as drawn, the weight of the infill shifts along the bar...
+        assert!((flat[0] - plain[0]).abs() > 2.0 && (flat[1] - plain[1]).abs() < 1.0, "{plain:?} {flat:?}");
+        // ...and with the bar a quarter turned, across the bed instead.
+        assert!((turned[1] - plain_turned[1]).abs() > 2.0 && (turned[0] - plain_turned[0]).abs() < 1.0, "{plain_turned:?} {turned:?}");
     }
 
     /// With the profile on this computer, when there is one: its start

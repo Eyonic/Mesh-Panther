@@ -309,6 +309,21 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
     let tall = (hi[2] - lo[2]) as f64;
 
     let heights = heights_of(&placed, s);
+    // What of a layer lies inside the spots that are made differently
+    // (those that `pick` says yes to): a round of each ball.
+    let in_spots = |z: f64, pick: &dyn Fn(&crate::Spot) -> bool| -> Shapes {
+        let mut all = Shapes::new();
+        for spot in s.spots.iter().filter(|spot| pick(spot)) {
+            let dz = z - (spot.at[2] + shift[2] as f64);
+            if spot.radius > 0.2 && dz.abs() < spot.radius {
+                let r = (spot.radius * spot.radius - dz * dz).sqrt();
+                let c = [spot.at[0] + shift[0] as f64, spot.at[1] + shift[1] as f64];
+                let round: Vec<P> = (0..32).map(|k| (k as f64 * std::f64::consts::TAU / 32.0).sin_cos()).map(|(sin, cos)| [c[0] + r * cos, c[1] + r * sin]).collect();
+                all = either(&all, &vec![vec![round]]);
+            }
+        }
+        all
+    };
     let _ = tall;
     // (Triangles sorted by where they begin, so a layer only looks at
     // those near it.)
@@ -427,6 +442,18 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         .zip(&heights)
         .map(|(o, (_, h))| grown(o, -(w / 2.0 + (s.walls as f64 - 0.25) * room_of(*h))))
         .collect();
+    // More walls in a spot: there the room begins further in.
+    let most_walls = s.spots.iter().filter_map(|spot| spot.walls).max().unwrap_or(0).min(12);
+    if most_walls > s.walls && !s.vase {
+        for i in 0..outlines.len() {
+            for walls in s.walls + 1..=most_walls {
+                let there = in_spots(heights[i].0, &|spot| spot.walls.is_some_and(|n| n.min(12) >= walls));
+                if !there.is_empty() {
+                    inner[i] = without(&inner[i], &without(&there, &grown(&outlines[i], -(w / 2.0 + (walls as f64 - 0.25) * room_of(heights[i].1)))));
+                }
+            }
+        }
+    }
     // One wall on top: where nothing lies over a layer (a real patch of
     // it, not the rim of a slope), the room reaches to the outer wall.
     let mut bare: Vec<Shapes> = vec![Shapes::new(); outlines.len()];
@@ -714,6 +741,27 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             } else {
                 (0..s.walls).rev().collect()
             };
+            // (The extra walls of a spot, innermost first: each only as
+            // far as its spot reaches.)
+            if most_walls > s.walls && !s.vase {
+                for k in (s.walls..most_walls).rev() {
+                    let there = in_spots(heights[i].0, &|spot| spot.walls.is_some_and(|n| n.min(12) > k));
+                    if there.is_empty() {
+                        continue;
+                    }
+                    let rings: Vec<Vec<P>> = grown_sharp(&grown(&island, -(w * 0.95 + k as f64 * sp)), w * 0.45)
+                        .into_iter()
+                        .flatten()
+                        .filter(|c| c.len() > 2)
+                        .map(|c| c.iter().copied().chain([c[0]]).collect())
+                        .collect();
+                    for points in fill::clipped(rings, &there) {
+                        if points.windows(2).map(|l| dist(l[0], l[1])).sum::<f64>() > w * 2.0 {
+                            mine.push(Path { kind: Kind::Wall, points, closed: false, slow: Vec::new(), width: 0.0 });
+                        }
+                    }
+                }
+            }
             for k in order {
                 let kind = if k == 0 { Kind::OuterWall } else { Kind::Wall };
                 // (Only where there is room for the line on both sides of a strip:
@@ -946,10 +994,28 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         for points in fill::monotonic(&shows, sp + top_wide - w, angle) {
             tops.push(Path { kind: Kind::Top, points, closed: false, slow: Vec::new(), width: if top_wide != w { top_wide } else { 0.0 } });
         }
-        if s.infill > 0.5 {
-            let room = sp / (s.infill / 100.0).min(1.0);
-            let pattern = |open: &Shapes, room: f64| -> Vec<Vec<P>> {
-                match s.pattern {
+        // Spots with infill of their own: each its patch of the open
+        // inside, the later ones over the earlier.
+        let mut painted: Vec<(Shapes, f64, Pattern)> = Vec::new();
+        for (n, spot) in s.spots.iter().enumerate().filter(|(_, spot)| spot.infill.is_some() || spot.pattern.is_some()) {
+            let key = (spot.infill.unwrap_or(s.infill).clamp(0.0, 100.0), spot.pattern.unwrap_or(s.pattern));
+            // (All spots made the same way as one patch.)
+            if s.spots[..n].iter().any(|other| (other.infill.is_some() || other.pattern.is_some()) && (other.infill.unwrap_or(s.infill).clamp(0.0, 100.0), other.pattern.unwrap_or(s.pattern)) == key) {
+                continue;
+            }
+            let there = both(&open, &in_spots(heights[i].0, &|other| (other.infill.is_some() || other.pattern.is_some()) && (other.infill.unwrap_or(s.infill).clamp(0.0, 100.0), other.pattern.unwrap_or(s.pattern)) == key));
+            if !there.is_empty() {
+                for earlier in painted.iter_mut() {
+                    earlier.0 = without(&earlier.0, &there);
+                }
+                painted.push((there, key.0, key.1));
+            }
+        }
+        if s.infill > 0.5 || !painted.is_empty() {
+            let open = if s.infill > 0.5 { painted.iter().fold(open.clone(), |left, (there, _, _)| without(&left, there)) } else { Shapes::new() };
+            let room = sp / (s.infill.max(0.5) / 100.0).min(1.0);
+            let pattern = |open: &Shapes, room: f64, shape: Pattern| -> Vec<Vec<P>> {
+                match shape {
                     Pattern::Lines => fill::lines(open, room, angle),
                     Pattern::Grid => crossed(open, room * 2.0, &[45.0, 135.0]),
                     Pattern::Triangles => crossed(open, room * 3.0, &[0.0, 60.0, 120.0]),
@@ -994,7 +1060,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                 _ => vec![(open.clone(), room)],
             };
             let runs: Vec<Vec<P>> = if zones.len() == 1 {
-                pattern(&zones[0].0, zones[0].1)
+                pattern(&zones[0].0, zones[0].1, s.pattern)
             } else {
                 // The lines of every zone each on their own, then joined
                 // along the real walls only: never along the edge of a zone.
@@ -1018,6 +1084,13 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             };
             for points in runs {
                 fills.push(Path { kind: Kind::Infill, points, closed: false, slow: Vec::new(), width: 0.0 });
+            }
+            for (there, percent, shape) in &painted {
+                if *percent > 0.5 {
+                    for points in pattern(there, sp / (percent / 100.0).min(1.0), *shape) {
+                        fills.push(Path { kind: Kind::Infill, points, closed: false, slow: Vec::new(), width: 0.0 });
+                    }
+                }
             }
             // The rim of a vault: a line round the hollow, on which the
             // rim of the next layer rests and the lines end.

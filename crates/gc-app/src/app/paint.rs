@@ -1,0 +1,112 @@
+//! Painting a patch on the part in the 3D view: dabs of a round brush,
+//! inside which the slicer makes the part differently.
+
+use eframe::egui;
+
+use super::{slicing, App};
+
+impl App {
+    /// With the brush switched on: a drag or a click on the part leaves
+    /// dabs, and the patch is drawn over the view. True when the pointer
+    /// was used for it, so the view does not turn.
+    pub(super) fn paint_on_part(&mut self, ui: &egui::Ui, response: &egui::Response, rect: egui::Rect, aspect: f32) -> bool {
+        let Some((mesh, offset)) = self.blueprint_solid().or_else(|| self.design_solid()) else {
+            return false;
+        };
+        let camera = self.camera;
+        // (For a picture of it: dabs given beforehand, as "x,y,z,size;...".)
+        static GIVEN: std::sync::Once = std::sync::Once::new();
+        GIVEN.call_once(|| {
+            if let (Ok(text), Ok(mut patch)) = (std::env::var("GCODE_CAD_PAINTED"), slicing::patch().lock()) {
+                for dab in text.split(';') {
+                    let n: Vec<f32> = dab.split(',').filter_map(|v| v.trim().parse().ok()).collect();
+                    if n.len() == 4 {
+                        patch.dabs.push(([n[0], n[1], n[2]], n[3]));
+                    }
+                }
+                patch.painting = !patch.dabs.is_empty();
+            }
+        });
+        let Ok(mut patch) = slicing::patch().lock() else {
+            return false;
+        };
+        if !patch.painting && patch.dabs.is_empty() {
+            return false;
+        }
+        let ray = |pos: egui::Pos2| {
+            let ndc = glam::Vec2::new((pos.x - rect.left()) / rect.width() * 2.0 - 1.0, 1.0 - (pos.y - rect.top()) / rect.height() * 2.0);
+            let back = camera.view_proj(aspect).inverse();
+            let from = back.project_point3(ndc.extend(0.0));
+            (from, (back.project_point3(ndc.extend(1.0)) - from).normalize_or_zero())
+        };
+        let on_screen = |p: glam::Vec3| {
+            let c = camera.view_proj(aspect) * p.extend(1.0);
+            (c.w > 1e-4).then(|| egui::pos2(rect.left() + (c.x / c.w * 0.5 + 0.5) * rect.width(), rect.top() + (0.5 - c.y / c.w * 0.5) * rect.height()))
+        };
+        // Where the pointer's ray first meets the part, in the part's own
+        // measure.
+        let hit = |pos: egui::Pos2| -> Option<glam::Vec3> {
+            let (eye, toward) = ray(pos);
+            let eye = eye - offset;
+            let mut nearest: Option<f32> = None;
+            for t in 0..mesh.triangles.len() {
+                let [a, b, c] = mesh.corners(t).map(glam::Vec3::from);
+                let (ab, ac) = (b - a, c - a);
+                let p = toward.cross(ac);
+                let det = ab.dot(p);
+                if det.abs() < 1e-9 {
+                    continue;
+                }
+                let s = eye - a;
+                let u = s.dot(p) / det;
+                let q = s.cross(ab);
+                let v = toward.dot(q) / det;
+                let far = ac.dot(q) / det;
+                if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && far > 0.0 && nearest.is_none_or(|d| far < d) {
+                    nearest = Some(far);
+                }
+            }
+            nearest.map(|far| eye + toward * far)
+        };
+        let shift = ui.input(|i| i.modifiers.shift);
+        let mut used = false;
+        if patch.painting && !shift {
+            let pressed = response.dragged_by(egui::PointerButton::Primary) || response.clicked() || response.drag_started_by(egui::PointerButton::Primary);
+            if pressed {
+                used = true;
+                if let Some(at) = response.interact_pointer_pos().and_then(&hit) {
+                    let brush = patch.brush.clamp(1.0, 50.0);
+                    // (Not one on top of the other: a third of a brush apart.)
+                    if patch.dabs.len() < 4000 && patch.dabs.iter().all(|(p, r)| (glam::Vec3::from(*p) - at).length() > brush.min(*r) / 3.0) {
+                        patch.dabs.push((at.to_array(), brush));
+                    }
+                }
+            }
+        }
+        // The patch, and the brush under the pointer.
+        let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, ui.scope_id().with("painted patch"))).with_clip_rect(rect);
+        let size_at = |p: glam::Vec3, r: f32| -> Option<(egui::Pos2, f32)> {
+            let (mid, edge) = (on_screen(p + offset)?, on_screen(p + offset + camera.right() * r)?);
+            Some((mid, mid.distance(edge)))
+        };
+        let colour = egui::Color32::from_rgba_unmultiplied(255, 150, 40, 70);
+        for (p, r) in patch.dabs.iter().take(4000) {
+            if let Some((mid, wide)) = size_at(glam::Vec3::from(*p), *r) {
+                painter.circle_filled(mid, wide, colour);
+            }
+        }
+        if patch.painting {
+            if let Some((mid, wide)) = ui.input(|i| i.pointer.hover_pos()).filter(|at| rect.contains(*at)).and_then(&hit).and_then(|at| size_at(at, patch.brush.clamp(1.0, 50.0))) {
+                painter.circle_stroke(mid, wide, egui::Stroke::new(1.5, egui::Color32::from_rgb(255, 170, 60)));
+            }
+            painter.text(
+                rect.center_top() + egui::vec2(0.0, 10.0),
+                egui::Align2::CENTER_TOP,
+                "Painting: drag over the part · hold Shift to turn the view",
+                egui::FontId::proportional(13.0),
+                egui::Color32::from_rgb(255, 190, 110),
+            );
+        }
+        used
+    }
+}

@@ -2304,6 +2304,14 @@ fn part_offset(session: &Session, bed: &super::Bed) -> glam::Vec3 {
     )
 }
 
+impl super::App {
+    /// The part on screen and where it stands on the bed, for painting on it.
+    pub(super) fn blueprint_solid(&self) -> Option<(&gc_blueprint::Mesh, glam::Vec3)> {
+        let session = self.blueprint.as_ref()?;
+        Some((&session.mesh, part_offset(session, &self.bed)))
+    }
+}
+
 /// A place of the part in the drawing `view`, in mm.
 fn in_view(view: View, p: glam::Vec3) -> [f32; 2] {
     match view {
