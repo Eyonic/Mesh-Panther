@@ -42,6 +42,23 @@ If it saves you a failed print, a coffee is welcome:
   <img src="https://www.buymeacoffee.com/assets/img/custom_images/orange_img.png" alt="Buy Me A Coffee" height="41" width="174">
 </a>
 
+## The CAD
+
+A case for a Raspberry Pi, bottom and lid, made in the program:
+
+![A Raspberry Pi case, bottom and lid, as designed](docs/img/pi-case.png)
+
+![The design screen](docs/img/design.png)
+
+## The slicer
+
+The bottom of that case, sliced by the slicer inside the program: every
+line the nozzle will lay, coloured by what it is.
+
+![The bottom of the Raspberry Pi case, sliced](docs/img/pi-case-sliced.png)
+
+## The viewer and editor
+
 ![The editor](docs/img/editor.png)
 
 ## Read more
@@ -58,11 +75,7 @@ If it saves you a failed print, a coffee is welcome:
 | [What comes next](docs/next-level.md) | Research into what would make it better, and what of that is done |
 | [The plan](docs/design.md) and [the feature list](docs/features.md) | How it is put together and why |
 
-## A few pictures
-
-![A photo traced into a blueprint](docs/img/blueprint.png)
-
-![The design screen](docs/img/design.png)
+## Example parts
 
 ![Ten example parts](docs/img/examples.png)
 
