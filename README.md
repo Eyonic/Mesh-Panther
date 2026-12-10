@@ -694,6 +694,10 @@ setting changes step by step, with a groove where each step begins:
   counted from the one with the lip;
 - `max-flow`: a long thin tower printed faster at every step, to find
   how much plastic a second the hot end melts;
+- `corners`: a square tower with fast walls, Klipper's speed through
+  sharp corners changing; `shaper`: the same for the frequency of its
+  input shaper; `speed`: the walls faster at every step, to find the
+  speeds without fine stripes;
 - `fit` (no values): a strip with six holes from 6.0 to 6.5 mm and a
   6.0 mm peg, to find how much wider holes must be made.
 

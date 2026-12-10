@@ -58,9 +58,9 @@ pub struct PrinterPanel {
     /// The tuning print asked for: 0 temperature, 1 pressure advance,
     /// 2 pulling back; and its first and last value for each.
     tune_what: usize,
-    tune_range: [[f64; 2]; 6],
+    tune_range: [[f64; 2]; 9],
     /// The value that came out best, to keep for new prints.
-    tune_best: [f64; 6],
+    tune_best: [f64; 9],
 }
 
 impl PrinterPanel {
@@ -87,8 +87,8 @@ impl PrinterPanel {
             note: None,
             placed: false,
             tune_what: 0,
-            tune_range: [[220.0, 190.0], [0.0, 0.1], [1.0, 5.0], [0.91, 1.09], [5.0, 25.0], [0.0, 0.0]],
-            tune_best: [205.0, 0.04, 3.0, 1.0, 12.0, 0.1],
+            tune_range: [[220.0, 190.0], [0.0, 0.1], [1.0, 5.0], [0.91, 1.09], [5.0, 25.0], [0.0, 0.0], [2.0, 11.0], [20.0, 70.0], [40.0, 140.0]],
+            tune_best: [205.0, 0.04, 3.0, 1.0, 12.0, 0.1, 5.0, 40.0, 60.0],
         }
     }
 
@@ -625,15 +625,18 @@ impl App {
                     }
                 }
                 egui::CollapsingHeader::new("Tune the printer").id_salt("tune-the-printer").default_open(std::env::var_os("GCODE_CAD_SHOW_TUNING").is_some()).show(ui, |ui| {
-                    const WHAT: [(&str, &str, &str, f64, [f64; 2]); 6] = [
+                    const WHAT: [(&str, &str, &str, f64, [f64; 2]); 9] = [
                         ("Temperature", "temperature", " °C", 1.0, [170.0, 300.0]),
                         ("Pressure advance", "pressure", "", 0.005, [0.0, 2.0]),
                         ("Pulling back", "pull-back", " mm", 0.1, [0.0, 10.0]),
                         ("Flow", "flow", "", 0.01, [0.5, 1.5]),
                         ("Most plastic a second", "max-flow", " mm³/s", 0.5, [1.0, 60.0]),
                         ("Fit of holes", "fit", " mm", 0.05, [0.0, 1.0]),
+                        ("Speed through corners", "corners", " mm/s", 0.5, [1.0, 30.0]),
+                        ("Ripples (input shaper)", "shaper", " Hz", 1.0, [10.0, 150.0]),
+                        ("Speed of the walls", "speed", " mm/s", 5.0, [10.0, 300.0]),
                     ];
-                    let now = panel.tune_what.min(5);
+                    let now = panel.tune_what.min(8);
                     ui.label("A small print on which one setting changes step by step. Print it, look which step came out best, and keep that value.");
                     ui.horizontal(|ui| {
                         egui::ComboBox::from_id_salt("tune-what").selected_text(WHAT[now].0).show_ui(ui, |ui| {
@@ -656,6 +659,9 @@ impl App {
                         2 => "Two towers the nozzle hops between. Best: the lowest step with no threads between them.",
                         3 => "Flat tiles side by side, counted from the one with the lip. Best: the smoothest top, no gaps between the lines and no ridges.",
                         4 => "A long thin tower, printed faster at every step. Find where the wall turns dull or gets holes, and keep a value a tenth or two under that.",
+                        6 => "A square tower with fast walls (Klipper only). Best: the highest step whose corners are still sharp, with no ripples after them. The value goes into Klipper's printer.cfg.",
+                        7 => "A square tower with fast walls (Klipper with input shaping switched on). Best: the step with the fewest ripples after the corners. The value goes into Klipper's printer.cfg.",
+                        8 => "A square tower, its walls faster at every step. Look for fine stripes on the flat sides; print walls at a speed without them.",
                         _ => "A strip with six holes, drawn 6.0 to 6.5 mm across from the end with the lip, and a 6.0 mm peg. The smallest hole the peg goes into tells the value: 1st 0, 2nd 0.05, 3rd 0.1, 4th 0.15, 5th 0.2, 6th 0.25 mm.",
                     });
                     if icons::button(ui, "Make the tuning print")

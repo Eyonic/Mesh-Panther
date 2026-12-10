@@ -1138,3 +1138,25 @@ fn a_round_hole_gets_flat_sides_that_clear_the_circle() {
     assert!((12..=24).contains(&flat.0), "{flat:?}");
     assert!((flat.1 - 3.21).abs() < 0.03 && flat.2 > 3.3 && flat.2 < 3.4, "{flat:?}");
 }
+
+#[test]
+fn towers_for_corners_ripples_and_wall_speed_change_step_by_step() {
+    use gc_slice::{Tune, Tuned};
+    let hollow = Settings { infill: 0.0, top: 0, walls: 2, layer_seconds: 0.0, ..Settings::default() };
+    let made = |what: Tuned, from: f64, to: f64| {
+        let tune = Tune { what, from, to, steps: 4, every: 3.0 };
+        slice(&tune.part(), &Settings { tune: Some(tune), ..hollow.clone() }).unwrap().gcode
+    };
+    let corners = made(Tuned::Cornering, 2.0, 8.0);
+    for value in ["2.00", "4.00", "6.00", "8.00"] {
+        assert_eq!(corners.matches(&format!("SET_VELOCITY_LIMIT SQUARE_CORNER_VELOCITY={value}\n")).count(), 1, "{value}");
+    }
+    let shaper = made(Tuned::Shaper, 20.0, 50.0);
+    assert!(shaper.contains("SET_INPUT_SHAPER SHAPER_FREQ_X=30.0 SHAPER_FREQ_Y=30.0\n"));
+    // Fast walls on both, for ripples to show.
+    assert!(layer_of(&shaper, 20).split(";TYPE:External perimeter").nth(1).unwrap().contains("G1 F6000"));
+    let speed = made(Tuned::Speed, 40.0, 100.0);
+    for (layer, feed) in [(7, "G1 F2400"), (22, "G1 F3600"), (52, "G1 F6000")] {
+        assert!(layer_of(&speed, layer).split(";TYPE:External perimeter").nth(1).unwrap().contains(feed), "layer {layer}");
+    }
+}

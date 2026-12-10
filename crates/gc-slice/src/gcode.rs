@@ -18,6 +18,9 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
         let (what, unit) = match tune.what {
             crate::Tuned::Flow => ("how much plastic a line gets", ""),
             crate::Tuned::MaxFlow => ("plastic a second", " mm3/s"),
+            crate::Tuned::Cornering => ("speed through sharp corners", " mm/s"),
+            crate::Tuned::Shaper => ("input shaper frequency", " Hz"),
+            crate::Tuned::Speed => ("speed of the walls", " mm/s"),
             crate::Tuned::Temperature => ("nozzle temperature", " C"),
             crate::Tuned::PressureAdvance => ("pressure advance", ""),
             crate::Tuned::Retraction => ("pulling back", " mm"),
@@ -98,6 +101,15 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                     crate::Tuned::Flow => {}
                     crate::Tuned::MaxFlow => {
                         let _ = writeln!(g, "M117 {value:.1} mm3/s");
+                    }
+                    crate::Tuned::Cornering => {
+                        let _ = writeln!(g, "SET_VELOCITY_LIMIT SQUARE_CORNER_VELOCITY={value:.2}\nM117 corners {value:.1} mm/s");
+                    }
+                    crate::Tuned::Shaper => {
+                        let _ = writeln!(g, "SET_INPUT_SHAPER SHAPER_FREQ_X={value:.1} SHAPER_FREQ_Y={value:.1}\nM117 shaper {value:.1} Hz");
+                    }
+                    crate::Tuned::Speed => {
+                        let _ = writeln!(g, "M117 {value:.0} mm/s");
                     }
                     crate::Tuned::Retraction => {
                         // (Pushed back out first by as much as it was pulled.)
@@ -392,6 +404,9 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                 (Some(tune), Some(step)) if tune.what == crate::Tuned::MaxFlow && n > 0 && matches!(kind, Kind::Wall | Kind::OuterWall) && per_mm > 0.0 => {
                     tune.value(step) / (per_mm * thread)
                 }
+                // (Walls at the speed being tried; or fast, for ripples to show.)
+                (Some(tune), Some(step)) if tune.what == crate::Tuned::Speed && n > 0 && matches!(kind, Kind::Wall | Kind::OuterWall) => tune.value(step).max(5.0),
+                (Some(tune), Some(_)) if matches!(tune.what, crate::Tuned::Cornering | crate::Tuned::Shaper) && n > 0 && matches!(kind, Kind::Wall | Kind::OuterWall) => speed.max(100.0),
                 _ => speed,
             };
             // A vase: the one wall climbs through its layer as it goes

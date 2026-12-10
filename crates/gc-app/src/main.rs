@@ -35,7 +35,7 @@ USAGE:
         with a photo instead of G-code: [--turned] [--flat] [--width MM] [--thickness MM] [--stl OUT.stl] [--save-as OUT.gcode]
     gcode-cad --slice PART.stl OUT.gcode [20%] [supports|trees] [raft] [best-side] [smooth] [fine] [lines|squares|triangles|gyroid|cubes|honeycomb|rings] [vase] [ears] [polyholes] [sandwich] [inside-travel] [light-inside|adaptive] [slanted-seam] [rough] [x3] [holes+0.1] [size150] [turn90] [mirror] [on-front|on-back|on-left|on-right|upside-down]
                                         slice with gcode-cad's own slicer and your printer profile
-    gcode-cad --tune temperature|pressure|pull-back|flow|max-flow FROM TO OUT.gcode
+    gcode-cad --tune temperature|pressure|pull-back|flow|max-flow|corners|shaper|speed FROM TO OUT.gcode
                                            a print for tuning your printer: the setting changes
                                            step by step from the bed up (pressure: Klipper only;
                                            flow: tiles side by side)
@@ -86,7 +86,7 @@ fn main() -> ExitCode {
         Some("--tune") => match (args.get(1).map(String::as_str), args.get(2).and_then(|n| n.parse::<f64>().ok()), args.get(3).and_then(|n| n.parse::<f64>().ok()), args.get(4)) {
             (Some("fit"), _, _, _) if args.len() == 3 => report(app::tune_file("fit", 0.0, 0.0, &PathBuf::from(&args[2])).map(|done| println!("{done}"))),
             (Some(what), Some(from), Some(to), Some(out)) => report(app::tune_file(what, from, to, &PathBuf::from(out)).map(|done| println!("{done}"))),
-            _ => usage_error("--tune needs what to tune (temperature, pressure, pull-back, flow or max-flow), the first and the last value, and a name for the G-code; or: --tune fit OUT.gcode"),
+            _ => usage_error("--tune needs what to tune (temperature, pressure, pull-back, flow, max-flow, corners, shaper or speed), the first and the last value, and a name for the G-code; or: --tune fit OUT.gcode"),
         },
         Some("--tuned") => match (args.get(1), args.get(2).and_then(|n| n.parse::<f64>().ok())) {
             (Some(what), Some(value)) => report(app::use_tuned(what, value).map(|done| println!("{done}"))),

@@ -344,6 +344,18 @@ pub enum Tuned {
     /// tower printed faster at every step; look for where the wall turns
     /// dull or gets holes, and stay a little under that.
     MaxFlow,
+    /// How fast Klipper takes a sharp corner (square corner velocity),
+    /// in mm/s: a square tower with fast walls; look for the highest
+    /// step whose corners are still sharp and do not ring.
+    Cornering,
+    /// The frequency of Klipper's input shaper, in Hz, for both ways: a
+    /// square tower with fast walls; look for the step with the least
+    /// ripples after the corners. (Needs input shaping switched on in
+    /// the printer.)
+    Shaper,
+    /// How fast the walls are printed, in mm/s: a square tower; look for
+    /// fine stripes on the flat sides, and which speeds are free of them.
+    Speed,
 }
 
 /// A tuning print: what changes, from what (at the bed) to what (at the
@@ -396,7 +408,7 @@ impl Tune {
             return part;
         }
         let towers: Vec<([f64; 2], [f64; 2])> = match self.what {
-            Tuned::PressureAdvance => vec![([0.0, 0.0], [40.0, 40.0])],
+            Tuned::PressureAdvance | Tuned::Cornering | Tuned::Shaper | Tuned::Speed => vec![([0.0, 0.0], [40.0, 40.0])],
             Tuned::MaxFlow => vec![([0.0, 0.0], [100.0, 20.0])],
             _ => vec![([0.0, 0.0], [12.0, 12.0]), ([32.0, 0.0], [44.0, 12.0])],
         };

@@ -538,7 +538,8 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
             // (Looking for the most the hot end melts: no limit, and no
             // slowing down to cool.)
             most_flow: if what == gc_slice::Tuned::MaxFlow { 0.0 } else { settings.most_flow },
-            layer_seconds: if what == gc_slice::Tuned::MaxFlow { 0.0 } else { settings.layer_seconds },
+            // (Nor where the speed is what is being tried.)
+            layer_seconds: if matches!(what, gc_slice::Tuned::MaxFlow | gc_slice::Tuned::Cornering | gc_slice::Tuned::Shaper | gc_slice::Tuned::Speed) { 0.0 } else { settings.layer_seconds },
             ..settings
         },
         None => settings,
@@ -690,7 +691,10 @@ pub fn tune_file(what: &str, from: f64, to: f64, out: &Path) -> Result<String, S
         "pull-back" => (Tuned::Retraction, 9, 3.0, "the lowest step with no threads between the towers"),
         "flow" => (Tuned::Flow, 7, 0.0, "the tile with the smoothest top: no gaps between the lines, no ridges"),
         "max-flow" => (Tuned::MaxFlow, 11, 3.0, "the step where the middle of the long sides turns dull or gets holes, and stay a tenth or two under it"),
-        other => return Err(format!("\"{other}\" is not one of: temperature, pressure, pull-back, flow, max-flow, fit")),
+        "corners" => (Tuned::Cornering, 10, 3.0, "the highest step whose corners are still sharp, without ripples after them (Klipper only; the printer goes back to its own value when it is restarted)"),
+        "shaper" => (Tuned::Shaper, 11, 3.0, "the step with the fewest ripples after the corners (Klipper with input shaping switched on only)"),
+        "speed" => (Tuned::Speed, 11, 3.0, "fine stripes on the flat sides: the speeds without them are the ones to print walls at"),
+        other => return Err(format!("\"{other}\" is not one of: temperature, pressure, pull-back, flow, max-flow, corners, shaper, speed, fit")),
     };
     let fits = match what {
         Tuned::Temperature => (170.0..=300.0).contains(&from) && (170.0..=300.0).contains(&to),
@@ -698,9 +702,12 @@ pub fn tune_file(what: &str, from: f64, to: f64, out: &Path) -> Result<String, S
         Tuned::Retraction => (0.0..=10.0).contains(&from) && (0.0..=10.0).contains(&to),
         Tuned::Flow => (0.5..=1.5).contains(&from) && (0.5..=1.5).contains(&to),
         Tuned::MaxFlow => (1.0..=60.0).contains(&from) && (1.0..=60.0).contains(&to),
+        Tuned::Cornering => (1.0..=30.0).contains(&from) && (1.0..=30.0).contains(&to),
+        Tuned::Shaper => (10.0..=150.0).contains(&from) && (10.0..=150.0).contains(&to),
+        Tuned::Speed => (10.0..=300.0).contains(&from) && (10.0..=300.0).contains(&to),
     };
     if !fits || from == to {
-        return Err("Those values do not fit: a temperature is between 170 and 300 degrees, pressure advance between 0 and 2, pulling back between 0 and 10 mm, flow between 0.5 and 1.5, plastic a second between 1 and 60 mm3, and the first and the last must differ.".to_string());
+        return Err("Those values do not fit: a temperature is between 170 and 300 degrees, pressure advance between 0 and 2, pulling back between 0 and 10 mm, flow between 0.5 and 1.5, plastic a second between 1 and 60 mm3, corner speed between 1 and 30 mm/s, shaper frequency between 10 and 150 Hz, wall speed between 10 and 300 mm/s, and the first and the last must differ.".to_string());
     }
     let tune = gc_slice::Tune { what, from, to, steps, every };
     if what == Tuned::Temperature {
@@ -712,7 +719,7 @@ pub fn tune_file(what: &str, from: f64, to: f64, out: &Path) -> Result<String, S
         s.layer = 0.3;
     }
     slice_triangles(tune.part(), out, s, bed_of(&ini), "", Some(tune))?;
-    let values: Vec<String> = (0..steps).map(|k| format!("{:.*}", match what { Tuned::Temperature => 0, Tuned::MaxFlow => 1, _ => 3 }, tune.value(k))).collect();
+    let values: Vec<String> = (0..steps).map(|k| format!("{:.*}", match what { Tuned::Temperature | Tuned::Speed => 0, Tuned::MaxFlow | Tuned::Cornering | Tuned::Shaper => 1, _ => 3 }, tune.value(k))).collect();
     let how = if what == Tuned::Flow { format!("{steps} tiles, counted from the one with the lip") } else { format!("{steps} steps of {every} mm, from the bed up") };
     Ok(format!("Made {}: {how}: {}. Look for {look}.", out.display(), values.join(", ")))
 }
@@ -790,7 +797,12 @@ pub fn use_tuned(what: &str, value: f64) -> Result<String, String> {
             own("hole_grow", value)?;
             Ok(format!("Holes are made {value} mm wider all round by gcode-cad's own slicer, unless you set it otherwise."))
         }
-        "temperature" | "pull-back" | "flow" | "max-flow" | "pressure" | "fit" => Err(format!("{value} is not a value that fits {what}.")),
+        "speed" if (10.0..=300.0).contains(&value) => {
+            in_profile(&|_| vec![("external_perimeter_speed", format!("{value}"))])?;
+            Ok(format!("New prints make the wall that shows at {value} mm/s."))
+        }
+        "corners" | "shaper" => Err("This one belongs to the printer, not to the file: put the value in Klipper's printer.cfg (square_corner_velocity under [printer], or shaper_freq_x and shaper_freq_y under [input_shaper]).".to_string()),
+        "temperature" | "pull-back" | "flow" | "max-flow" | "pressure" | "fit" | "speed" => Err(format!("{value} is not a value that fits {what}.")),
         other => Err(format!("\"{other}\" is not one of: temperature, pressure, pull-back, flow, max-flow, fit")),
     }
 }
