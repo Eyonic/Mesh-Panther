@@ -42,25 +42,38 @@ impl App {
             h.finish()
         });
         if now != self.painted_shown && !self.solid_shown.0.is_empty() {
-            let (triangles, colours) = &self.solid_shown;
-            let mut colours = colours.clone();
             let dabs: Vec<(glam::Vec3, f32)> = patch.dabs.iter().map(|(p, r)| (glam::Vec3::from(*p) + offset, *r)).collect();
             let kinds: Vec<u8> = (0..dabs.len()).map(|n| patch.kinds.get(n).copied().unwrap_or(0)).collect();
             let lo = dabs.iter().fold(glam::Vec3::splat(f32::MAX), |lo, (p, r)| lo.min(*p - glam::Vec3::splat(*r)));
             let hi = dabs.iter().fold(glam::Vec3::splat(f32::MIN), |hi, (p, r)| hi.max(*p + glam::Vec3::splat(*r)));
-            for (t, colour) in triangles.iter().zip(colours.iter_mut()) {
-                let mid = (glam::Vec3::from(t[0]) + glam::Vec3::from(t[1]) + glam::Vec3::from(t[2])) / 3.0;
-                if !(mid.cmpge(lo).all() && mid.cmple(hi).all()) {
-                    continue;
-                }
-                // (The last dab that reaches it: as light or dark as the
-                // skin was there.)
-                if let Some(n) = (0..dabs.len()).rev().find(|n| (mid - dabs[*n].0).length_squared() <= dabs[*n].1 * dabs[*n].1) {
-                    let shade = colour[2] as f32 / 235.0;
-                    let paint = [[255.0, 135.0, 30.0], [60.0, 210.0, 90.0], [235.0, 60.0, 60.0], [150.0, 110.0, 255.0]][kinds[n].min(3) as usize];
-                    *colour = [(paint[0] * shade).min(255.0) as u8, (paint[1] * shade).min(255.0) as u8, (paint[2] * shade).min(255.0) as u8, 255];
+            // (Big flat faces near the paint are cut into small ones
+            // first, so its edge is round and not the edge of a face.)
+            let (mut triangles, mut colours): (Vec<[[f32; 3]; 3]>, Vec<[u8; 4]>) = (Vec::with_capacity(self.solid_shown.0.len()), Vec::with_capacity(self.solid_shown.0.len()));
+            let mut todo: Vec<([glam::Vec3; 3], u8)> = Vec::new();
+            for (t, colour) in self.solid_shown.0.iter().zip(&self.solid_shown.1) {
+                todo.push((t.map(glam::Vec3::from), 0));
+                while let Some((t, depth)) = todo.pop() {
+                    let near = !dabs.is_empty() && t[0].min(t[1]).min(t[2]).cmple(hi).all() && t[0].max(t[1]).max(t[2]).cmpge(lo).all();
+                    let longest = (t[0] - t[1]).length().max((t[1] - t[2]).length()).max((t[2] - t[0]).length());
+                    if near && depth < 7 && longest > 0.8 && triangles.len() < 1_500_000 {
+                        let (ab, bc, ca) = ((t[0] + t[1]) / 2.0, (t[1] + t[2]) / 2.0, (t[2] + t[0]) / 2.0);
+                        todo.extend([([t[0], ab, ca], depth + 1), ([ab, t[1], bc], depth + 1), ([ca, bc, t[2]], depth + 1), ([ab, bc, ca], depth + 1)]);
+                        continue;
+                    }
+                    let mut colour = *colour;
+                    let mid = (t[0] + t[1] + t[2]) / 3.0;
+                    // (The last dab that reaches it: as light or dark as
+                    // the skin was there.)
+                    if let Some(n) = (0..dabs.len()).rev().filter(|_| near).find(|n| (mid - dabs[*n].0).length_squared() <= dabs[*n].1 * dabs[*n].1) {
+                        let shade = colour[2] as f32 / 235.0;
+                        let paint = [[255.0, 135.0, 30.0], [60.0, 210.0, 90.0], [235.0, 60.0, 60.0], [150.0, 110.0, 255.0]][kinds[n].min(3) as usize];
+                        colour = [(paint[0] * shade).min(255.0) as u8, (paint[1] * shade).min(255.0) as u8, (paint[2] * shade).min(255.0) as u8, 255];
+                    }
+                    triangles.push(t.map(|p| p.to_array()));
+                    colours.push(colour);
                 }
             }
+            let triangles = &triangles;
             self.renderer.set_mesh(triangles, &colours);
             self.generation += 1;
             self.painted_shown = now;
