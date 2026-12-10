@@ -574,7 +574,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
     let dabs: Vec<[f32; 3]> = triangles.split_off(whole).iter().map(|t| t[0]).collect();
     let triangles = cut_level(triangles, &s);
     let grown_by = if s.size.is_finite() && s.size > 0.0 { (s.size / 100.0).clamp(0.01, 100.0) } else { 1.0 };
-    let spot_at = |at: [f32; 3], r: f32, dx: f64, dy: f64| gc_slice::Spot {
+    let stronger_at = |at: [f32; 3], r: f32, dx: f64, dy: f64| gc_slice::Spot {
         at: [at[0] as f64 + dx, at[1] as f64 + dy, at[2] as f64],
         radius: (r * grown_by) as f64,
         infill: Some(painted.infill.clamp(0.0, 100.0) as f64),
@@ -583,6 +583,21 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
             n => Some([gc_slice::Pattern::Lines, gc_slice::Pattern::Grid, gc_slice::Pattern::Triangles, gc_slice::Pattern::Gyroid, gc_slice::Pattern::Cubic, gc_slice::Pattern::Honeycomb, gc_slice::Pattern::Concentric][(n as usize - 1).min(6)]),
         },
         walls: (painted.walls > 0).then_some(painted.walls as usize),
+        ..gc_slice::Spot::default()
+    };
+    let spot_at = |n: usize, at: [f32; 3], r: f32, dx: f64, dy: f64| match painted.kinds.get(n).copied().unwrap_or(0) {
+        0 => stronger_at(at, r, dx, dy),
+        kind => gc_slice::Spot {
+            at: [at[0] as f64 + dx, at[1] as f64 + dy, at[2] as f64],
+            radius: (r * grown_by) as f64,
+            seam: kind == 1,
+            supports: match kind {
+                2 => Some(false),
+                3 => Some(true),
+                _ => None,
+            },
+            ..gc_slice::Spot::default()
+        },
     };
     let mut spots: Vec<gc_slice::Spot> = Vec::new();
     let others = if tune.is_none() && s.own { plate() } else { Vec::new() };
@@ -622,11 +637,11 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         let (all, boxes) = side_by_side(&triangles, s.copies.min(100) as usize, bed)?;
         // (The patch on every copy.)
         for b in &boxes {
-            spots.extend(dabs.iter().zip(&painted.dabs).map(|(at, (_, r))| spot_at(*at, *r, b[0] - boxes[0][0], b[1] - boxes[0][1])));
+            spots.extend(dabs.iter().zip(&painted.dabs).enumerate().map(|(n, (at, (_, r)))| spot_at(n, *at, *r, b[0] - boxes[0][0], b[1] - boxes[0][1])));
         }
         (all, boxes)
     } else {
-        spots.extend(dabs.iter().zip(&painted.dabs).map(|(at, (_, r))| spot_at(*at, *r, 0.0, 0.0)));
+        spots.extend(dabs.iter().zip(&painted.dabs).enumerate().map(|(n, (at, (_, r)))| spot_at(n, *at, *r, 0.0, 0.0)));
         (triangles, Vec::new())
     };
     // A part bigger than the bed is not sliced: it would be printed off
@@ -965,6 +980,11 @@ pub struct Patch {
     /// The dabs of the brush: where on the part (in its own measure) and
     /// how big.
     pub dabs: Vec<([f32; 3], f32)>,
+    /// What each dab is for: 0 stronger, 1 the seam here, 2 no supports
+    /// here, 3 supports here. (A dab without one: stronger.)
+    pub kinds: Vec<u8>,
+    /// What the brush paints now.
+    pub kind: u8,
     /// The brush is in the hand: a drag over the part paints.
     pub painting: bool,
     /// How big the brush is, in mm.
@@ -980,7 +1000,7 @@ pub struct Patch {
 
 impl Default for Patch {
     fn default() -> Self {
-        Patch { dabs: Vec::new(), painting: false, brush: 6.0, infill: 60.0, pattern: 0, walls: 0 }
+        Patch { dabs: Vec::new(), kinds: Vec::new(), kind: 0, painting: false, brush: 6.0, infill: 60.0, pattern: 0, walls: 0 }
     }
 }
 
@@ -989,7 +1009,8 @@ impl Patch {
     /// the file is opened.
     pub fn written(&self) -> String {
         let dabs: Vec<String> = self.dabs.iter().map(|(p, r)| format!("{:.2} {:.2} {:.2} {:.2}", p[0], p[1], p[2], r)).collect();
-        format!("; gcode-cad-paint: {:.1} {:.0} {} {} | {}\n", self.brush, self.infill, self.pattern, self.walls, dabs.join(", "))
+        let kinds: Vec<String> = (0..self.dabs.len()).map(|n| self.kinds.get(n).copied().unwrap_or(0).to_string()).collect();
+        format!("; gcode-cad-paint: {:.1} {:.0} {} {} | {} | {}\n", self.brush, self.infill, self.pattern, self.walls, dabs.join(", "), kinds.join(" "))
     }
 
     /// The patch written in the end of a file, if there is one.
@@ -997,6 +1018,8 @@ impl Patch {
         let text = String::from_utf8_lossy(text);
         let line = text.lines().rev().find_map(|l| l.strip_prefix("; gcode-cad-paint: "))?;
         let (how, dabs) = line.split_once('|')?;
+        let (dabs, kinds) = dabs.split_once('|').unwrap_or((dabs, ""));
+        let kinds: Vec<u8> = kinds.split_whitespace().filter_map(|v| v.parse().ok()).map(|k: u8| k.min(3)).collect();
         let how: Vec<f32> = how.split_whitespace().filter_map(|v| v.parse().ok()).collect();
         let dabs: Vec<([f32; 3], f32)> = dabs
             .split(',')
@@ -1007,6 +1030,8 @@ impl Patch {
             .take(4000)
             .collect();
         (how.len() == 4 && !dabs.is_empty()).then(|| Patch {
+            kinds: if kinds.len() == dabs.len() { kinds } else { Vec::new() },
+            kind: 0,
             dabs,
             painting: false,
             brush: how[0].clamp(1.0, 50.0),
@@ -1017,7 +1042,7 @@ impl Patch {
     }
 }
 
-static PATCH: std::sync::Mutex<Patch> = std::sync::Mutex::new(Patch { dabs: Vec::new(), painting: false, brush: 6.0, infill: 60.0, pattern: 0, walls: 0 });
+static PATCH: std::sync::Mutex<Patch> = std::sync::Mutex::new(Patch { dabs: Vec::new(), kinds: Vec::new(), kind: 0, painting: false, brush: 6.0, infill: 60.0, pattern: 0, walls: 0 });
 
 /// The painted patch.
 pub fn patch() -> &'static std::sync::Mutex<Patch> {
@@ -1590,11 +1615,24 @@ pub fn settings_ui(
                 "A round hole that stands upright is printed with a few flat sides that just clear the circle (a polyhole). The nozzle cuts the corners of a round hole, which leaves it too small; flat sides come out as drawn, so a shaft or a screw of that size goes in.",
             );
         });
-        egui::CollapsingHeader::new("Paint a stronger patch").default_open(shown).show(ui, |ui| {
+        egui::CollapsingHeader::new("Paint on the part").default_open(shown).show(ui, |ui| {
             let Ok(mut patch) = PATCH.lock() else {
                 return;
             };
-            ui.label("Paint where the part must be stronger, a screw hole or a hinge say, and only there it gets more infill, another infill shape or more walls.");
+            ui.label("Paint on the part what must be different there.");
+            ui.horizontal_wrapped(|ui| {
+                for (n, (name, hover)) in [
+                    ("Stronger", "Orange. More infill, another infill shape or more walls only there: round a screw hole or a hinge, say."),
+                    ("Seam here", "Green. The walls begin and end where you paint, on every layer the paint reaches: hide the seam in a corner or at the back."),
+                    ("No supports", "Red. Nothing is built up under what you paint, also where supports would otherwise come: a thread or a hole that must stay clean."),
+                    ("Supports here", "Blue. What you paint is held up, also with supports switched off or where the slope would print by itself."),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    ui.selectable_value(&mut patch.kind, n as u8, name).on_hover_text(hover);
+                }
+            });
             ui.horizontal(|ui| {
                 if ui.selectable_label(patch.painting, "🖌 Paint on the part").on_hover_text("With the brush in the hand, drag over the part in the 3D view. Hold Shift to turn the view. Click here again to put the brush down.").clicked() {
                     patch.painting = !patch.painting;
@@ -1637,9 +1675,12 @@ pub fn settings_ui(
                 if !patch.dabs.is_empty() {
                     if ui.small_button("Undo a dab").clicked() {
                         patch.dabs.pop();
+                        let left = patch.dabs.len();
+                        patch.kinds.truncate(left);
                     }
                     if ui.small_button("Wipe it off").clicked() {
                         patch.dabs.clear();
+                        patch.kinds.clear();
                     }
                 }
             });
@@ -1903,10 +1944,11 @@ mod tests {
 
     #[test]
     fn a_painted_patch_is_read_back_from_a_file() {
-        let patch = Patch { dabs: vec![([1.5, -2.0, 3.25], 6.0), ([4.0, 0.0, 3.0], 8.5)], painting: true, brush: 8.5, infill: 70.0, pattern: 4, walls: 5 };
+        let patch = Patch { dabs: vec![([1.5, -2.0, 3.25], 6.0), ([4.0, 0.0, 3.0], 8.5)], kinds: vec![0, 2], kind: 1, painting: true, brush: 8.5, infill: 70.0, pattern: 4, walls: 5 };
         let text = format!("G1 X1\n{}; gcode-cad-model-begin\n", patch.written());
         let again = Patch::read(text.as_bytes()).unwrap();
         assert_eq!((again.dabs, again.brush, again.infill, again.pattern, again.walls, again.painting), (patch.dabs, 8.5, 70.0, 4, 5, false));
+        assert_eq!(again.kinds, [0, 2]);
         assert!(Patch::read(b"G1 X1\n; nothing here\n").is_none());
     }
 

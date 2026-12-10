@@ -21,6 +21,8 @@ pub struct Layer {
     /// Where the nozzle may go without leaving the part: for going round
     /// instead of across. Empty: not looked at.
     pub inside: Shapes,
+    /// Places a seam was asked for in this layer: middle and reach.
+    pub seams: Vec<(P, f64)>,
     /// The rooms inside the walls: from one line of infill to the next
     /// within a room, the plastic is not pulled back.
     pub rooms: Shapes,
@@ -527,14 +529,15 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
     let mut supports: Vec<Shapes> = vec![Shapes::new(); n];
     // (Of tree supports: the trunks, which get a wall around them.)
     let mut stems: Vec<Shapes> = vec![Shapes::new(); n];
-    if s.supports {
+    let (held_up, kept_free) = (s.spots.iter().any(|spot| spot.supports == Some(true)), s.spots.iter().any(|spot| spot.supports == Some(false)));
+    if s.supports || held_up {
         let mut carried = Shapes::new();
         let mut hang_at: Vec<Shapes> = vec![Shapes::new(); n];
         for i in (0..n.saturating_sub(2)).rev() {
             // What sticks out further over the layer below than the slope
             // that still prints by itself.
             let reach = heights[i + 2].1 / s.support_angle.clamp(5.0, 85.0).to_radians().tan();
-            let hangs = opened(&without(&outlines[i + 2], &grown(&outlines[i + 1], reach)), 0.04);
+            let hangs = if s.supports { opened(&without(&outlines[i + 2], &grown(&outlines[i + 1], reach)), 0.04) } else { Shapes::new() };
             // (What can be laid as a bridge from one side to the other
             // needs nothing under it, up to a span.)
             let hangs: Shapes = hangs
@@ -547,7 +550,16 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                 .collect();
             // Wider than what hangs, so a support stands firm, and pieces
             // close to each other become one.
+            // (Where supports were asked for by hand: under all that does
+            // not rest on the layer below; where they were forbidden: none.)
+            let hangs = if held_up {
+                let there = in_spots(heights[i + 2].0, &|spot| spot.supports == Some(true));
+                either(&hangs, &opened(&both(&without(&outlines[i + 2], &grown(&outlines[i + 1], w * 0.25)), &there), 0.04))
+            } else {
+                hangs
+            };
             let hangs = if area(&hangs) > 1.0 { grown(&grown(&grown(&hangs, 1.5), 2.0), -2.0) } else { Shapes::new() };
+            let hangs = if kept_free && !hangs.is_empty() { without(&hangs, &in_spots(heights[i + 2].0, &|spot| spot.supports == Some(false))) } else { hangs };
             if s.tree_supports {
                 hang_at[i] = hangs;
                 continue;
@@ -636,7 +648,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             if let Some(points) = wall.filter(|c| c.len() >= 3) {
                 paths.push(Path { kind: Kind::OuterWall, points, closed: true, slow: Vec::new(), width: 0.0 });
             }
-            layers.push(Layer { z: heights[i].0, height: heights[i].1, paths, spiral: true, inside: Shapes::new(), rooms: Shapes::new() });
+            layers.push(Layer { z: heights[i].0, height: heights[i].1, paths, spiral: true, inside: Shapes::new(), rooms: Shapes::new(), seams: Vec::new() });
             continue;
         }
         if i < s.skirt_layers.max(1) && s.skirt && s.raft_layers == 0 && !s.draft_shield {
@@ -1135,7 +1147,18 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             }
         }
         let inside = if s.avoid_crossing { grown(&outlines[i], -w * 0.3) } else { Shapes::new() };
-        layers.push(Layer { z: heights[i].0, height: heights[i].1, paths, spiral: false, inside, rooms: if under_roof.is_empty() && hollow[i].is_empty() { Shapes::new() } else { inner[i].clone() } });
+        layers.push(Layer { z: heights[i].0, height: heights[i].1, paths, spiral: false, inside, rooms: if under_roof.is_empty() && hollow[i].is_empty() { Shapes::new() } else { inner[i].clone() },
+            // (Where a seam was asked for: the round of each such spot at this height.)
+            seams: s
+                .spots
+                .iter()
+                .filter(|spot| spot.seam && (heights[i].0 - (spot.at[2] + shift[2] as f64)).abs() < spot.radius)
+                .map(|spot| {
+                    let dz = heights[i].0 - (spot.at[2] + shift[2] as f64);
+                    ([spot.at[0] + shift[0] as f64, spot.at[1] + shift[1] as f64], (spot.radius * spot.radius - dz * dz).sqrt())
+                })
+                .collect(),
+        });
     }
     if s.raft_layers > 0 && !foot.is_empty() {
         // The raft: a close first layer that sticks, open layers on it,
@@ -1163,7 +1186,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             for points in fill::lines(&grown(&here, -(w / 2.0 + sp * 0.75)), pitch, angle) {
                 paths.push(Path { kind: Kind::Support, points, closed: false, slow: Vec::new(), width: 0.0 });
             }
-            raft.push(Layer { z, height: h, paths, spiral: false, inside: Shapes::new(), rooms: Shapes::new() });
+            raft.push(Layer { z, height: h, paths, spiral: false, inside: Shapes::new(), rooms: Shapes::new(), seams: Vec::new() });
         }
         let up = z + 0.1;
         for layer in &mut layers {

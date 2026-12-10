@@ -20,8 +20,9 @@ impl App {
             if let (Ok(text), Ok(mut patch)) = (std::env::var("GCODE_CAD_PAINTED"), slicing::patch().lock()) {
                 for dab in text.split(';') {
                     let n: Vec<f32> = dab.split(',').filter_map(|v| v.trim().parse().ok()).collect();
-                    if n.len() == 4 {
+                    if n.len() >= 4 {
                         patch.dabs.push(([n[0], n[1], n[2]], n[3]));
+                        patch.kinds.push(n.get(4).map_or(0, |k| (*k as u8).min(3)));
                     }
                 }
                 patch.painting = !patch.dabs.is_empty();
@@ -35,8 +36,8 @@ impl App {
         let now = (!patch.dabs.is_empty()).then(|| {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
-            for (p, r) in &patch.dabs {
-                (p.map(f32::to_bits), r.to_bits()).hash(&mut h);
+            for (n, (p, r)) in patch.dabs.iter().enumerate() {
+                (p.map(f32::to_bits), r.to_bits(), patch.kinds.get(n).copied().unwrap_or(0)).hash(&mut h);
             }
             h.finish()
         });
@@ -44,14 +45,20 @@ impl App {
             let (triangles, colours) = &self.solid_shown;
             let mut colours = colours.clone();
             let dabs: Vec<(glam::Vec3, f32)> = patch.dabs.iter().map(|(p, r)| (glam::Vec3::from(*p) + offset, *r)).collect();
+            let kinds: Vec<u8> = (0..dabs.len()).map(|n| patch.kinds.get(n).copied().unwrap_or(0)).collect();
             let lo = dabs.iter().fold(glam::Vec3::splat(f32::MAX), |lo, (p, r)| lo.min(*p - glam::Vec3::splat(*r)));
             let hi = dabs.iter().fold(glam::Vec3::splat(f32::MIN), |hi, (p, r)| hi.max(*p + glam::Vec3::splat(*r)));
             for (t, colour) in triangles.iter().zip(colours.iter_mut()) {
                 let mid = (glam::Vec3::from(t[0]) + glam::Vec3::from(t[1]) + glam::Vec3::from(t[2])) / 3.0;
-                if mid.cmpge(lo).all() && mid.cmple(hi).all() && dabs.iter().any(|(p, r)| (mid - *p).length_squared() <= r * r) {
-                    // (Orange, as light or dark as the skin was there.)
+                if !(mid.cmpge(lo).all() && mid.cmple(hi).all()) {
+                    continue;
+                }
+                // (The last dab that reaches it: as light or dark as the
+                // skin was there.)
+                if let Some(n) = (0..dabs.len()).rev().find(|n| (mid - dabs[*n].0).length_squared() <= dabs[*n].1 * dabs[*n].1) {
                     let shade = colour[2] as f32 / 235.0;
-                    *colour = [(255.0 * shade).min(255.0) as u8, (135.0 * shade).min(255.0) as u8, (30.0 * shade).min(255.0) as u8, 255];
+                    let paint = [[255.0, 135.0, 30.0], [60.0, 210.0, 90.0], [235.0, 60.0, 60.0], [150.0, 110.0, 255.0]][kinds[n].min(3) as usize];
+                    *colour = [(paint[0] * shade).min(255.0) as u8, (paint[1] * shade).min(255.0) as u8, (paint[2] * shade).min(255.0) as u8, 255];
                 }
             }
             self.renderer.set_mesh(triangles, &colours);
@@ -108,8 +115,12 @@ impl App {
                 if let Some(at) = response.interact_pointer_pos().and_then(&hit) {
                     let brush = patch.brush.clamp(1.0, 50.0);
                     // (Not one on top of the other: a third of a brush apart.)
-                    if patch.dabs.len() < 4000 && patch.dabs.iter().all(|(p, r)| (glam::Vec3::from(*p) - at).length() > brush.min(*r) / 3.0) {
+                    let kind = patch.kind.min(3);
+                    let kinds: Vec<u8> = (0..patch.dabs.len()).map(|n| patch.kinds.get(n).copied().unwrap_or(0)).collect();
+                    if patch.dabs.len() < 4000 && patch.dabs.iter().zip(&kinds).all(|((p, r), k)| *k != kind || (glam::Vec3::from(*p) - at).length() > brush.min(*r) / 3.0) {
                         patch.dabs.push((at.to_array(), brush));
+                        patch.kinds = kinds;
+                        patch.kinds.push(kind);
                     }
                 }
             }

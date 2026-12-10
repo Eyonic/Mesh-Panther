@@ -1440,7 +1440,7 @@ fn a_spot_in_the_part_gets_its_own_infill_shape_and_walls() {
     };
     let plain = slice(&part, &base).unwrap().gcode;
     // A ball of 8 mm at the left, halfway up: 60 % infill in there.
-    let spot = Spot { at: [10.0, 20.0, 5.0], radius: 8.0, infill: Some(60.0), pattern: None, walls: None };
+    let spot = Spot { at: [10.0, 20.0, 5.0], radius: 8.0, infill: Some(60.0), pattern: None, walls: None, ..Spot::default() };
     let dense = slice(&part, &Settings { spots: vec![spot], ..base.clone() }).unwrap().gcode;
     let (left, right) = (93.0..107.0, 113.0..127.0);
     assert!(long_in(layer_of(&dense, 25), "Internal infill", left.clone()) > long_in(layer_of(&plain, 25), "Internal infill", left.clone()) * 1.8);
@@ -1459,7 +1459,7 @@ fn a_spot_in_the_part_gets_its_own_infill_shape_and_walls() {
     assert_ne!(layer_of(&rings, 25), layer_of(&plain, 25));
     // More walls in there: more inner wall on that side only, and the
     // wall that shows untouched.
-    let walled = slice(&part, &Settings { spots: vec![Spot { at: [0.0, 20.0, 5.0], radius: 10.0, infill: None, pattern: None, walls: Some(6) }], ..base.clone() }).unwrap().gcode;
+    let walled = slice(&part, &Settings { spots: vec![Spot { at: [0.0, 20.0, 5.0], radius: 10.0, walls: Some(6), ..Spot::default() }], ..base.clone() }).unwrap().gcode;
     let (near, far) = (90.0..100.0, 120.0..130.0);
     assert!(long_in(layer_of(&walled, 25), "Perimeter", near.clone()) > long_in(layer_of(&plain, 25), "Perimeter", near) + 20.0);
     assert!((long_in(layer_of(&walled, 25), "Perimeter", far.clone()) - long_in(layer_of(&plain, 25), "Perimeter", far)).abs() < 1.0);
@@ -1596,4 +1596,40 @@ fn the_nozzle_can_be_lifted_up_a_slope_while_it_goes() {
         at = to;
     }
     assert!(found);
+}
+
+#[test]
+fn a_spot_can_ask_for_the_seam_and_for_supports_or_none() {
+    use gc_slice::Spot;
+    // The seam: usually at the back; with a spot at the front left corner,
+    // there, on the layers the spot reaches only.
+    let part = block([0.0; 3], [20.0, 20.0, 10.0]);
+    let base = Settings { skirt: false, ..Settings::default() };
+    let begins = |text: &str, layer: usize| -> [f64; 2] {
+        let wall = printed(layer_of(text, layer), "External perimeter");
+        wall[0].0
+    };
+    let asked = slice(&part, &Settings { spots: vec![Spot { at: [0.0, 0.0, 2.0], radius: 3.0, seam: true, ..Spot::default() }], ..base.clone() }).unwrap().gcode;
+    let usual = slice(&part, &base).unwrap().gcode;
+    let (low, high, was) = (begins(&asked, 10), begins(&asked, 40), begins(&usual, 10));
+    assert!(was[1] > 115.0, "{was:?}");
+    assert!(low[0] < 101.0 && low[1] < 101.0, "{low:?}");
+    assert_eq!(high, begins(&usual, 40));
+    // Supports: a plate on a post hangs out on both sides.
+    let mut table = block([10.0, 0.0, 0.0], [20.0, 10.0, 8.0]);
+    table.extend(block([0.0, 0.0, 8.0], [30.0, 10.0, 10.0]));
+    let support = |spots: Vec<Spot>, supports: bool| -> (f64, f64) {
+        let text = slice(&table, &Settings { supports, spots, ..base.clone() }).unwrap().gcode;
+        let all: Vec<_> = (2..38).flat_map(|n| printed(layer_of(&text, n), "Support material")).collect();
+        let long = |left: bool| all.iter().filter(|(a, _)| (a[0] < 110.0) == left).map(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1])).sum::<f64>();
+        (long(true), long(false))
+    };
+    let (left, right) = support(Vec::new(), true);
+    assert!(left > 100.0 && right > 100.0, "{left} {right}");
+    // None on the left where that was forbidden.
+    let (left, right) = support(vec![Spot { at: [3.0, 5.0, 8.0], radius: 9.0, supports: Some(false), ..Spot::default() }], true);
+    assert!(left < 1.0 && right > 100.0, "{left} {right}");
+    // With supports off, only where they were asked for.
+    let (left, right) = support(vec![Spot { at: [27.0, 5.0, 8.0], radius: 9.0, supports: Some(true), ..Spot::default() }], false);
+    assert!(left < 1.0 && right > 100.0, "{left} {right}");
 }

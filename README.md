@@ -16,8 +16,9 @@ you do not like, and send it to a Klipper printer.
 - **A slicer of its own.** Walls, seven infill shapes, tree supports,
   a vault of infill that only holds the roof up, slanted seams, rough
   skin, vase mode, holes that fit, parts cut in two with pin holes to
-  glue them, and a brush to paint the spot that must be stronger: more
-  infill, another infill shape or more walls only there. No C or C++ underneath: every line that decides where the
+  glue them, and a brush to paint on the part: stronger here (more
+  infill, another infill shape, more walls), the seam here, supports
+  here, no supports there. No C or C++ underneath: every line that decides where the
   nozzle goes is in this repository.
 - **A G-code viewer and editor.** Opens files of any slicer, five
   million moves without stuttering, colours by speed, flow or time, and

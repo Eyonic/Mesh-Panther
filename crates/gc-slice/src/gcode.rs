@@ -276,7 +276,15 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                     .iter()
                     .enumerate()
                     .map(|(i, p)| {
-                        let seam = if s.seam_random {
+                        // (A seam asked for by hand goes before all: the
+                        // place of the wall nearest the middle of such a spot.)
+                        let asked = (0..p.points.len())
+                            .filter_map(|a| layer.seams.iter().map(|(mid, reach)| (away(p.points[a], *mid), *reach)).filter(|(d, reach)| d <= reach).map(|(d, _)| d).min_by(f64::total_cmp).map(|d| (a, d)))
+                            .min_by(|a, b| a.1.total_cmp(&b.1))
+                            .map(|(a, _)| a);
+                        let seam = if let Some(asked) = asked {
+                            asked
+                        } else if s.seam_random {
                             // (Anywhere, but the same every time.)
                             let mut state = (n as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (p.points.len() as u64).wrapping_mul(0xD1B5_4A32_D192_ED03);
                             state ^= state >> 29;
