@@ -11,7 +11,7 @@ left out on purpose.
 | Fan harder on bridges and overhangs | **done** (from `bridge_fan_speed` in the profile) | |
 | Pause or filament change at a height | **done** ("Stop at a height") | |
 | Supports: gap above and below, pattern where they touch, tree settings | air above ("Come off easier", or the contact distance of the profile), air below (`support_material_bottom_contact_distance`) and rings where they touch (`support_material_interface_pattern = concentric`) and of trees the lean, distance, tip and trunk thickness (`support_tree_angle`, `support_tree_branch_distance`, `support_tree_tip_diameter`, `support_tree_branch_diameter`) **done**, from the profile | medium |
-| Walls of changing width everywhere (Arachne) | one line down the middle in thin places only | large |
+| Walls of changing width everywhere (Arachne) | rings of one width, and in every strip that is left over (a thin wall, or between walls where the next does not fit) one line as wide as the strip is there. Not: the widths of all walls shared out evenly where the part gets narrower | large |
 | Pull-back details: speed of pushing back, extra on restart, least travel | and lifting only between two heights (`retract_lift_above`, `retract_lift_below`) **done** (from the profile); not: on layer change | |
 | Seam: gap, inner seams staggered, wipe along the loop, slanted seam only where it helps | gap (`seam_gap` in the profile) and a step inward at the end ("Tuck the seam in") **done**; the rest not | small to medium |
 | Bridges: thick bridges, density, a second bridge layer over infill, counterbore holes | round thick lines, flow, speed, acceleration, and tops over infill laid as bridges; not: density, counterbore holes | small |
@@ -35,6 +35,17 @@ left out on purpose.
 | Bed mesh only under the print | not there (little gain) | small |
 | Exact Z height, one extra wall every other layer, infill first, direction of the walls, timelapse | infill first (`infill_first`) and the direction of the walls (`wall_direction = cw`) **done**, from the profile; the rest not | small each |
 | Arcs (G2/G3), pull-back by the firmware | not there (little gain on Klipper) | small |
+
+## Measured against PrusaSlicer (2026-12-10)
+
+The same 64 models sliced by both, same profile: 60 pass every check of
+`check`, 4 have one known flag each. Plastic: 0.5 % more here. Moving
+without printing: 3 % more here over all models, but up to 1.9 times as
+much on a few (a table, a holder). On those most of it is the move to
+where the sparse infill of a layer begins (18 m against 7 m on the
+table), and the move to the wall that shows. A first try (inner walls
+beginning beside the coming seam) changed next to nothing and was taken
+out again; where the extra moving comes from is still to be found.
 
 Nothing of all this, done or not, has been proven on a real print yet.
 
