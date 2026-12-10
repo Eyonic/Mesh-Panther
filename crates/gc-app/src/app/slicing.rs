@@ -986,124 +986,139 @@ pub fn settings_ui(
     ui.checkbox(&mut s.own, "Use gcode-cad's own slicer (new)").on_hover_text(
         "Slices inside gcode-cad, without PrusaSlicer. New and not yet proven on a real print: walls (also thin ones), closed top and bottom, infill, bridges, supports, a skirt or brim. It uses the start and end G-code of your printer profile.",
     );
+    // (For a picture of the window with everything in view.)
+    let shown = std::env::var_os("GCODE_CAD_SHOW_OWN_SLICER").is_some();
+    if shown {
+        s.own = true;
+    }
     if s.own {
-        const NAMES: [&str; 7] = ["Lines", "Squares", "Triangles", "Gyroid waves", "Cubes", "Honeycomb", "Rings"];
-        ui.horizontal(|ui| {
-            ui.label("Infill shape");
-            egui::ComboBox::from_id_salt("own-infill-shape").selected_text(NAMES[(s.pattern as usize).min(6)]).show_ui(ui, |ui| {
-                for (n, name) in NAMES.iter().enumerate() {
-                    ui.selectable_value(&mut s.pattern, n as u8, *name);
-                }
+        egui::CollapsingHeader::new("Inside the part").default_open(shown).show(ui, |ui| {
+            const NAMES: [&str; 7] = ["Lines", "Squares", "Triangles", "Gyroid waves", "Cubes", "Honeycomb", "Rings"];
+            ui.horizontal(|ui| {
+                ui.label("Infill shape");
+                egui::ComboBox::from_id_salt("own-infill-shape").selected_text(NAMES[(s.pattern as usize).min(6)]).show_ui(ui, |ui| {
+                    for (n, name) in NAMES.iter().enumerate() {
+                        ui.selectable_value(&mut s.pattern, n as u8, *name);
+                    }
+                });
+            });
+            ui.horizontal(|ui| {
+                ui.label("Infill density");
+                let mut mode = if s.adaptive { 2 } else if s.under_roofs { 1 } else { 0 };
+                const MODES: [&str; 3] = ["Even everywhere", "Less deep inside", "Adaptive: dense near every surface"];
+                egui::ComboBox::from_id_salt("own-infill-density")
+                    .selected_text(MODES[mode])
+                    .show_ui(ui, |ui| {
+                        for (n, name) in MODES.iter().enumerate() {
+                            ui.selectable_value(&mut mode, n, *name);
+                        }
+                    })
+                    .response
+                    .on_hover_text(
+                        "Less deep inside: all of the infill only in the few mm under a top, where the top rests on it; under that half, deeper down a quarter. Saves the most plastic and time.\n\nAdaptive: all of the infill also along the walls and above a floor, and less only deep inside. Nearly as strong as even infill, for less plastic.\n\nBoth work with lines, squares, triangles and cubes; every line that stays lies right over one below.",
+                    );
+                (s.under_roofs, s.adaptive) = (mode == 1, mode == 2);
+            });
+            ui.horizontal(|ui| {
+                ui.label("Fill runs");
+                const WAYS: [&str; 3] = ["Two ways, across each other", "Three ways (0°, 60°, 120°)", "Four ways (0°, 45°, 90°, 135°)"];
+                egui::ComboBox::from_id_salt("fill-ways")
+                    .selected_text(WAYS[s.fill_ways.min(2) as usize])
+                    .show_ui(ui, |ui| {
+                        for (n, way) in WAYS.iter().enumerate() {
+                            ui.selectable_value(&mut s.fill_ways, n as u8, *way);
+                        }
+                    })
+                    .response
+                    .on_hover_text("The way the lines of the fill and of the closed layers run, one layer after the other. More ways make the part about as strong whichever way it is pulled.");
             });
         });
-        ui.horizontal(|ui| {
-            ui.label("Infill density");
-            let mut mode = if s.adaptive { 2 } else if s.under_roofs { 1 } else { 0 };
-            const MODES: [&str; 3] = ["Even everywhere", "Less deep inside", "Adaptive: dense near every surface"];
-            egui::ComboBox::from_id_salt("own-infill-density")
-                .selected_text(MODES[mode])
-                .show_ui(ui, |ui| {
-                    for (n, name) in MODES.iter().enumerate() {
-                        ui.selectable_value(&mut mode, n, *name);
-                    }
-                })
-                .response
-                .on_hover_text(
-                    "Less deep inside: all of the infill only in the few mm under a top, where the top rests on it; under that half, deeper down a quarter. Saves the most plastic and time.\n\nAdaptive: all of the infill also along the walls and above a floor, and less only deep inside. Nearly as strong as even infill, for less plastic.\n\nBoth work with lines, squares, triangles and cubes; every line that stays lies right over one below.",
+        egui::CollapsingHeader::new("How it looks").default_open(shown).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Seam");
+                const SEAMS: [&str; 7] = ["As my printer settings say", "At the back", "At the front", "On the left", "On the right", "The nearest corner", "Scattered"];
+                egui::ComboBox::from_id_salt("seam-place")
+                    .selected_text(SEAMS[s.seam.min(6) as usize])
+                    .show_ui(ui, |ui| {
+                        for (n, seam) in SEAMS.iter().enumerate() {
+                            ui.selectable_value(&mut s.seam, n as u8, *seam);
+                        }
+                    })
+                    .response
+                    .on_hover_text("Where every wall begins and ends, which shows as a thin line up the part. Put it on the side nobody looks at; turn the part on the bed to choose the spot. Scattered gives dots all over and no line.");
+            });
+            ui.checkbox(&mut s.scarf, "Slanted seam").on_hover_text(
+                "The outer wall of every layer begins thin and low and ends thinning out over its own beginning, so the seam is a long overlap and no bump or groove. New and not yet proven on a real print.",
+            );
+            ui.checkbox(&mut s.one_top_wall, "One wall on top").on_hover_text(
+                "Where a layer is the top of the part, only the outer wall is printed and the lines of the top run right up to it. The top then shows no rings of inner walls, and lettering and logos on it come out cleaner.",
+            );
+            ui.checkbox(&mut s.sandwich, "Outer wall between the inner ones").on_hover_text(
+                "The walls are printed inner, outer, inner (sandwich): the wall that shows is truer to size and smoother, and still rests on a wall that is already there on overhangs. Needs three walls or more.",
+            );
+            ui.checkbox(&mut s.fuzzy, "Rough skin").on_hover_text(
+                "The outside wall wobbles in and out a little (fuzzy skin): it hides the layer lines and gives grip. Holes and the first layer stay smooth, so the part still fits and sticks.",
+            );
+            ui.checkbox(&mut s.iron, "Smooth the top").on_hover_text(
+                "The nozzle goes over the top of the part once more with a trickle of plastic (ironing). Takes extra time.",
+            );
+            ui.checkbox(&mut s.fine, "Finer layers on slopes").on_hover_text(
+                "Where the outside of the part slopes or curves, the layers are made thinner so the steps show less. Straight walls keep the usual layer height.",
+            );
+            ui.checkbox(&mut s.inside_travel, "Travel inside the part").on_hover_text(
+                "Where going straight to the next line would leave the part and come back in, the nozzle goes along the inside of the wall. Fewer threads and scars across the outside; a little more moving about.",
+            );
+            ui.checkbox(&mut s.vase, "Vase (one wall, spiralling up)").on_hover_text(
+                "After the closed bottom the part is one single wall that climbs round and round without stopping: no seam, no top, nothing inside. For vases, lampshades and pots; only the outside of the part counts.",
+            );
+        });
+        egui::CollapsingHeader::new("How it fits").default_open(shown).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Holes wider by");
+                ui.add(egui::DragValue::new(&mut s.hole_grow).speed(0.005).range(0.0..=1.0).suffix(" mm")).on_hover_text(
+                    "Printed holes come out a little smaller than drawn. This makes every hole and opening inside the part that much wider all round, so a screw or a shaft fits. 0.1 mm is a usual value; a tuning print with a hole tells you yours.",
                 );
-            (s.under_roofs, s.adaptive) = (mode == 1, mode == 2);
-        });
-        ui.checkbox(&mut s.scarf, "Slanted seam").on_hover_text(
-            "The outer wall of every layer begins thin and low and ends thinning out over its own beginning, so the seam is a long overlap and no bump or groove. New and not yet proven on a real print.",
-        );
-        ui.horizontal(|ui| {
-            ui.label("Seam");
-            const SEAMS: [&str; 7] = ["As my printer settings say", "At the back", "At the front", "On the left", "On the right", "The nearest corner", "Scattered"];
-            egui::ComboBox::from_id_salt("seam-place")
-                .selected_text(SEAMS[s.seam.min(6) as usize])
-                .show_ui(ui, |ui| {
-                    for (n, seam) in SEAMS.iter().enumerate() {
-                        ui.selectable_value(&mut s.seam, n as u8, *seam);
-                    }
-                })
-                .response
-                .on_hover_text("Where every wall begins and ends, which shows as a thin line up the part. Put it on the side nobody looks at; turn the part on the bed to choose the spot. Scattered gives dots all over and no line.");
-        });
-        ui.horizontal(|ui| {
-            ui.label("Fill runs");
-            const WAYS: [&str; 3] = ["Two ways, across each other", "Three ways (0°, 60°, 120°)", "Four ways (0°, 45°, 90°, 135°)"];
-            egui::ComboBox::from_id_salt("fill-ways")
-                .selected_text(WAYS[s.fill_ways.min(2) as usize])
-                .show_ui(ui, |ui| {
-                    for (n, way) in WAYS.iter().enumerate() {
-                        ui.selectable_value(&mut s.fill_ways, n as u8, *way);
-                    }
-                })
-                .response
-                .on_hover_text("The way the lines of the fill and of the closed layers run, one layer after the other. More ways make the part about as strong whichever way it is pulled.");
-        });
-        ui.horizontal(|ui| {
-            ui.label("Size");
-            ui.add(egui::DragValue::new(&mut s.size).speed(0.5).range(1.0..=10000.0).suffix(" %")).on_hover_text("The whole part bigger or smaller: 200 % is twice as long, wide and high.");
-            ui.label("Turned");
-            ui.add(egui::DragValue::new(&mut s.turn).speed(1.0).range(-360.0..=360.0).suffix("°")).on_hover_text("The part turned this far on the bed, seen from above. A long part can fit corner to corner at 45°.");
-            ui.checkbox(&mut s.mirror, "Mirrored").on_hover_text("The mirror image of the part: a left-hand piece from a right-hand one.");
-        });
-        ui.horizontal(|ui| {
-            ui.label("Lying on");
-            const SIDES: [&str; 6] = ["As it is", "Its front", "Its back", "Its left side", "Its right side", "Its top"];
-            egui::ComboBox::from_id_salt("side-down").selected_text(SIDES[s.side_down.min(5) as usize]).show_ui(ui, |ui| {
-                for (n, side) in SIDES.iter().enumerate() {
-                    ui.selectable_value(&mut s.side_down, n as u8, *side);
-                }
             });
-        });
-        ui.horizontal(|ui| {
-            ui.label("Copies");
-            ui.add(egui::DragValue::new(&mut s.copies).speed(0.1).range(1..=100)).on_hover_text("So many of the part side by side on the bed, in one print.");
-            ui.label("Holes wider by");
-            ui.add(egui::DragValue::new(&mut s.hole_grow).speed(0.005).range(0.0..=1.0).suffix(" mm")).on_hover_text(
-                "Printed holes come out a little smaller than drawn. This makes every hole and opening inside the part that much wider all round, so a screw or a shaft fits. 0.1 mm is a usual value; a tuning print with a hole tells you yours.",
+            ui.checkbox(&mut s.polyholes, "Round holes with flat sides, true to size").on_hover_text(
+                "A round hole that stands upright is printed with a few flat sides that just clear the circle (a polyhole). The nozzle cuts the corners of a round hole, which leaves it too small; flat sides come out as drawn, so a shaft or a screw of that size goes in.",
             );
         });
-        ui.checkbox(&mut s.one_top_wall, "One wall on top").on_hover_text(
-            "Where a layer is the top of the part, only the outer wall is printed and the lines of the top run right up to it. The top then shows no rings of inner walls, and lettering and logos on it come out cleaner.",
-        );
-        ui.checkbox(&mut s.polyholes, "Round holes with flat sides, true to size").on_hover_text(
-            "A round hole that stands upright is printed with a few flat sides that just clear the circle (a polyhole). The nozzle cuts the corners of a round hole, which leaves it too small; flat sides come out as drawn, so a shaft or a screw of that size goes in.",
-        );
-        ui.checkbox(&mut s.ears, "Pads under sharp corners").on_hover_text(
-            "A round pad on the bed under every sharp corner of the part (mouse ears). Corners are where a print lifts first; the pads hold them down, with far less to cut off afterwards than a brim all round.",
-        );
-        ui.checkbox(&mut s.sandwich, "Outer wall between the inner ones").on_hover_text(
-            "The walls are printed inner, outer, inner (sandwich): the wall that shows is truer to size and smoother, and still rests on a wall that is already there on overhangs. Needs three walls or more.",
-        );
-        ui.checkbox(&mut s.vase, "Vase (one wall, spiralling up)").on_hover_text(
-            "After the closed bottom the part is one single wall that climbs round and round without stopping: no seam, no top, nothing inside. For vases, lampshades and pots; only the outside of the part counts.",
-        );
-        ui.checkbox(&mut s.inside_travel, "Travel inside the part").on_hover_text(
-            "Where going straight to the next line would leave the part and come back in, the nozzle goes along the inside of the wall. Fewer threads and scars across the outside; a little more moving about.",
-        );
-        ui.checkbox(&mut s.fuzzy, "Rough skin").on_hover_text(
-            "The outside wall wobbles in and out a little (fuzzy skin): it hides the layer lines and gives grip. Holes and the first layer stay smooth, so the part still fits and sticks.",
-        );
-        ui.checkbox(&mut s.iron, "Smooth the top").on_hover_text(
-            "The nozzle goes over the top of the part once more with a trickle of plastic (ironing). Takes extra time.",
-        );
-        ui.checkbox(&mut s.fine, "Finer layers on slopes").on_hover_text(
-            "Where the outside of the part slopes or curves, the layers are made thinner so the steps show less. Straight walls keep the usual layer height.",
-        );
-        if s.supports {
-            ui.checkbox(&mut s.trees, "Supports as trees").on_hover_text(
-                "A thin plate under what hangs, on trunks that lean together as they go down and keep off the part. Takes less plastic than a block under everything and touches the part in fewer places. New and not yet proven on a real print.",
+        egui::CollapsingHeader::new("On the bed").default_open(shown).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Size");
+                ui.add(egui::DragValue::new(&mut s.size).speed(0.5).range(1.0..=10000.0).suffix(" %")).on_hover_text("The whole part bigger or smaller: 200 % is twice as long, wide and high.");
+                ui.label("Turned");
+                ui.add(egui::DragValue::new(&mut s.turn).speed(1.0).range(-360.0..=360.0).suffix("°")).on_hover_text("The part turned this far on the bed, seen from above. A long part can fit corner to corner at 45°.");
+                ui.checkbox(&mut s.mirror, "Mirrored").on_hover_text("The mirror image of the part: a left-hand piece from a right-hand one.");
+            });
+            ui.horizontal(|ui| {
+                ui.label("Lying on");
+                const SIDES: [&str; 6] = ["As it is", "Its front", "Its back", "Its left side", "Its right side", "Its top"];
+                egui::ComboBox::from_id_salt("side-down").selected_text(SIDES[s.side_down.min(5) as usize]).show_ui(ui, |ui| {
+                    for (n, side) in SIDES.iter().enumerate() {
+                        ui.selectable_value(&mut s.side_down, n as u8, *side);
+                    }
+                });
+            });
+            ui.horizontal(|ui| {
+                ui.label("Copies");
+                ui.add(egui::DragValue::new(&mut s.copies).speed(0.1).range(1..=100)).on_hover_text("So many of the part side by side on the bed, in one print.");
+            });
+            ui.checkbox(&mut s.best_side, "Lay it on its best side").on_hover_text(
+                "Before slicing, the part is turned onto the side where the least of it hangs in the air and the most of it lies on the bed. Only when that is clearly better than how it lies now.",
             );
-        }
-        ui.checkbox(&mut s.best_side, "Lay it on its best side").on_hover_text(
-            "Before slicing, the part is turned onto the side where the least of it hangs in the air and the most of it lies on the bed. Only when that is clearly better than how it lies now.",
-        );
-        ui.checkbox(&mut s.raft, "Raft under the part").on_hover_text(
-            "A few throwaway layers under the part, which you break off afterwards. Helps a part with a small or uneven underside to stick to the bed.",
-        );
+            ui.checkbox(&mut s.ears, "Pads under sharp corners").on_hover_text(
+                "A round pad on the bed under every sharp corner of the part (mouse ears). Corners are where a print lifts first; the pads hold them down, with far less to cut off afterwards than a brim all round.",
+            );
+            ui.checkbox(&mut s.raft, "Raft under the part").on_hover_text(
+                "A few throwaway layers under the part, which you break off afterwards. Helps a part with a small or uneven underside to stick to the bed.",
+            );
+            if s.supports {
+                ui.checkbox(&mut s.trees, "Supports as trees").on_hover_text(
+                    "A thin plate under what hangs, on trunks that lean together as they go down and keep off the part. Takes less plastic than a block under everything and touches the part in fewer places. New and not yet proven on a real print.",
+                );
+            }
+        });
     }
     if overhang > 15.0 && !s.supports {
         ui.colored_label(
