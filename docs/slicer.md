@@ -16,6 +16,12 @@ over the part in the 3D view. Five kinds of paint: stronger (more infill,
 another infill shape or more walls only there), the seam here, no
 supports, supports here, and rough skin. The paint is kept in the file.
 
+**Pressure advance that follows the flow** (Klipper). In `tuned.ini`
+beside the printer settings, a line like
+`pressure_advance_by_flow = 2:0.045, 8:0.036, 14:0.030` says: at 2 mm³ of
+plastic a second this value, at 8 that one. Every line is then printed
+with the value that suits it, a bridge with half.
+
 What it does:
 
 - walls, each layer's begin at the same corner at the back, slower where

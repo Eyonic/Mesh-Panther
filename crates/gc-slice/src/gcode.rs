@@ -108,6 +108,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
     }
     let (mut part_now, mut highest) = (None, 0.0f64);
     let mut fan_now = 0.0f64;
+    let mut pressure_now = -1.0f64;
     for (n, only) in rounds {
         let layer = &layers[n];
         // (Of this part only; the skirt goes with the first.)
@@ -533,6 +534,21 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
             };
             // (Never more plastic a second than the hot end can melt.)
             let speed = if s.most_flow > 0.0 && per_mm > 0.0 { speed.min(s.most_flow / (per_mm * thread)) } else { speed };
+            // (Pressure advance to suit how much plastic this line asks a second.)
+            if s.pressure_by_flow.len() > 1 && s.tune.is_none() && per_mm > 0.0 && !matches!(kind, Kind::Skirt | Kind::Iron) {
+                let (flow, table) = (speed * per_mm * thread, &s.pressure_by_flow);
+                let value = if flow <= table[0][0] {
+                    table[0][1]
+                } else if flow >= table[table.len() - 1][0] {
+                    table[table.len() - 1][1]
+                } else {
+                    table.windows(2).find(|w| flow <= w[1][0]).map_or(table[0][1], |w| w[0][1] + (w[1][1] - w[0][1]) * (flow - w[0][0]) / (w[1][0] - w[0][0]).max(1e-9))
+                } * if kind == Kind::Bridge { 0.5 } else { 1.0 };
+                if (value - pressure_now).abs() > 0.001 {
+                    let _ = writeln!(g, "SET_PRESSURE_ADVANCE ADVANCE={value:.4}");
+                    pressure_now = value;
+                }
+            }
             // (Unless that is just what is being looked for: then the
             // walls go as fast as it takes to ask so much.)
             let speed = match (&s.tune, step_now) {

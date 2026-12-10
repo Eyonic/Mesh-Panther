@@ -820,6 +820,20 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         picture: true,
         progress: true,
         pressure_advance: tuned("pressure_advance").clamp(0.0, 2.0),
+        // (Written by hand in tuned.ini, as "2:0.045, 8:0.036, 14:0.030":
+        // at so much plastic a second, this value.)
+        pressure_by_flow: {
+            let mut table: Vec<[f64; 2]> = std::fs::read_to_string(tuned_path())
+                .ok()
+                .and_then(|ini| profile_value(&ini, "pressure_advance_by_flow").map(str::to_string))
+                .unwrap_or_default()
+                .split(',')
+                .filter_map(|pair| pair.trim().trim_matches('"').split_once(':').and_then(|(flow, value)| Some([flow.trim().parse::<f64>().ok()?, value.trim().parse::<f64>().ok()?])))
+                .filter(|p| p[0] > 0.0 && (0.0..=2.0).contains(&p[1]))
+                .collect();
+            table.sort_by(|a, b| a[0].total_cmp(&b[0]));
+            table
+        },
         objects,
         one_by_one,
         spots,

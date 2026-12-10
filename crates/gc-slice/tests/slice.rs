@@ -1654,3 +1654,21 @@ fn the_skin_can_be_rough_in_a_spot_only() {
     assert!(far.iter().all(|d| d.abs() < 2e-3), "{far:?}");
     assert_eq!(wall(&text, 45), wall(&plain, 45));
 }
+
+#[test]
+fn pressure_advance_can_follow_how_much_plastic_a_line_asks() {
+    let part = block([0.0; 3], [30.0, 30.0, 3.0]);
+    let base = Settings { skirt: false, ..Settings::default() };
+    assert!(!slice(&part, &base).unwrap().gcode.contains("SET_PRESSURE_ADVANCE"));
+    let text = slice(&part, &Settings { pressure_by_flow: vec![[1.0, 0.05], [10.0, 0.03]], ..base.clone() }).unwrap().gcode;
+    let values: Vec<f64> = text.lines().filter_map(|l| l.strip_prefix("SET_PRESSURE_ADVANCE ADVANCE=")).map(|v| v.parse().unwrap()).collect();
+    // Several values, all between the two given (a bridge: half); the slow outer wall gets
+    // more than the fast infill.
+    assert!(values.len() > 4 && values.iter().all(|v| (0.015..=0.05).contains(v)), "{values:?}");
+    let before = |kind: &str| -> f64 {
+        let layer = layer_of(&text, 8);
+        layer[layer.find(&format!(";TYPE:{kind}")).unwrap()..].lines().find_map(|l| l.strip_prefix("SET_PRESSURE_ADVANCE ADVANCE=")).map_or(f64::NAN, |v| v.parse::<f64>().unwrap())
+    };
+    let (outer, infill) = (before("External perimeter"), before("Internal infill"));
+    assert!(outer > infill, "{outer} {infill}");
+}

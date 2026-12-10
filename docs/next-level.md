@@ -20,7 +20,7 @@ the person using the program. **Done** marks what is in the program.
 | 7 | Cooling: slow down the inside first, leave the outer wall alone; fan by layer time | high | small |**done** |
 | 8 | Warnings that say the cause and offer the remedy in one click | high | medium | five warnings, each with its button **done** |
 | 9 | Walls of changing width in thin places (Arachne), simplified | high | large | thin places only |
-| 10 | Pressure advance that follows flow and acceleration (adaptive) | medium | small | |
+| 10 | Pressure advance that follows flow and acceleration (adaptive) | medium | small |by flow **done** (the table is written by hand in tuned.ini: `pressure_advance_by_flow = 2:0.045, 8:0.036`) |
 | 11 | Overhang speed blended by how much hangs | medium | small | in steps **done** |
 | 12 | Closed skin kept thick enough on slopes; tiny infill islands made solid | medium | medium | partly |
 | 13 | Infill ends hooked along the wall; thick infill every few layers | medium | small | |

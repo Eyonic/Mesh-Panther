@@ -318,6 +318,11 @@ pub struct Settings {
     /// Klipper's pressure advance for this print (0: left as the printer
     /// has it).
     pub pressure_advance: f64,
+    /// Pressure advance that follows the flow: pairs of plastic a second
+    /// (mm³/s) and the value that suits it, by rising flow. Each line is
+    /// printed with the value between the two nearest; a bridge with half.
+    /// (Empty: one value for all. Klipper only.)
+    pub pressure_by_flow: Vec<[f64; 2]>,
     /// A print for tuning the printer: one setting changes step by step
     /// as the print rises.
     pub tune: Option<Tune>,
@@ -429,6 +434,7 @@ impl Default for Settings {
             spots: Vec::new(),
             one_by_one: Vec::new(),
             pressure_advance: 0.0,
+            pressure_by_flow: Vec::new(),
             tune: None,
             centre: [110.0, 110.0],
             start: String::new(),
