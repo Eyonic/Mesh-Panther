@@ -2837,6 +2837,7 @@ impl Session {
         self.tool = Tool::Pointer;
         self.others.retain(|o| !o.0.starts_with(gc_blueprint::OBJECT));
         self.object_stamps.clear();
+        self.refit_wanted = true;
     }
 
     /// Draw another object of the project from now on.
@@ -2884,6 +2885,8 @@ impl Session {
         let name = self.bp.with[which].file[gc_blueprint::OBJECT.len()..].to_string();
         self.photo_owner = self.bp.own_name();
         self.switch_object(&name);
+        // (One step back undoes both the making and the going there.)
+        self.undo.pop();
         self.shown = View::Top;
         name
     }
