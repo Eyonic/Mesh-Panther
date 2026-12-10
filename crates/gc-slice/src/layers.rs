@@ -26,6 +26,9 @@ pub struct Layer {
     /// The rooms inside the walls: from one line of infill to the next
     /// within a room, the plastic is not pulled back.
     pub rooms: Shapes,
+    /// The inside of the walls, where the infill begins: along it the
+    /// infill may be led in from where a wall ended.
+    pub walls_in: Shapes,
 }
 
 /// The outline of the solid where a level plane at `z` cuts it.
@@ -495,17 +498,20 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             }
         }
     }
-    // A narrow hole on a wide one: the first layer of the narrow hole
-    // is closed, so it lies as a bridge across the wide hole.
-    if s.hole_skin {
+    // A narrow hole on a wide one. Either the first layer of the narrow
+    // hole is closed, so it lies as a bridge across the wide hole (a
+    // skin to poke through); or that layer leaves a slot as wide as the
+    // narrow hole right across the wide one, and the next a square, so
+    // each is laid as straight bridges and the hole stays open.
+    if s.hole_skin || s.hole_bridges {
         let holes_of = |shapes: &Shapes| -> Shapes {
             let rings: Vec<Vec<P>> = shapes.iter().flat_map(|shape| shape.iter().skip(1).cloned()).collect();
             if rings.is_empty() { Shapes::new() } else { rings.simplify_shape(FillRule::EvenOdd) }
         };
+        let mut found: Vec<(usize, Shapes, Shapes)> = Vec::new();
         let mut below = outlines.first().map(holes_of).unwrap_or_default();
         for i in 1..outlines.len() {
             let here = holes_of(&outlines[i]);
-            let mut skin = Shapes::new();
             for hole in &here {
                 let hole: Shapes = vec![hole.clone()];
                 let size = area(&hole);
@@ -513,12 +519,22 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                 // wider: a ring of more than a line all round.)
                 let under: Shapes = below.iter().filter(|wide| !both(&vec![(*wide).clone()], &hole).is_empty()).cloned().collect();
                 if size > 0.5 && area(&both(&under, &hole)) > size * 0.98 && !grown(&without(&under, &grown(&hole, w)), -w * 0.4).is_empty() && area(&under) > size * 1.2 {
-                    skin = either(&skin, &hole);
+                    found.push((i, hole, under));
                 }
             }
             below = here;
-            if !skin.is_empty() {
-                outlines[i] = either(&outlines[i], &skin);
+        }
+        for (i, hole, under) in found {
+            if s.hole_bridges {
+                let (lo, hi) = hole.iter().flatten().flatten().fold(([f64::MAX; 2], [f64::MIN; 2]), |(lo, hi), p| ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])]));
+                let slot: Shapes = vec![vec![vec![[-1e4, lo[1]], [1e4, lo[1]], [1e4, hi[1]], [-1e4, hi[1]]]]];
+                outlines[i] = without(&outlines[i], &both(&under, &slot));
+                if i + 1 < outlines.len() {
+                    let square: Shapes = vec![vec![vec![lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]]]];
+                    outlines[i + 1] = without(&outlines[i + 1], &square);
+                }
+            } else {
+                outlines[i] = either(&outlines[i], &hole);
             }
         }
     }
@@ -838,7 +854,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             if let Some(points) = wall.filter(|c| c.len() >= 3) {
                 paths.push(Path { kind: Kind::OuterWall, points, closed: true, slow: Vec::new(), width: 0.0, lift: Vec::new(), more: Vec::new() });
             }
-            layers.push(Layer { z: heights[i].0, height: heights[i].1, paths, spiral: true, inside: Shapes::new(), rooms: Shapes::new(), seams: Vec::new() });
+            layers.push(Layer { z: heights[i].0, height: heights[i].1, paths, spiral: true, inside: Shapes::new(), rooms: Shapes::new(), walls_in: Shapes::new(), seams: Vec::new() });
             continue;
         }
         if i < s.skirt_layers.max(1) && s.skirt && s.raft_layers == 0 && !s.draft_shield {
@@ -1187,6 +1203,13 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                     mine.push(Path { kind: Kind::Thin, points, closed, slow: Vec::new(), width: width.clamp(0.2, w * 1.7), lift: Vec::new(), more: Vec::new() });
                 }
             }
+            // A part with holes: the walls round each hole are printed
+            // together (its inner ones, then the one that shows) before
+            // the nozzle goes on to the next hole, and the outside comes
+            // last. Otherwise the nozzle goes past every hole twice.
+            if island[0].len() > 1 && !(s.sandwich && s.walls >= 3) && !s.vase {
+                mine = by_contour(mine, &island[0], last_at);
+            }
             by_island.push((island, mine));
         }
         // What has part above and below for enough layers stays open
@@ -1445,7 +1468,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                     Pattern::Triangles => crossed(open, room * 3.0, &[0.0, 60.0, 120.0]),
                     Pattern::Stars => {
                         let pieces: Vec<Vec<P>> = [(0.0f64, 0.0), (60.0, 0.0), (120.0, room * 1.5)].iter().flat_map(|(a, aside)| fill::shifted(open, room * 3.0, a.to_radians(), *aside)).collect();
-                        fill::chained(open, pieces, room * 3.0 * 1.5)
+                        fill::chained(open, fill::linked(open, pieces, room * 3.0 * 1.5), room * 3.0 * 1.5)
                     }
                     Pattern::Gyroid => fill::gyroid(open, room, heights[i].0),
                     // (Each a little closer than worked out, for what is lost at the
@@ -1476,7 +1499,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                     Pattern::Lattice => {
                         let step = heights[i].0 * 0.7;
                         let pieces: Vec<Vec<P>> = [(45.0f64, step), (135.0, -step)].iter().flat_map(|(a, aside)| fill::shifted(open, room * 2.0, a.to_radians(), *aside)).collect();
-                        fill::chained(open, pieces, room * 2.0 * 1.5)
+                        fill::chained(open, fill::linked(open, pieces, room * 2.0 * 1.5), room * 2.0 * 1.5)
                     }
                     Pattern::Spiral => {
                         // (Round the middle of the bed, so every layer
@@ -1510,7 +1533,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                         let step = heights[i].0 * std::f64::consts::FRAC_1_SQRT_2;
                         let pieces: Vec<Vec<P>> =
                             [0.0f64, 60.0, 120.0].iter().flat_map(|a| fill::shifted(open, room * 3.0, a.to_radians(), step)).collect();
-                        fill::chained(open, pieces, room * 3.0 * 1.5)
+                        fill::chained(open, fill::linked(open, pieces, room * 3.0 * 1.5), room * 3.0 * 1.5)
                     }
                 }
             };
@@ -1553,8 +1576,10 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                         }
                     })
                     .collect();
-                fill::chained(&open, pieces, room * apart * 1.5)
+                fill::chained(&open, fill::linked(&open, pieces, room * apart * 1.5), room * apart * 1.5)
             };
+            // (Fewer, longer runs: loose ends joined along the wall.)
+            let runs = fill::linked(&open, runs, s.infill_link);
             // Infill every other layer, twice as thick: when this layer's
             // inside is that of the one below, that one's infill is taken
             // away and this one's carries the plastic of both.
@@ -1663,7 +1688,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                 }
             }
         }
-        layers.push(Layer { z: heights[i].0, height: heights[i].1, paths, spiral: false, inside, rooms: if under_roof.is_empty() && hollow[i].is_empty() && !s.infill_no_retract { Shapes::new() } else { inner[i].clone() },
+        layers.push(Layer { z: heights[i].0, height: heights[i].1, paths, spiral: false, inside, walls_in: if s.infill_link > 0.0 && s.retract_least > 0.0 { inner[i].clone() } else { Shapes::new() }, rooms: if under_roof.is_empty() && hollow[i].is_empty() && !s.infill_no_retract { Shapes::new() } else { inner[i].clone() },
             // (Where a seam was asked for: the round of each such spot at this height.)
             seams: s
                 .spots
@@ -1702,7 +1727,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             for points in fill::lines(&grown(&here, -(w / 2.0 + sp * 0.75)), pitch, angle) {
                 paths.push(Path { kind: Kind::Support, points, closed: false, slow: Vec::new(), width: 0.0, lift: Vec::new(), more: Vec::new() });
             }
-            raft.push(Layer { z, height: h, paths, spiral: false, inside: Shapes::new(), rooms: Shapes::new(), seams: Vec::new() });
+            raft.push(Layer { z, height: h, paths, spiral: false, inside: Shapes::new(), rooms: Shapes::new(), walls_in: Shapes::new(), seams: Vec::new() });
         }
         let up = z + s.raft_gap.clamp(0.0, 0.5);
         for layer in &mut layers {
@@ -1756,6 +1781,70 @@ fn rough(contour: &[P], by: f64, seed: u64, only: &[(P, f64)], z: f64, s: &Setti
         }
     }
     if out.len() < 3 { contour.to_vec() } else { out }
+}
+
+/// The walls of one island in the order of its contours: those round
+/// each hole together, the holes one after the other by the shortest
+/// way that ends near `last`, and those along the outside last. Other
+/// lines stay behind them, as they were.
+fn by_contour(mine: Vec<Path>, contours: &[Vec<P>], last: Option<P>) -> Vec<Path> {
+    let boxes: Vec<[P; 2]> = contours
+        .iter()
+        .map(|ring| ring.iter().fold([[f64::MAX; 2], [f64::MIN; 2]], |b, p| [[b[0][0].min(p[0]), b[0][1].min(p[1])], [b[1][0].max(p[0]), b[1][1].max(p[1])]]))
+        .collect();
+    let to_ring = |p: P, ring: &[P]| -> f64 {
+        (0..ring.len())
+            .map(|a| {
+                let (from, to) = (ring[a], ring[(a + 1) % ring.len()]);
+                let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
+                let t = (((p[0] - from[0]) * dx + (p[1] - from[1]) * dy) / (dx * dx + dy * dy).max(1e-18)).clamp(0.0, 1.0);
+                (p[0] - from[0] - dx * t).hypot(p[1] - from[1] - dy * t)
+            })
+            .fold(f64::MAX, f64::min)
+    };
+    // Which contour each wall lies along: the one it is nearest to, all
+    // along its length.
+    let mut groups: Vec<Vec<Path>> = (0..contours.len()).map(|_| Vec::new()).collect();
+    let mut rest: Vec<Path> = Vec::new();
+    for path in mine {
+        if !matches!(path.kind, Kind::Wall | Kind::OuterWall) || path.points.is_empty() {
+            rest.push(path);
+            continue;
+        }
+        let step = (path.points.len() / 12).max(1);
+        let samples: Vec<P> = path.points.iter().step_by(step).copied().collect();
+        let (mut best, mut least) = (0, f64::MAX);
+        for (c, ring) in contours.iter().enumerate() {
+            // (Not worth measuring when even its box is further off.)
+            let b = boxes[c];
+            let off = samples.iter().map(|p| (b[0][0] - p[0]).max(p[0] - b[1][0]).max(0.0).hypot((b[0][1] - p[1]).max(p[1] - b[1][1]).max(0.0))).sum::<f64>() / samples.len() as f64;
+            if off >= least && c > 0 {
+                continue;
+            }
+            let mean = samples.iter().map(|p| to_ring(*p, ring)).sum::<f64>() / samples.len() as f64;
+            if mean < least {
+                (best, least) = (c, mean);
+            }
+        }
+        groups[best].push(path);
+    }
+    // The holes from the far end towards where the outside begins.
+    let middle = |c: usize| [(boxes[c][0][0] + boxes[c][1][0]) / 2.0, (boxes[c][0][1] + boxes[c][1][1]) / 2.0];
+    let mut holes: Vec<usize> = (1..contours.len()).filter(|c| !groups[*c].is_empty()).collect();
+    let mut at = last.unwrap_or_else(|| middle(0));
+    let mut back: Vec<usize> = Vec::with_capacity(holes.len());
+    while !holes.is_empty() {
+        let near = (0..holes.len()).min_by(|&a, &b| dist(middle(holes[a]), at).total_cmp(&dist(middle(holes[b]), at))).unwrap_or(0);
+        let c = holes.swap_remove(near);
+        at = middle(c);
+        back.push(c);
+    }
+    let mut out: Vec<Path> = Vec::new();
+    for c in back.into_iter().rev().chain([0]) {
+        out.append(&mut groups[c]);
+    }
+    out.append(&mut rest);
+    out
 }
 
 /// The skirt: a line around the part at a distance, and more of them
@@ -1895,7 +1984,7 @@ fn fewer_open(points: &[P], slack: f64) -> Vec<P> {
 /// from one to the next (of whichever angle).
 fn crossed(shapes: &Shapes, room: f64, angles: &[f64]) -> Vec<Vec<P>> {
     let pieces = angles.iter().flat_map(|a| fill::apart(shapes, room, a.to_radians())).collect();
-    fill::chained(shapes, pieces, room * 1.5)
+    fill::chained(shapes, fill::linked(shapes, pieces, room * 1.5), room * 1.5)
 }
 
 /// Laid as lines the best way across: how much of their length rests on

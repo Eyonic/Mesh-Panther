@@ -1338,7 +1338,7 @@ impl App {
                     save = true;
                 }
             }
-            ui.weak("Sliced by PrusaSlicer. The file remembers this design: open it later and click Edit design.");
+            ui.weak(format!("Sliced by {}. The file remembers this design: open it later and click Edit design.", if self.settings.slice.own { "gcode-cad's own slicer" } else { "PrusaSlicer" }));
         } else {
             ui.weak("gcode-cad has no slicer of its own yet. Install PrusaSlicer to make G-code here, or save an STL for your own slicer.");
             if icons::big(ui, "Save the design…").clicked() {

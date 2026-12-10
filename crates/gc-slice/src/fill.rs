@@ -223,6 +223,299 @@ pub fn chained(shapes: &Shapes, pieces: Vec<Vec<P>>, reach: f64) -> Vec<Vec<P>> 
     out
 }
 
+/// Runs that end at the wall made into fewer, longer ones: from the end
+/// of one along the wall to the next loose end on it, when that is no
+/// further than `most` mm along the wall and no line lies along that
+/// stretch yet. Fewer stops, and every end held by the wall.
+pub fn linked(shapes: &Shapes, runs: Vec<Vec<P>>, most: f64) -> Vec<Vec<P>> {
+    use std::collections::HashMap;
+    if most <= 0.0 || runs.len() < 2 {
+        return runs;
+    }
+    // The walls as rounds, with how far along each of their corners is.
+    let rings: Vec<(&Vec<P>, Vec<f64>)> = shapes
+        .iter()
+        .flatten()
+        .filter(|c| c.len() >= 3)
+        .map(|c| {
+            let mut along = vec![0.0];
+            for a in 0..c.len() {
+                along.push(along[a] + (c[(a + 1) % c.len()][0] - c[a][0]).hypot(c[(a + 1) % c.len()][1] - c[a][1]));
+            }
+            (c, along)
+        })
+        .collect();
+    // Where on the walls a point lies, when it lies on them: which round
+    // and how far along it.
+    let place = |p: P| -> Option<(usize, f64)> {
+        let mut best: Option<(usize, f64, f64)> = None;
+        for (r, (ring, along)) in rings.iter().enumerate() {
+            for a in 0..ring.len() {
+                let (from, to) = (ring[a], ring[(a + 1) % ring.len()]);
+                let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
+                let t = (((p[0] - from[0]) * dx + (p[1] - from[1]) * dy) / (dx * dx + dy * dy).max(1e-12)).clamp(0.0, 1.0);
+                let off = (p[0] - from[0] - t * dx).hypot(p[1] - from[1] - t * dy);
+                if off < 0.3 && best.is_none_or(|b| off < b.2) {
+                    best = Some((r, along[a] + t * (along[a + 1] - along[a]), off));
+                }
+            }
+        }
+        best.map(|b| (b.0, b.1))
+    };
+    // The point of a round at a distance along it, and its corners
+    // between two such distances, going forward.
+    let stretch = |r: usize, from: f64, to: f64| -> Vec<P> {
+        let (ring, along) = &rings[r];
+        let round = along[ring.len()];
+        let long = (to - from).rem_euclid(round);
+        let mut out = Vec::new();
+        let first = along.partition_point(|a| *a <= from + 1e-9);
+        for step in 0..ring.len() {
+            let a = (first + step) % ring.len();
+            let at = (along[a] - from).rem_euclid(round);
+            if at >= long - 1e-9 {
+                break;
+            }
+            if at > 1e-9 {
+                out.push(ring[a]);
+            }
+        }
+        out
+    };
+    // Where lines already lie (every mm of every run, by square of 1 mm).
+    let mut laid: HashMap<(i64, i64), Vec<(P, P)>> = HashMap::new();
+    for run in &runs {
+        for pair in run.windows(2) {
+            let long = (pair[1][0] - pair[0][0]).hypot(pair[1][1] - pair[0][1]);
+            let steps = long.ceil().max(1.0) as usize;
+            let mut before = (i64::MAX, i64::MAX);
+            for k in 0..=steps {
+                let p = [pair[0][0] + (pair[1][0] - pair[0][0]) * k as f64 / steps as f64, pair[0][1] + (pair[1][1] - pair[0][1]) * k as f64 / steps as f64];
+                let cell = (p[0].floor() as i64, p[1].floor() as i64);
+                if cell != before {
+                    laid.entry(cell).or_default().push((pair[0], pair[1]));
+                    before = cell;
+                }
+            }
+        }
+    }
+    // Whether a line already runs along the wall at a place (one that
+    // only touches or crosses there does not count).
+    let taken = |laid: &HashMap<(i64, i64), Vec<(P, P)>>, p: P, way: P| -> bool {
+        let cell = (p[0].floor() as i64, p[1].floor() as i64);
+        (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (dx, dy))).any(|(dx, dy)| {
+            laid.get(&(cell.0 + dx, cell.1 + dy)).is_some_and(|lines| {
+                lines.iter().any(|(a, b)| {
+                    let (lx, ly) = (b[0] - a[0], b[1] - a[1]);
+                    let long = lx.hypot(ly).max(1e-12);
+                    let t = (((p[0] - a[0]) * lx + (p[1] - a[1]) * ly) / (long * long)).clamp(0.0, 1.0);
+                    (p[0] - a[0] - t * lx).hypot(p[1] - a[1] - t * ly) < 0.25 && ((lx * way[1] - ly * way[0]) / long).abs() < 0.5
+                })
+            })
+        })
+    };
+    // The loose ends on each round, in the order they lie along it.
+    let mut ends: Vec<Vec<(f64, usize, bool)>> = vec![Vec::new(); rings.len()];
+    for (i, run) in runs.iter().enumerate().filter(|(_, run)| run.len() >= 2) {
+        for (p, last) in [(run[0], false), (run[run.len() - 1], true)] {
+            if let Some((r, at)) = place(p) {
+                ends[r].push((at, i, last));
+            }
+        }
+    }
+    // Every two neighbours along a round that are near enough, the
+    // nearest first.
+    let mut pairs: Vec<(f64, usize, usize, usize)> = Vec::new();
+    for (r, list) in ends.iter_mut().enumerate() {
+        list.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let round = rings[r].1[rings[r].0.len()];
+        for a in 0..list.len() {
+            let b = (a + 1) % list.len();
+            let long = (list[b].0 - list[a].0).rem_euclid(round);
+            if list.len() >= 2 && a != b && long <= most && long > 1e-6 && list[a].1 != list[b].1 {
+                pairs.push((long, r, a, b));
+            }
+        }
+    }
+    pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // The runs as they grow: each with the two ends it still has, by the
+    // run and end they began as.
+    let mut grown: Vec<Option<Vec<P>>> = runs.into_iter().map(Some).collect();
+    let mut root: Vec<usize> = (0..grown.len()).collect();
+    let mut tips: Vec<[(usize, bool); 2]> = (0..grown.len()).map(|i| [(i, false), (i, true)]).collect();
+    let mut used: std::collections::HashSet<(usize, bool)> = std::collections::HashSet::new();
+    fn find(root: &mut [usize], mut i: usize) -> usize {
+        while root[i] != i {
+            root[i] = root[root[i]];
+            i = root[i];
+        }
+        i
+    }
+    for (long, r, a, b) in pairs {
+        let (from, to) = (ends[r][a], ends[r][b]);
+        let (x, y) = (find(&mut root, from.1), find(&mut root, to.1));
+        if x == y || used.contains(&(from.1, from.2)) || used.contains(&(to.1, to.2)) {
+            continue;
+        }
+        // (Both must still be ends of what their runs have grown into.)
+        if !tips[x].contains(&(from.1, from.2)) || !tips[y].contains(&(to.1, to.2)) {
+            continue;
+        }
+        let way = stretch(r, from.0, to.0);
+        let (first, second) = (grown[x].as_ref().unwrap(), grown[y].as_ref().unwrap());
+        let begin = if tips[x][1] == (from.1, from.2) { first[first.len() - 1] } else { first[0] };
+        let end = if tips[y][0] == (to.1, to.2) { second[0] } else { second[second.len() - 1] };
+        let path: Vec<P> = std::iter::once(begin).chain(way.iter().copied()).chain(std::iter::once(end)).collect();
+        // (Nothing along this stretch of wall yet: looked at every half
+        // mm of it, but for its two ends.)
+        let mut free = true;
+        for pair in path.windows(2) {
+            let piece = (pair[1][0] - pair[0][0]).hypot(pair[1][1] - pair[0][1]);
+            let steps = (piece / 0.5).ceil().max(1.0) as usize;
+            for k in 0..=steps {
+                let p = [pair[0][0] + (pair[1][0] - pair[0][0]) * k as f64 / steps as f64, pair[0][1] + (pair[1][1] - pair[0][1]) * k as f64 / steps as f64];
+                if (p[0] - begin[0]).hypot(p[1] - begin[1]) > 0.6 && (p[0] - end[0]).hypot(p[1] - end[1]) > 0.6 && taken(&laid, p, [pair[1][0] - pair[0][0], pair[1][1] - pair[0][1]].map(|v| v / piece.max(1e-12))) {
+                    free = false;
+                }
+            }
+        }
+        if !free || long <= 0.0 {
+            continue;
+        }
+        let mut one = grown[x].take().unwrap();
+        let mut other = grown[y].take().unwrap();
+        if tips[x][1] != (from.1, from.2) {
+            one.reverse();
+            tips[x].swap(0, 1);
+        }
+        if tips[y][0] != (to.1, to.2) {
+            other.reverse();
+            tips[y].swap(0, 1);
+        }
+        // (The new stretch is laid now too.)
+        for pair in path.windows(2) {
+            let mid = [(pair[0][0] + pair[1][0]) / 2.0, (pair[0][1] + pair[1][1]) / 2.0];
+            for p in [pair[0], mid, pair[1]] {
+                laid.entry((p[0].floor() as i64, p[1].floor() as i64)).or_default().push((pair[0], pair[1]));
+            }
+        }
+        one.extend(way);
+        one.extend(other);
+        used.insert((from.1, from.2));
+        used.insert((to.1, to.2));
+        tips[x] = [tips[x][0], tips[y][1]];
+        root[y] = x;
+        grown[x] = Some(one);
+    }
+    grown.into_iter().flatten().collect()
+}
+
+/// A way in for the infill: from the place on the walls nearest to
+/// `from` (no further off than `near`), along the wall to a loose end of
+/// one of the runs, when that is no more than `most` mm and no line lies
+/// along that stretch yet. Gives which run, whether it is its last
+/// point, and the points to lay on from that end.
+pub fn way_in(shapes: &Shapes, from: P, near: f64, runs: &[&[P]], most: f64) -> Option<(usize, bool, Vec<P>)> {
+    let on_ring = |ring: &[P], p: P| -> (f64, f64, P) {
+        // (How far off, how far along, and the place itself.)
+        let (mut best, mut gone) = ((f64::MAX, 0.0, p), 0.0);
+        for a in 0..ring.len() {
+            let (a0, a1) = (ring[a], ring[(a + 1) % ring.len()]);
+            let (dx, dy) = (a1[0] - a0[0], a1[1] - a0[1]);
+            let long = dx.hypot(dy);
+            let t = (((p[0] - a0[0]) * dx + (p[1] - a0[1]) * dy) / (long * long).max(1e-12)).clamp(0.0, 1.0);
+            let q = [a0[0] + dx * t, a0[1] + dy * t];
+            let off = (p[0] - q[0]).hypot(p[1] - q[1]);
+            if off < best.0 {
+                best = (off, gone + t * long, q);
+            }
+            gone += long;
+        }
+        best
+    };
+    // The round of wall that is nearest, and the place on it.
+    let (ring, (off, target, q)) = shapes.iter().flatten().filter(|c| c.len() >= 3).map(|c| (c, on_ring(c, from))).min_by(|a, b| a.1 .0.total_cmp(&b.1 .0))?;
+    if off > near {
+        return None;
+    }
+    let mut along = vec![0.0];
+    for a in 0..ring.len() {
+        along.push(along[a] + (ring[(a + 1) % ring.len()][0] - ring[a][0]).hypot(ring[(a + 1) % ring.len()][1] - ring[a][1]));
+    }
+    let round = along[ring.len()];
+    // (The corners of the round passed going forward from one distance
+    // along it to another.)
+    let corners = |start: f64, end: f64| -> Vec<P> {
+        let long = (end - start).rem_euclid(round);
+        let first = along.partition_point(|a| *a <= start + 1e-9);
+        let mut out = Vec::new();
+        for step in 0..ring.len() {
+            let a = (first + step) % ring.len();
+            let at = (along[a] - start).rem_euclid(round);
+            if at >= long - 1e-9 {
+                break;
+            }
+            if at > 1e-9 {
+                out.push(ring[a]);
+            }
+        }
+        out
+    };
+    // Every loose end on this round, with the shorter way from it to the
+    // place: the nearest first.
+    let mut found: Vec<(f64, usize, bool, bool)> = Vec::new();
+    for (i, run) in runs.iter().enumerate().filter(|(_, run)| run.len() >= 2) {
+        for (end, last) in [(run[0], false), (run[run.len() - 1], true)] {
+            let (off, at, _) = on_ring(ring, end);
+            if off < 0.3 {
+                let forward = (target - at).rem_euclid(round);
+                let (long, ahead) = if forward <= round - forward { (forward, true) } else { (round - forward, false) };
+                if long <= most && long > 0.3 {
+                    found.push((long, i, last, ahead));
+                }
+            }
+        }
+    }
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (_, i, last, ahead) in found {
+        let end = if last { runs[i][runs[i].len() - 1] } else { runs[i][0] };
+        let at = on_ring(ring, end).1;
+        let mut way: Vec<P> = if ahead { corners(at, target) } else { corners(target, at).into_iter().rev().collect() };
+        way.push(q);
+        // (Nothing along it yet: looked at every half mm, but for where
+        // it begins.)
+        let mut free = true;
+        let mut before = end;
+        'look: for p in &way {
+            let piece = (p[0] - before[0]).hypot(p[1] - before[1]);
+            let steps = (piece / 0.5).ceil().max(1.0) as usize;
+            let dir = [(p[0] - before[0]) / piece.max(1e-12), (p[1] - before[1]) / piece.max(1e-12)];
+            for k in 0..=steps {
+                let s = [before[0] + (p[0] - before[0]) * k as f64 / steps as f64, before[1] + (p[1] - before[1]) * k as f64 / steps as f64];
+                if (s[0] - end[0]).hypot(s[1] - end[1]) <= 0.6 {
+                    continue;
+                }
+                for run in runs {
+                    for pair in run.windows(2) {
+                        let (lx, ly) = (pair[1][0] - pair[0][0], pair[1][1] - pair[0][1]);
+                        let long = lx.hypot(ly).max(1e-12);
+                        let t = (((s[0] - pair[0][0]) * lx + (s[1] - pair[0][1]) * ly) / (long * long)).clamp(0.0, 1.0);
+                        if (s[0] - pair[0][0] - t * lx).hypot(s[1] - pair[0][1] - t * ly) < 0.25 && ((lx * dir[1] - ly * dir[0]) / long).abs() < 0.5 {
+                            free = false;
+                            break 'look;
+                        }
+                    }
+                }
+            }
+            before = *p;
+        }
+        if free {
+            return Some((i, last, way));
+        }
+    }
+    None
+}
+
 /// Whether a point is inside a shape.
 pub fn inside(shapes: &Shapes, p: P) -> bool {
     let mut inside = false;

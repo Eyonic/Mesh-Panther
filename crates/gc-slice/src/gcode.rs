@@ -364,6 +364,27 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
             // (Only the wall that shows has a seam to keep in line; the ones
             // inside begin wherever is nearest.)
             let walls = kind == Kind::OuterWall;
+            // From a wall on to the infill: when no piece of it begins
+            // within a hop, one that ends on the wall nearby is led in
+            // along the wall from right beside the nozzle, so the plastic
+            // need not be pulled back.
+            let mut led: Option<(usize, usize, Vec<P>)> = None;
+            if let (Some(here), true) = (at, class(kind) == Kind::Solid && matches!(kind_now, Some(Kind::Wall | Kind::OuterWall)) && !layer.walls_in.is_empty() && n > 0) {
+                let near_enough = left[..same].iter().any(|p| {
+                    let ends: &[P] = if p.closed { &p.points } else { &[p.points[0], p.points[p.points.len() - 1]] };
+                    ends.iter().any(|q| away(here, *q) <= s.retract_least)
+                });
+                let sparse: Vec<usize> = (0..same).filter(|&i| left[i].kind == Kind::Infill && !left[i].closed && left[i].points.len() >= 2 && left[i].slow.is_empty() && left[i].more.is_empty() && left[i].lift.is_empty()).collect();
+                if !near_enough && !sparse.is_empty() {
+                    let found = {
+                        let runs: Vec<&[P]> = sparse.iter().map(|&i| &left[i].points[..]).collect();
+                        crate::fill::way_in(&layer.walls_in, here, s.retract_least * 0.9, &runs, s.infill_link.min(20.0))
+                    };
+                    if let Some((k, last, way)) = found {
+                        led = Some((sparse[k], if last { left[sparse[k]].points.len() - 1 } else { 0 }, way));
+                    }
+                }
+            }
             let (pick, begin) = match at {
                 // (The top that shows keeps the order and the way it was
                 // laid out in.)
@@ -438,6 +459,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                     .map_or((0, 0), |b| (b.0, b.1)),
                 None => (0, 0),
             };
+            let (pick, begin) = led.as_ref().map_or((pick, begin), |l| (l.0, l.1));
             let path = left.remove(pick);
             let kind = path.kind;
             let mut points: Vec<P> = path.points.clone();
@@ -462,6 +484,10 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                 slow.reverse();
                 more.reverse();
                 lift.reverse();
+            }
+            // (Led in along the wall: from beside the nozzle to its end.)
+            if let Some((_, _, way)) = led {
+                points.splice(0..0, way.into_iter().rev());
             }
             // (An inner wall begins a little further along its round.)
             walls_run = if path.closed && kind == Kind::Wall { walls_run + 1 } else { 0 };

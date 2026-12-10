@@ -131,10 +131,17 @@ pub struct Settings {
     /// poked through afterwards: its ring would otherwise hang in the
     /// air round the narrow hole.
     pub hole_skin: bool,
+    /// The other way for such a hole: the first layer over the wide hole
+    /// leaves a slot as wide as the narrow hole, the next a square, each
+    /// laid as bridges; the hole stays open and nothing is poked through.
+    pub hole_bridges: bool,
     /// From one line of infill to the next inside the same room, the
     /// plastic is not pulled back, on every layer (what oozes there is
     /// inside the part and not seen).
     pub infill_no_retract: bool,
+    /// Loose ends of infill are joined along the wall when the next one
+    /// is no further than this many mm along it (0: not at all).
+    pub infill_link: f64,
     pub skirt: bool,
     /// How far the skirt lies from the part, in mm.
     pub skirt_distance: f64,
@@ -584,7 +591,9 @@ impl Default for Settings {
             exact_height: false,
             arcs: false,
             hole_skin: false,
+            hole_bridges: false,
             infill_no_retract: false,
+            infill_link: 12.0,
             skirt: true,
             skirt_distance: 6.0,
             skirt_layers: 1,

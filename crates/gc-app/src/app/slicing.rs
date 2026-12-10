@@ -145,6 +145,8 @@ pub struct SliceSettings {
     pub arcs: bool,
     /// A thin skin over a wide hole under a narrow one.
     pub hole_skin: bool,
+    /// Bridges over a wide hole under a narrow one, the hole left open.
+    pub hole_bridges: bool,
     pub alternate_wall: bool,
     pub support_width: f32,
     pub lift_above: f32,
@@ -261,6 +263,7 @@ impl Default for SliceSettings {
             exact_height: false,
             arcs: false,
             hole_skin: false,
+            hole_bridges: false,
             timelapse: false,
             alternate_wall: false,
             support_width: 0.0,
@@ -504,6 +507,7 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         exact_height: false,
         arcs: false,
         hole_skin: false,
+        hole_bridges: false,
         timelapse: false,
         alternate_wall: false,
         support_width: 0.0,
@@ -1235,9 +1239,18 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         seam_stagger: s.seam_stagger || number("staggered_inner_seams", 0.0) > 0.5,
         exact_height: s.exact_height || number("precise_z_height", 0.0) > 0.5,
         arcs: s.arcs || profile_value(&ini, "arc_fitting") == Some("emit_center") || number("enable_arc_fitting", 0.0) > 0.5,
-        hole_skin: s.hole_skin || profile_value(&ini, "counterbore_hole_bridging").is_some_and(|v| v.trim() == "sacrificiallayer"),
+        hole_skin: !s.hole_bridges && (s.hole_skin || profile_value(&ini, "counterbore_hole_bridging").is_some_and(|v| v.trim() == "sacrificiallayer")),
+        hole_bridges: s.hole_bridges || (!s.hole_skin && profile_value(&ini, "counterbore_hole_bridging").is_some_and(|v| v.trim() == "partiallybridge")),
         scarf_not_sharper: if number("seam_slope_conditional", 1.0) > 0.5 { number("scarf_angle_threshold", 155.0).clamp(0.0, 179.0) } else { 0.0 },
         infill_no_retract: number("only_retract_when_crossing_perimeters", number("reduce_infill_retraction", 0.0)) > 0.5,
+        // (How far along the wall loose ends of infill are joined: in mm,
+        // or as so much of the line's width.)
+        infill_link: match profile_value(&ini, "infill_anchor_max") {
+            Some(text) if text.trim().ends_with('%') => first_number(text).map_or(base.infill_link, |v| v as f64 / 100.0 * base.width),
+            Some(text) => first_number(text).map_or(base.infill_link, |v| v as f64),
+            None => base.infill_link,
+        }
+        .clamp(0.0, 100.0),
         thin_speed: number("gap_fill_speed", 0.0).clamp(0.0, 500.0),
         small_speed: number("small_perimeter_speed", 0.0).clamp(0.0, 500.0),
         first_shrink: number("elefant_foot_compensation", 0.0).clamp(0.0, 0.5),
@@ -1423,6 +1436,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "exact-height" => s.exact_height = true,
             "arcs" => s.arcs = true,
             "hole-skin" => s.hole_skin = true,
+            "hole-bridges" => s.hole_bridges = true,
             "one-top-wall" => s.one_top_wall = true,
             "tidy-corners" => s.small_flow = true,
             "exact-outside" => s.precise_wall = true,
@@ -1528,7 +1542,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             }
             other => match other.strip_suffix('%').and_then(|n| n.parse::<f32>().ok()) {
                 Some(infill) => s.infill = infill.clamp(0.0, 100.0),
-                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, stars, aligned, spiral, cross-hatch, lattice, vase, ears, polyholes, exact-height, arcs, hole-skin, one-top-wall, seam-back, seam-front, seam-left, seam-right, seam-nearest, seam-scattered, sandwich, inside-travel, light-inside, roof-only, adaptive, slanted-seam, rough, rough-waves, rough-bumps, rough-ridges, rough-patches, three-ways, four-ways, mirror, on-front, on-back, on-left, on-right, upside-down, on-flat1 (its biggest flat side; up to on-flat6), size150 (percent), turn90 (degrees), below20 or above20 (only the piece under or over that height in mm), pins (holes for pins in the cut), quick, good-looking or strong (a set of settings for what matters most; give it first), also=OTHER.stl (another part on the same bed), zone=OTHER.stl:40 (that much infill where that solid runs through the part; :40:5 for walls too), take-away=OTHER.stl (that solid is taken out of the part), one-by-one (the parts one after the other), walls3, top5, bottom4 (so many walls and closed layers), brim5 (a brim so many mm wide), speed80 (percent of the usual speeds), supports-from-bed, supports-under30 (supports under what lies flatter than so many degrees), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
+                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, stars, aligned, spiral, cross-hatch, lattice, vase, ears, polyholes, exact-height, arcs, hole-skin, hole-bridges, one-top-wall, seam-back, seam-front, seam-left, seam-right, seam-nearest, seam-scattered, sandwich, inside-travel, light-inside, roof-only, adaptive, slanted-seam, rough, rough-waves, rough-bumps, rough-ridges, rough-patches, three-ways, four-ways, mirror, on-front, on-back, on-left, on-right, upside-down, on-flat1 (its biggest flat side; up to on-flat6), size150 (percent), turn90 (degrees), below20 or above20 (only the piece under or over that height in mm), pins (holes for pins in the cut), quick, good-looking or strong (a set of settings for what matters most; give it first), also=OTHER.stl (another part on the same bed), zone=OTHER.stl:40 (that much infill where that solid runs through the part; :40:5 for walls too), take-away=OTHER.stl (that solid is taken out of the part), one-by-one (the parts one after the other), walls3, top5, bottom4 (so many walls and closed layers), brim5 (a brim so many mm wide), speed80 (percent of the usual speeds), supports-from-bed, supports-under30 (supports under what lies flatter than so many degrees), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
             },
         }
     }
@@ -2142,7 +2156,7 @@ pub fn settings_ui(
         // What is switched on, in one place: a click switches it off
         // again, without looking for it in the groups below.
         {
-            let switches: [(&mut bool, &str); 38] = [
+            let switches: [(&mut bool, &str); 39] = [
                 (&mut s.scarf, "Slanted seam"),
                 (&mut s.one_top_wall, "One wall on top"),
                 (&mut s.gentle_flow, "Slow down and speed up in steps"),
@@ -2160,6 +2174,7 @@ pub fn settings_ui(
                 (&mut s.exact_height, "Exactly as tall as drawn"),
                 (&mut s.arcs, "Curves as arcs"),
                 (&mut s.hole_skin, "Skin over sunk holes"),
+                (&mut s.hole_bridges, "Bridges over sunk holes"),
                 (&mut s.mirror, "Mirrored"),
                 (&mut s.one_by_one, "One part after the other"),
                 (&mut s.best_side, "Lay it on its best side"),
@@ -2457,9 +2472,21 @@ pub fn settings_ui(
             ui.checkbox(&mut s.precise_wall, "Outside true to size").on_hover_text(
                 "The inner walls are laid just clear of the wall that shows, instead of pressed a little into it. Pressed in, they push the outer wall outward and the part comes out a touch too big. (Precise wall.)",
             );
-            ui.checkbox(&mut s.hole_skin, "A skin over sunk holes, to poke through").on_hover_text(
-                "For a hole with a wider part underneath it (a sunk hole for a screw head, printed with the head's side down). The ring round the narrow hole would be printed in the air. With this on, the first layer over the wide hole is laid straight across it as one thin skin, which prints well; push a screw or a drill through it afterwards. (Counterbore holes, sacrificial layer.)",
-            );
+            ui.horizontal(|ui| {
+                ui.label("Sunk holes").on_hover_text("A hole with a wider part underneath it: a sunk hole for a screw head, printed with the head's side down. The ring round the narrow hole would be printed in the air.");
+                let mut how = if s.hole_bridges { 2 } else if s.hole_skin { 1 } else { 0 };
+                const HOW: [(&str, &str); 3] = [
+                    ("As they are", "Nothing special: the ring round the narrow hole hangs in the air, and sags a little."),
+                    ("A skin to poke through", "The first layer over the wide hole is laid straight across it as one thin skin, which prints well. Push a screw or a drill through it afterwards. (Sacrificial layer.)"),
+                    ("Bridges, the hole stays open", "The first layer over the wide hole leaves a slot as wide as the narrow hole, the next one a square, and then the round hole follows: each is laid as short straight bridges. Nothing to poke through; the first two layers of the narrow hole are not quite round. (Partially bridged.)"),
+                ];
+                egui::ComboBox::from_id_salt("sunk-holes").selected_text(HOW[how].0).show_ui(ui, |ui| {
+                    for (n, (name, hover)) in HOW.iter().enumerate() {
+                        ui.selectable_value(&mut how, n, *name).on_hover_text(*hover);
+                    }
+                });
+                (s.hole_skin, s.hole_bridges) = (how == 1, how == 2);
+            });
             ui.checkbox(&mut s.arcs, "Curves as arcs (my printer knows G2 and G3)").on_hover_text(
                 "Round stretches are written as one arc instead of many short lines: a smaller file, and the same print. Only switch this on when your printer knows arcs. With Klipper that means the line [gcode_arcs] in printer.cfg; without it the printer skips every arc and the print fails. (Arc fitting.)",
             );

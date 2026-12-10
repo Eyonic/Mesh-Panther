@@ -5903,7 +5903,7 @@ impl App {
                             make_gcode = true;
                         }
                     }
-                    ui.weak("Sliced by PrusaSlicer. The file remembers this blueprint, so you can open it later and click Edit blueprint.");
+                    ui.weak(format!("Sliced by {}. The file remembers this blueprint, so you can open it later and click Edit blueprint.", if self.settings.slice.own { "gcode-cad's own slicer" } else { "PrusaSlicer" }));
                 } else {
                     ui.weak("gcode-cad has no slicer of its own yet. Install PrusaSlicer to make G-code here, or save an STL for your own slicer.");
                 }

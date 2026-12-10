@@ -63,6 +63,15 @@ What it does:
   inside; on a solid block a quarter less plastic;
 - from one line of infill to the next inside the part the plastic is
   not pulled back: nothing shows there;
+- fewer stops in the infill: loose ends are joined along the wall (as
+  far as `infill_anchor_max` of your profile says, 12 mm without one),
+  and the infill of a layer begins right beside where the last wall
+  ended, led in along the wall, so the plastic need not be pulled back
+  in between;
+- the walls round each hole are printed together (inner ones, then the
+  one that shows) before the nozzle goes on to the next hole, and the
+  outside of the part comes last: the nozzle passes every hole once
+  instead of twice;
 - "Slanted seam": the outer wall of a layer begins low and thin, rises
   to its height over 12 mm and ends thinning out over its own
   beginning, so the seam is a long overlap and no bump;
@@ -127,9 +136,11 @@ What it does:
 - infill "Only what holds the top up": a vault leaning in to the walls
   under every top, hollow below it (lightning infill);
 - "One wall on top": no rings of inner walls in the top that shows;
-- "A skin over sunk holes, to poke through": where a narrow hole stands
-  on a wide one (a screw head's hole, head side down), the first layer
-  over the wide hole is laid right across it (`hole-skin`);
+- "Sunk holes": where a narrow hole stands on a wide one (a screw head's
+  hole, head side down), either the first layer over the wide hole is
+  laid right across it as a skin to poke through (`hole-skin`), or it
+  leaves a slot and the next layer a square, each laid as bridges, so
+  the hole stays open (`hole-bridges`);
 - "Layer heights by hand": a small graph from the bed to the top of the
   part, with up to six points you drag or type: thin layers where the
   part must look good, thick ones where it does not show, changing

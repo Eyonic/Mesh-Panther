@@ -245,13 +245,12 @@ pub fn toggle(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
     response
 }
 
-/// A large icon button that fills the width, for the main action of a panel.
+/// A large button that fills the width, for the main action of a panel:
+/// its icon with what it does in words beside it, so nobody has to guess.
 pub fn big(ui: &mut egui::Ui, label: &str) -> egui::Response {
     let size = egui::vec2(ui.available_width(), 34.0);
-    match for_label(label).and_then(|icon| widget(ui, icon, 22.0)) {
-        Some(button) => ui
-            .add_sized(size, button)
-            .on_hover_text(words(label)),
+    match for_label(label).and_then(|icon| image(ui, icon, 20.0)) {
+        Some(image) => ui.add_sized(size, egui::Button::image_and_text(image, words(label)).image_tint_follows_text_color(true)),
         None => ui.add_sized(size, egui::Button::new(label)),
     }
 }
