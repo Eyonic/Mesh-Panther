@@ -1427,6 +1427,41 @@ pub fn settings_ui(
                 }
             }
         });
+        // What is switched on, in one place: a click switches it off
+        // again, without looking for it in the groups below.
+        {
+            let switches: [(&mut bool, &str); 19] = [
+                (&mut s.scarf, "Slanted seam"),
+                (&mut s.one_top_wall, "One wall on top"),
+                (&mut s.gentle_flow, "Slow down and speed up in steps"),
+                (&mut s.small_flow, "Tidy narrow corners of a top"),
+                (&mut s.sandwich, "Outer wall between the inner ones"),
+                (&mut s.fuzzy, "Rough skin"),
+                (&mut s.iron, "Smooth the top"),
+                (&mut s.fine, "Finer layers on slopes"),
+                (&mut s.inside_travel, "Travel inside the part"),
+                (&mut s.vase, "Vase"),
+                (&mut s.precise_wall, "Outside true to size"),
+                (&mut s.polyholes, "Round holes with flat sides"),
+                (&mut s.mirror, "Mirrored"),
+                (&mut s.one_by_one, "One part after the other"),
+                (&mut s.best_side, "Lay it on its best side"),
+                (&mut s.ears, "Pads under sharp corners"),
+                (&mut s.raft, "Raft under the part"),
+                (&mut s.trees, "Supports as trees"),
+                (&mut s.support_from_bed, "Supports only standing on the bed"),
+            ];
+            if switches.iter().any(|(on, _)| **on) {
+                ui.horizontal_wrapped(|ui| {
+                    ui.weak("Switched on:");
+                    for (on, name) in switches {
+                        if *on && ui.small_button(format!("{name} ✕")).on_hover_text("Click to switch this off again.").clicked() {
+                            *on = false;
+                        }
+                    }
+                });
+            }
+        }
         egui::CollapsingHeader::new("Walls and speed").default_open(shown).show(ui, |ui| {
             // (A number, or "as my printer": the box ticked means your own.)
             let own_number = |ui: &mut egui::Ui, label: &str, value: &mut i16, usual: i16, lowest: i16, hover: &str| {
