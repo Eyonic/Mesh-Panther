@@ -835,6 +835,8 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         avoid_crossing: s.inside_travel,
         support_bed_only: s.support_from_bed,
         lift: number("retract_lift", 0.0).clamp(0.0, 5.0),
+        lift_above: number("retract_lift_above", 0.0).max(0.0),
+        lift_below: number("retract_lift_below", 0.0).max(0.0),
         lift_slope: if number("travel_ramping_lift", 0.0) > 0.0 { number("travel_slope", 15.0).clamp(1.0, 89.0) } else { 0.0 },
         set_accel: number("default_acceleration", 0.0) > 0.0,
         bridge_accel: number("bridge_acceleration", 0.0).clamp(0.0, 50000.0),

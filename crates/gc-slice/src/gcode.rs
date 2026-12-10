@@ -463,7 +463,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                         moves.push(Move::still(left / s.retract_speed.max(1.0)));
                     }
                     pulled_back = true;
-                    if s.lift > 0.0 {
+                    if s.lift > 0.0 && layer.z >= s.lift_above && (s.lift_below <= 0.0 || layer.z <= s.lift_below) {
                         if s.lift_slope <= 0.0 {
                             let _ = writeln!(g, "G1 Z{:.3} F600", layer.z + s.lift);
                             moves.push(Move::still(s.lift / 10.0));

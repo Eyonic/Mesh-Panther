@@ -320,6 +320,10 @@ pub struct Settings {
     pub tree_apart: f64,
     pub tree_tip: f64,
     pub tree_thick: f64,
+    /// The nozzle is lifted for a move only from this height above the
+    /// bed, and up to this one (0: all the way up).
+    pub lift_above: f64,
+    pub lift_below: f64,
     /// The walls are laid the other way round (clockwise round the
     /// outside of the part).
     pub walls_reversed: bool,
@@ -559,6 +563,8 @@ impl Default for Settings {
             support_air_below: 0,
             overhang_walls: false,
             walls_reversed: false,
+            lift_above: 0.0,
+            lift_below: 0.0,
             tree_angle: 0.0,
             tree_apart: 0.0,
             tree_tip: 0.0,

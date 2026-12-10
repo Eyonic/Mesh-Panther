@@ -12,7 +12,7 @@ left out on purpose.
 | Pause or filament change at a height | **done** ("Stop at a height") | |
 | Supports: gap above and below, pattern where they touch, tree settings | air above ("Come off easier", or the contact distance of the profile), air below (`support_material_bottom_contact_distance`) and rings where they touch (`support_material_interface_pattern = concentric`) and of trees the lean, distance, tip and trunk thickness (`support_tree_angle`, `support_tree_branch_distance`, `support_tree_tip_diameter`, `support_tree_branch_diameter`) **done**, from the profile | medium |
 | Walls of changing width everywhere (Arachne) | one line down the middle in thin places only | large |
-| Pull-back details: speed of pushing back, extra on restart, least travel | **done** (from the profile); not: on layer change, hop only above a height | |
+| Pull-back details: speed of pushing back, extra on restart, least travel | and lifting only between two heights (`retract_lift_above`, `retract_lift_below`) **done** (from the profile); not: on layer change | |
 | Seam: gap, inner seams staggered, wipe along the loop, slanted seam only where it helps | gap (`seam_gap` in the profile) and a step inward at the end ("Tuck the seam in") **done**; the rest not | small to medium |
 | Bridges: thick bridges, density, a second bridge layer over infill, counterbore holes | round thick lines, flow, speed, acceleration, and tops over infill laid as bridges; not: density, counterbore holes | small |
 | Overhangs: slow for curled walls, extra walls, every other layer reversed | slowing in steps, slower over an edge that curls, and two walls more where a layer hangs over (`extra_perimeters_on_overhangs` in the profile) **done**; every other layer reversed not | medium |

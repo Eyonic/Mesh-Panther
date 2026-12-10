@@ -2494,3 +2494,16 @@ fn the_walls_can_go_the_other_way_round() {
     let (usual, other) = (round(false), round(true));
     assert!(usual > 500.0 && other < -500.0, "{usual} {other}");
 }
+
+#[test]
+fn the_nozzle_can_be_lifted_only_between_two_heights() {
+    // Two towers: every layer has a move from one to the other.
+    let mut part = block([0.0; 3], [10.0, 10.0, 6.0]);
+    part.extend(block([30.0, 0.0, 0.0], [40.0, 10.0, 6.0]));
+    let text = slice(&part, &Settings { lift: 0.4, lift_above: 2.0, lift_below: 4.0, skirt: false, ..Settings::default() }).unwrap().gcode;
+    let lifts = |layer: usize| -> usize {
+        let z: f64 = layer_of(&text, layer).lines().find_map(|l| l.strip_prefix(";Z:")).unwrap().parse().unwrap();
+        layer_of(&text, layer).lines().filter(|l| l.starts_with("G1 ") && l.contains(&format!("Z{:.3}", z + 0.4))).count()
+    };
+    assert!(lifts(5) == 0 && lifts(15) > 0 && lifts(25) == 0, "{} {} {}", lifts(5), lifts(15), lifts(25));
+}
