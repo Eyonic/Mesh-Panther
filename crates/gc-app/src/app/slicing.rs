@@ -53,6 +53,10 @@ pub struct SliceSettings {
     pub side_down: u8,
     /// Its own slicer prints the part's mirror image.
     pub mirror: bool,
+    /// The ways the fill of its own slicer runs, layer after layer: 0 two
+    /// ways across each other, 1 three ways (0, 60, 120 degrees), 2 four
+    /// ways (0, 45, 90, 135 degrees).
+    pub fill_ways: u8,
     /// Its own slicer prints round holes with flat sides, true to size.
     pub polyholes: bool,
     /// Its own slicer puts round pads under sharp corners.
@@ -90,6 +94,7 @@ impl Default for SliceSettings {
             turn: 0.0,
             side_down: 0,
             mirror: false,
+            fill_ways: 0,
             polyholes: false,
             ears: false,
             sandwich: false,
@@ -254,6 +259,7 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         turn: 0.0,
         side_down: 0,
         mirror: false,
+        fill_ways: 0,
         polyholes: false,
         ears: false,
         sandwich: false,
@@ -477,6 +483,11 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         seam_random: profile_value(&ini, "seam_position") == Some("random"),
         xy_grow: number("xy_size_compensation", 0.0).clamp(-1.0, 1.0),
         fill_angle: number("fill_angle", 45.0),
+        fill_angles: match s.fill_ways {
+            1 => vec![0.0, 60.0, 120.0],
+            2 => vec![0.0, 45.0, 90.0, 135.0],
+            _ => Vec::new(),
+        },
         draft_shield: matches!(profile_value(&ini, "draft_shield"), Some("enabled") | Some("limited")),
         top_thick: number("top_solid_min_thickness", 0.0).clamp(0.0, 10.0),
         bottom_thick: number("bottom_solid_min_thickness", 0.0).clamp(0.0, 10.0),
@@ -593,6 +604,8 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "slanted-seam" => s.scarf = true,
             "rough" => s.fuzzy = true,
             "mirror" => s.mirror = true,
+            "three-ways" => s.fill_ways = 1,
+            "four-ways" => s.fill_ways = 2,
             "on-front" => s.side_down = 1,
             "on-back" => s.side_down = 2,
             "on-left" => s.side_down = 3,
@@ -606,7 +619,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             }
             other => match other.strip_suffix('%').and_then(|n| n.parse::<f32>().ok()) {
                 Some(infill) => s.infill = infill.clamp(0.0, 100.0),
-                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, vase, ears, polyholes, sandwich, inside-travel, light-inside, adaptive, slanted-seam, rough, mirror, on-front, on-back, on-left, on-right, upside-down, size150 (percent), turn90 (degrees), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
+                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, vase, ears, polyholes, sandwich, inside-travel, light-inside, adaptive, slanted-seam, rough, three-ways, four-ways, mirror, on-front, on-back, on-left, on-right, upside-down, size150 (percent), turn90 (degrees), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
             },
         }
     }
@@ -968,6 +981,19 @@ pub fn settings_ui(
         ui.checkbox(&mut s.scarf, "Slanted seam").on_hover_text(
             "The outer wall of every layer begins thin and low and ends thinning out over its own beginning, so the seam is a long overlap and no bump or groove. New and not yet proven on a real print.",
         );
+        ui.horizontal(|ui| {
+            ui.label("Fill runs");
+            const WAYS: [&str; 3] = ["Two ways, across each other", "Three ways (0°, 60°, 120°)", "Four ways (0°, 45°, 90°, 135°)"];
+            egui::ComboBox::from_id_salt("fill-ways")
+                .selected_text(WAYS[s.fill_ways.min(2) as usize])
+                .show_ui(ui, |ui| {
+                    for (n, way) in WAYS.iter().enumerate() {
+                        ui.selectable_value(&mut s.fill_ways, n as u8, *way);
+                    }
+                })
+                .response
+                .on_hover_text("The way the lines of the fill and of the closed layers run, one layer after the other. More ways make the part about as strong whichever way it is pulled.");
+        });
         ui.horizontal(|ui| {
             ui.label("Size");
             ui.add(egui::DragValue::new(&mut s.size).speed(0.5).range(1.0..=10000.0).suffix(" %")).on_hover_text("The whole part bigger or smaller: 200 % is twice as long, wide and high.");

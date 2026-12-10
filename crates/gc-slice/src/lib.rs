@@ -205,6 +205,10 @@ pub struct Settings {
     /// The way the infill and the closed layers run, in degrees (every
     /// other layer across it).
     pub fill_angle: f64,
+    /// The way the fill runs layer after layer, in degrees, over and over
+    /// (empty: `fill_angle`, and across it every other layer). Two or
+    /// more different ways, so that lines of one layer cross the next.
+    pub fill_angles: Vec<f64>,
     /// A skirt as high as the part: keeps the draught off plastic that
     /// warps.
     pub draft_shield: bool,
@@ -310,6 +314,7 @@ impl Default for Settings {
             sandwich: false,
             xy_grow: 0.0,
             fill_angle: 45.0,
+            fill_angles: Vec::new(),
             draft_shield: false,
             ears: 0.0,
             top_thick: 0.0,

@@ -1160,3 +1160,19 @@ fn towers_for_corners_ripples_and_wall_speed_change_step_by_step() {
         assert!(layer_of(&speed, layer).split(";TYPE:External perimeter").nth(1).unwrap().contains(feed), "layer {layer}");
     }
 }
+
+#[test]
+fn the_fill_can_run_three_ways_layer_after_layer() {
+    let part = block([0.0; 3], [30.0, 30.0, 6.0]);
+    let sliced = slice(&part, &Settings { skirt: false, fill_angles: vec![0.0, 60.0, 120.0], pattern: gc_slice::Pattern::Lines, ..Settings::default() }).unwrap();
+    // The long lines of the fill of a layer all run one way: level, then
+    // 60 degrees, then 120.
+    for (layer, want) in [(12, 0.0f64), (13, 60.0), (14, 120.0), (15, 0.0)] {
+        let lines: Vec<f64> = printed(layer_of(&sliced.gcode, layer), "Internal infill")
+            .iter()
+            .filter(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]) > 8.0)
+            .map(|(a, b)| (b[1] - a[1]).atan2(b[0] - a[0]).to_degrees().rem_euclid(180.0))
+            .collect();
+        assert!(lines.len() > 3 && lines.iter().all(|way| (way - want).abs() < 0.5 || (way - want).abs() > 179.5), "layer {layer}: {lines:?}");
+    }
+}

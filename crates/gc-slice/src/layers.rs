@@ -644,7 +644,8 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         }
         // What has part above and below for enough layers stays open
         // inside; the rest is closed.
-        let angle = if i % 2 == 0 { s.fill_angle } else { s.fill_angle + 90.0 }.to_radians();
+        let listed = s.fill_angles.len() >= 2 && s.fill_angles.windows(2).all(|w| ((w[0] - w[1]).rem_euclid(180.0) - 90.0).abs() < 85.0);
+        let angle = if listed { s.fill_angles[i % s.fill_angles.len()] } else if i % 2 == 0 { s.fill_angle } else { s.fill_angle + 90.0 }.to_radians();
         let mut open = inner[i].clone();
         // (Counted in mm, as so many layers of the usual height: thin
         // layers need more of them for a roof as thick.)
