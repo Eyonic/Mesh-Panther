@@ -107,6 +107,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
         let _ = writeln!(g, "; one part after the other");
     }
     let (mut part_now, mut highest) = (None, 0.0f64);
+    let mut fan_now = 0.0f64;
     for (n, only) in rounds {
         let layer = &layers[n];
         // (Of this part only; the skirt goes with the first.)
@@ -138,6 +139,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                 trail.clear();
                 if s.fan_from > 0 {
                     let _ = writeln!(g, "M107");
+                    fan_now = 0.0;
                 }
                 if first_nozzle != s.nozzle {
                     let _ = writeln!(g, "M109 S{first_nozzle}");
@@ -151,9 +153,6 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
         if !layer.spiral {
             let _ = writeln!(g, "G1 Z{:.3} F600", layer.z);
             moves.push(Move::still(layer.height / 10.0));
-        }
-        if n == s.fan_from && s.fan > 0.0 {
-            let _ = writeln!(g, "M106 S{:.0}", s.fan.min(1.0) * 255.0);
         }
         if let Some(tune) = &s.tune {
             let step = (((layer.z - layer.height / 2.0) / tune.every.max(0.2)).floor() as usize).min(tune.steps.max(2) - 1);
@@ -205,25 +204,48 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
         let mut left: Vec<&crate::Path> = layer.paths.iter().filter(|p| mine(p)).collect();
         // How long this layer takes as it is, and how much slower it must
         // go to take long enough.
-        let cool = if n == 0 || s.layer_seconds <= 0.0 {
-            1.0
+        // (What shows, and bridges, apart from what does not: the inside
+        // is slowed first, so the wall that shows looks the same all the
+        // way up.)
+        let (mut shows, mut hidden, mut hidden_slowest) = (0.0f64, 0.0f64, 0.0f64);
+        for p in &left {
+            let long: f64 = p.points.windows(2).map(|w| away(w[0], w[1])).sum::<f64>()
+                + if p.closed && p.points.len() > 1 { away(p.points[0], p.points[p.points.len() - 1]) } else { 0.0 };
+            match p.kind {
+                Kind::OuterWall | Kind::Thin | Kind::Iron => shows += long / s.outer_wall_speed,
+                Kind::Bridge => shows += long / s.bridge_speed,
+                Kind::Top => shows += long / s.top_speed,
+                kind => {
+                    let speed = if matches!(kind, Kind::Wall | Kind::Skirt) { s.wall_speed } else { s.infill_speed };
+                    hidden += long / speed;
+                    hidden_slowest += long / speed.min(s.slowest.max(1.0));
+                }
+            }
+        }
+        let takes = shows + hidden;
+        let (cool, cool_shown) = if n == 0 || s.layer_seconds <= 0.0 || takes >= s.layer_seconds {
+            (1.0, 1.0)
+        } else if shows + hidden_slowest >= s.layer_seconds && hidden > 0.0 {
+            ((hidden / (s.layer_seconds - shows)).clamp(0.05, 1.0), 1.0)
         } else {
-            let takes: f64 = left
-                .iter()
-                .map(|p| {
-                    let long: f64 = p.points.windows(2).map(|w| away(w[0], w[1])).sum::<f64>()
-                        + if p.closed && p.points.len() > 1 { away(p.points[0], p.points[p.points.len() - 1]) } else { 0.0 };
-                    long / match p.kind {
-                        Kind::OuterWall | Kind::Thin | Kind::Iron => s.outer_wall_speed,
-                        Kind::Wall | Kind::Skirt => s.wall_speed,
-                        Kind::Bridge => s.bridge_speed,
-                        Kind::Top => s.top_speed,
-                        _ => s.infill_speed,
-                    }
-                })
-                .sum();
-            (takes / s.layer_seconds).clamp(0.05, 1.0)
+            // (The inside as slow as it may go is not enough: then the
+            // rest too.)
+            (0.05, (shows / (s.layer_seconds - hidden_slowest).max(1e-6)).clamp(0.05, 1.0))
         };
+        // The fan: harder the shorter the layer takes.
+        if n >= s.fan_from && s.fan > 0.0 {
+            let fan = if s.fan_least > 0.0 && s.fan_least < s.fan && s.fan_seconds > s.layer_seconds.max(0.0) {
+                let part = ((s.fan_seconds - takes) / (s.fan_seconds - s.layer_seconds.max(0.0))).clamp(0.0, 1.0);
+                s.fan_least + (s.fan - s.fan_least) * part
+            } else {
+                s.fan
+            }
+            .min(1.0);
+            if (fan - fan_now).abs() > 0.03 || (fan_now == 0.0 && fan > 0.0) {
+                let _ = writeln!(g, "M106 S{:.0}", fan * 255.0);
+                fan_now = fan;
+            }
+        }
         let mut kind_now = None;
         // Walls and skirt in their own order; of each next kind the piece
         // that begins nearest.
@@ -471,6 +493,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                 speed
             };
             // (A small layer is printed slower, to give it time to cool.)
+            let cool = if matches!(kind, Kind::OuterWall | Kind::Thin | Kind::Iron | Kind::Top) { cool_shown } else { cool };
             let speed = if kind == Kind::Bridge { s.bridge_speed } else { (speed * cool).max(speed.min(s.slowest.max(1.0))) };
             let per_mm = match kind {
                 Kind::Bridge => bridge_per_mm,

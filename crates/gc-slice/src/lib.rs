@@ -175,6 +175,11 @@ pub struct Settings {
     /// the first).
     pub fan: f64,
     pub fan_from: usize,
+    /// The fan on layers that take long: it blows `fan_least` (0 to 1)
+    /// where a layer takes `fan_seconds` or more, `fan` where it must be
+    /// slowed to cool, and in between in between. (0: always `fan`.)
+    pub fan_least: f64,
+    pub fan_seconds: f64,
     /// A bridge gets this much of its plastic (1 = as worked out).
     pub bridge_flow: f64,
     /// A small layer is slowed down to cool, but never under this speed
@@ -359,6 +364,8 @@ impl Default for Settings {
             first_nozzle: 0.0,
             fan: 1.0,
             fan_from: 1,
+            fan_least: 0.0,
+            fan_seconds: 0.0,
             bridge_flow: 1.0,
             slowest: 10.0,
             fuzzy: 0.0,

@@ -1483,3 +1483,37 @@ fn very_short_lines_of_a_closed_layer_get_less_plastic() {
     let (less, usual) = (plastic(&plate, true), plastic(&plate, false));
     assert!(less <= usual && less > usual * 0.995, "{less} {usual}");
 }
+
+#[test]
+fn a_small_layer_slows_its_inside_first_and_the_fan_follows_the_layer_time() {
+    // A small block: every layer takes far less than the ten seconds asked.
+    let part = block([0.0; 3], [12.0, 12.0, 6.0]);
+    let base = Settings { skirt: false, layer_seconds: 10.0, slowest: 10.0, ..Settings::default() };
+    let text = slice(&part, &base).unwrap().gcode;
+    let speeds = |text: &str, kind: &str| -> Vec<f64> {
+        let (mut on, mut all) = (false, Vec::new());
+        for line in layer_of(text, 12).lines() {
+            if let Some(k) = line.strip_prefix(";TYPE:") {
+                on = k == kind;
+            } else if let (true, Some(f)) = (on, line.strip_prefix("G1 F")) {
+                all.push(f.parse::<f64>().unwrap() / 60.0);
+            }
+        }
+        all
+    };
+    // The wall that shows keeps its speed; the inner wall and infill go slower.
+    assert!(speeds(&text, "External perimeter").iter().all(|v| (*v - base.outer_wall_speed).abs() < 0.6), "{:?}", speeds(&text, "External perimeter"));
+    assert!(speeds(&text, "Perimeter").iter().all(|v| *v < base.wall_speed * 0.8), "{:?}", speeds(&text, "Perimeter"));
+    // When the inside at its slowest is not enough, the rest slows too.
+    let long = slice(&part, &Settings { layer_seconds: 40.0, ..base.clone() }).unwrap().gcode;
+    assert!(speeds(&long, "External perimeter").iter().all(|v| *v < base.outer_wall_speed * 0.8));
+    // The fan: full on these short layers, less on the long layers of a
+    // big plate.
+    let fans = |part: &[Triangle]| -> Vec<String> {
+        let s = Settings { fan: 1.0, fan_least: 0.4, fan_seconds: 60.0, ..base.clone() };
+        slice(part, &s).unwrap().gcode.lines().filter(|l| l.starts_with("M106")).map(str::to_string).collect()
+    };
+    assert_eq!(fans(&part), ["M106 S255"]);
+    let plate = fans(&block([0.0; 3], [80.0, 80.0, 1.0]));
+    assert!(plate.iter().all(|l| l[6..].parse::<f64>().unwrap() < 200.0) && !plate.is_empty(), "{plate:?}");
+}

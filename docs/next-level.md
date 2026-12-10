@@ -17,7 +17,7 @@ the person using the program. **Done** marks what is in the program.
 | 4 | Print time as Klipper plans the moves | high | medium | **done** (acceleration and corners; not yet read from the printer) |
 | 5 | A few plain questions instead of settings, and a list of what was changed | high | medium | quick choices **done** |
 | 6 | Outer wall not pushed out by the inner one (precise wall); inner, outer, inner order | high | small | order **done** |
-| 7 | Cooling: slow down the inside first, leave the outer wall alone; fan by layer time | high | small | |
+| 7 | Cooling: slow down the inside first, leave the outer wall alone; fan by layer time | high | small |**done** |
 | 8 | Warnings that say the cause and offer the remedy in one click | high | medium | one warning so far |
 | 9 | Walls of changing width in thin places (Arachne), simplified | high | large | thin places only |
 | 10 | Pressure advance that follows flow and acceleration (adaptive) | medium | small | |
