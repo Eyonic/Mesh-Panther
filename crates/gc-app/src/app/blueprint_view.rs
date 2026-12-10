@@ -446,6 +446,8 @@ pub struct Session {
     moving_other: Option<(usize, glam::Vec3, [f32; 3])>,
     /// The view should take everything in again once the solids are there.
     refit_wanted: bool,
+    /// The other parts are left out of the 3D view for now.
+    hide_others: bool,
     /// For each of them: how much runs into this part, in mm3.
     clash: Vec<Option<f32>>,
     /// Making two faces touch: which other part, and the place clicked on
@@ -573,6 +575,7 @@ impl Session {
             object_name: None,
             moving_other: None,
             refit_wanted: false,
+            hide_others: false,
             clash: Vec::new(),
             touch: None,
             travel: None,
@@ -2813,6 +2816,11 @@ impl Session {
         if self.photo_owner == name {
             return;
         }
+        if self.photo_owner.is_empty() {
+            // (The first time: the photo is this object's.)
+            self.photo_owner = name;
+            return;
+        }
         if let Some(photo) = self.photo.take() {
             self.photos.retain(|p| p.0 != self.photo_owner);
             self.photos.push((std::mem::take(&mut self.photo_owner), photo));
@@ -3130,6 +3138,9 @@ impl App {
                 };
                 let placed = gc_blueprint::fit::placed_among(solid, index, &session.bp.with);
                 session.clash.push(Some(gc_blueprint::fit::overlap(&own, &placed)));
+                if session.hide_others {
+                    continue;
+                }
                 // (Cut away with this part when looking inside; left open.)
                 let seen: Vec<[[f32; 3]; 3]> = match session.cut_away {
                     Some(away) => placed.iter().flat_map(|t| kept_of(*t, away)).collect(),
@@ -4249,7 +4260,7 @@ impl App {
         );
         // (And the other parts shown with it.)
         let origin = part_offset(session, &self.bed);
-        for (index, other) in session.bp.with.iter().enumerate() {
+        for (index, other) in session.bp.with.iter().enumerate().filter(|_| !session.hide_others) {
             if let Some((_, Ok(solid))) = session.others.iter().find(|o| o.0 == other.file) {
                 for p in gc_blueprint::fit::placed_among(solid, index, &session.bp.with).iter().flatten() {
                     let p = glam::Vec3::from(*p) + origin;
@@ -4267,7 +4278,7 @@ impl App {
         let Some(session) = self.blueprint.as_mut() else {
             return false;
         };
-        if session.bp.with.is_empty() || session.touch.is_some() || session.tool != Tool::Pointer {
+        if session.bp.with.is_empty() || session.hide_others || session.touch.is_some() || session.tool != Tool::Pointer {
             session.moving_other = None;
             return false;
         }
@@ -4438,9 +4449,16 @@ impl App {
         } else {
             examples::Board::plain([old.bp.width, old.bp.height], old.bp.depth)
         };
-        let name = format!("{} {}", old.name, if lid { "lid" } else { "case" });
-        let mut session = examples::case(&name, &board, lid);
-        if let Some(mut photo) = old.photo.filter(|_| !lid) {
+        // One project with two objects: the bottom, and the lid lying on
+        // it upside down, its lip inside the rim.
+        let name = format!("{} case", old.name);
+        let mut session = examples::case(&name, &board, false);
+        let top = examples::case(&name, &board, true).bp;
+        session.bp.name = "Bottom".into();
+        let rim = session.bp.height;
+        let which = session.bp.add_object("Lid", top, [0.0, 0.0, rim - 3.0]);
+        session.bp.with[which].over = true;
+        if let Some(mut photo) = old.photo {
             // Where the board itself is in the picture, and from there
             // where the outside of the case comes.
             let (b, e, around) = (photo.bounds, board.beyond, examples::Board::AROUND);
@@ -4457,12 +4475,17 @@ impl App {
             photo.view = View::Top;
             photo.strokes.clear();
             session.photo = Some(photo);
+            session.photo_owner = "Bottom".into();
+        }
+        if lid {
+            session.switch_object("Lid");
+            session.undo.clear();
         }
         self.enter_blueprint(session);
         self.say(if lid {
-            "This is the lid. It is printed as it lies here, and goes on upside down."
+            "This is the lid, as it is printed. The bottom is the other object: its tab is above the drawing."
         } else {
-            "This is the bottom of the case. The photo shows where the thing will lie."
+            "This is the bottom of the case, with the lid on it in orange. The lid is the other object: its tab is above the drawing."
         });
     }
 
@@ -6743,6 +6766,14 @@ impl App {
                         }
                         if ui.button("+").on_hover_text("A new object in this project, with its own drawings. All objects are shown together, so you can see whether they fit.").clicked() {
                             add = Some(false);
+                        }
+                        if !session.bp.with.is_empty() {
+                            let mut all = !session.hide_others;
+                            if ui.toggle_value(&mut all, "all").on_hover_text("Show the other objects with the one you are drawing, or only that one").changed() {
+                                session.hide_others = !all;
+                                session.built = None;
+                                session.refit_wanted = true;
+                            }
                         }
                         if session.bp.objects.len() > 0 && ui.small_button("move").on_hover_text("Opens \"Fits with\": where every other object is, turned or upside down, and whether it runs into this one.").clicked() {
                             session.fit_open = true;

@@ -394,6 +394,8 @@ whether everything fits.
   bed; with Shift it goes up and down. "move" opens the list with exact
   places, turned, upside down, and how much one runs into the other.
 - **Name, copy**: right-click the tab of the object you are drawing.
+- **all**: shows the other objects with the one you are drawing, or
+  only that one.
 - **Take one out**: right-click its tab.
 
 Everything stays where it is when you go from one object to another.
@@ -416,6 +418,10 @@ thing first, then press:
   opening for every plug (power, HDMI, sound, network, USB, memory card),
   and a lid with slots for air and an opening over the row of pins. The
   measurements are the maker's own.
+
+Either button makes one project with two objects, **Bottom** and **Lid**
+(their tabs are above the drawing): the lid lies on the bottom, upside
+down, so you see the case closed. "Its lid" begins at the lid.
 
 The photo stays under the drawing, moved to where the thing will lie, so
 you can see whether the openings are where the plugs are. Everything is an
