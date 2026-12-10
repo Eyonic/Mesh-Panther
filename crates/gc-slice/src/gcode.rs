@@ -190,7 +190,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                 // to a corner beside it, and down there. Its first layer
                 // as any first layer: fan off, and as hot.
                 if !pulled_back && retract > 0.0 {
-                    let _ = writeln!(g, "G1 E-{:.3} F{:.0}", retract, s.retract_speed * 60.0);
+                    let _ = if s.firmware_retract { writeln!(g, "G10") } else { writeln!(g, "G1 E-{:.3} F{:.0}", retract, s.retract_speed * 60.0) };
                     pulled_back = true;
                 }
                 let b = s.objects[o];
@@ -219,7 +219,8 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
         // printer's own macro parks the nozzle and brings it back.)
         let under = layer.z - layer.height;
         for (_, change) in s.pauses.iter().filter(|(at, _)| *at > 0.0 && under < *at + 1e-6 && layer.z > *at + 1e-6 && n > 0) {
-            let _ = writeln!(g, "{}", if *change { "M600 ; another filament" } else { "PAUSE ; wait here" });
+            let own = if *change { s.change_gcode.trim() } else { s.pause_gcode.trim() };
+            let _ = writeln!(g, "{}", if !own.is_empty() { own } else if *change { "M600 ; another filament" } else { "PAUSE ; wait here" });
         }
         put(&mut g, &mut moves, &mut held);
         marks.push((g.len(), moves.len()));
@@ -269,7 +270,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                     crate::Tuned::Retraction => {
                         // (Pushed back out first by as much as it was pulled.)
                         if pulled_back {
-                            let _ = writeln!(g, "G1 E{:.3} F{:.0}", retract, s.retract_speed * 60.0);
+                            let _ = if s.firmware_retract { writeln!(g, "G11") } else { writeln!(g, "G1 E{:.3} F{:.0}", retract, s.retract_speed * 60.0) };
                             pulled_back = false;
                         }
                         retract = value.max(0.0);
@@ -508,7 +509,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                         }
                     }
                     if left > 4e-6 {
-                        let _ = writeln!(g, "G1 E-{:.5} F{:.0}", left, s.retract_speed * 60.0);
+                        let _ = if s.firmware_retract { writeln!(g, "G10") } else { writeln!(g, "G1 E-{:.5} F{:.0}", left, s.retract_speed * 60.0) };
                         moves.push(Move::still(left / s.retract_speed.max(1.0)));
                     }
                     pulled_back = true;
@@ -561,7 +562,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
             }
             if pulled_back {
                 let back = if s.retract_back_speed > 0.0 { s.retract_back_speed } else { s.retract_speed };
-                let _ = writeln!(g, "G1 E{:.3} F{:.0}", retract + s.retract_extra, back * 60.0);
+                let _ = if s.firmware_retract { writeln!(g, "G11") } else { writeln!(g, "G1 E{:.3} F{:.0}", retract + s.retract_extra, back * 60.0) };
                 moves.push(Move::still(retract / back.max(1.0)));
                 pulled_back = false;
             }
@@ -646,7 +647,14 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
             let speed = if kind == Kind::Bridge { s.bridge_speed } else { (speed * cool).max(speed.min(s.slowest.max(1.0))) };
             // (A bridge, or a wall that hangs far out: the fan harder
             // while it is laid, and back after.)
-            if n >= s.fan_from.max(1) && s.fan > 0.0 && s.fan_hang > layer_fan {
+            if kind == Kind::Iron && s.fan_iron >= 0.0 && n >= s.fan_from.max(1) {
+                // (Gone over once more: with a fan of its own.)
+                let fan = s.fan_iron.min(1.0);
+                if (fan - fan_now).abs() > 0.03 {
+                    let _ = writeln!(g, "M106 S{:.0}", fan * 255.0);
+                    fan_now = fan;
+                }
+            } else if n >= s.fan_from.max(1) && s.fan > 0.0 && s.fan_hang > layer_fan {
                 let hangs = kind == Kind::Bridge || slow.iter().filter(|k| **k >= 2).count() * 4 > slow.len().max(1);
                 let fan = if hangs { s.fan_hang.min(1.0) } else { layer_fan };
                 if (fan - fan_now).abs() > 0.03 {
@@ -984,7 +992,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
     }
     put(&mut g, &mut moves, &mut held);
     if retract > 0.0 {
-        let _ = writeln!(g, "G1 E-{:.3} F{:.0}", retract, s.retract_speed * 60.0);
+        let _ = if s.firmware_retract { writeln!(g, "G10") } else { writeln!(g, "G1 E-{:.3} F{:.0}", retract, s.retract_speed * 60.0) };
     }
     let so_far = took(&moves, s.accel);
     let seconds = so_far.last().copied().unwrap_or(0.0);

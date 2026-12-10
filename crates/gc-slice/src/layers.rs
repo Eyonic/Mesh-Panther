@@ -1373,11 +1373,19 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                 paths.push(Path { kind: Kind::Iron, points, closed: false, slow: Vec::new(), width: 0.0, lift: Vec::new(), more: Vec::new() });
             }
         }
+        if s.overhang_reverse && i % 2 == 1 && !s.vase {
+            for path in paths.iter_mut().filter(|p| p.closed && matches!(p.kind, Kind::Wall | Kind::OuterWall) && p.points.len() > 2 && p.slow.iter().any(|k| *k >= 2)) {
+                path.points[1..].reverse();
+                path.slow.reverse();
+                path.more.reverse();
+            }
+        }
         if s.walls_reversed && !s.vase {
             // (From the same place, the other way round.)
             for path in paths.iter_mut().filter(|p| p.closed && matches!(p.kind, Kind::Wall | Kind::OuterWall) && p.points.len() > 2) {
                 path.points[1..].reverse();
                 path.slow.reverse();
+                path.more.reverse();
                 if !path.lift.is_empty() {
                     path.lift[1..].reverse();
                 }

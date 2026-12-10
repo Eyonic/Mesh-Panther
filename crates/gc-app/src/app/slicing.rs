@@ -124,6 +124,11 @@ pub struct SliceSettings {
     pub infill_first: bool,
     /// Walls take up a strip beside them that is too thin for a line.
     pub even_walls: bool,
+    /// The underside in rings, the walls the other way round, and how
+    /// much plastic the top gets (percent; 0: as the printer settings say).
+    pub bottom_rings: bool,
+    pub walls_reversed: bool,
+    pub top_flow: f32,
     /// A tuning print whose walls keep their speed: not slowed down
     /// for a layer to cool.
     pub tune_fast: bool,
@@ -226,6 +231,9 @@ impl Default for SliceSettings {
             infill_first: false,
             even_walls: false,
             tune_fast: false,
+            bottom_rings: false,
+            walls_reversed: false,
+            top_flow: 0.0,
             seam_tuck: false,
             slow_layers: 0,
             tree_angle: 0.0,
@@ -443,6 +451,9 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         infill_first: false,
         even_walls: false,
         tune_fast: false,
+        bottom_rings: false,
+        walls_reversed: false,
+        top_flow: 0.0,
         seam_tuck: false,
         slow_layers: 0,
         tree_angle: 0.0,
@@ -894,7 +905,15 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         outer_first: profile_value(&ini, "external_perimeters_first") == Some("1"),
         fuzzy: if s.fuzzy { number("fuzzy_skin_thickness", 0.3).clamp(0.05, 1.0) } else { 0.0 },
         fuzzy_step: number("fuzzy_skin_point_dist", 0.8).clamp(0.2, 5.0),
-        wipe: profile_value(&ini, "wipe") == Some("1"),
+        wipe: profile_value(&ini, "wipe") == Some("1") && profile_value(&ini, "use_firmware_retraction") != Some("1"),
+        firmware_retract: profile_value(&ini, "use_firmware_retraction") == Some("1"),
+        overhang_reverse: number("overhang_reverse", 0.0) > 0.5,
+        fan_iron: match profile_value(&ini, "ironing_fan_speed").and_then(first_number) {
+            Some(percent) if percent >= 0.0 => (percent as f64 / 100.0).min(1.0),
+            _ => -1.0,
+        },
+        change_gcode: profile_value(&ini, "color_change_gcode").or_else(|| profile_value(&ini, "change_filament_gcode")).unwrap_or("").replace("\\n", "\n"),
+        pause_gcode: profile_value(&ini, "pause_print_gcode").or_else(|| profile_value(&ini, "machine_pause_gcode")).unwrap_or("").replace("\\n", "\n"),
         first_nozzle: {
             // (As much hotter or colder for the first layer as the profile
             // has it.)
@@ -930,7 +949,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         support_width: number("support_material_extrusion_width", 0.0).clamp(0.0, 1.2),
         even_walls: s.even_walls || profile_value(&ini, "wall_generator") == Some("arachne") || profile_value(&ini, "perimeter_generator") == Some("arachne"),
         overhang_walls: s.overhang_walls || number("extra_perimeters_on_overhangs", 0.0) > 0.5,
-        walls_reversed: profile_value(&ini, "wall_direction").is_some_and(|v| matches!(v.trim(), "cw" | "clockwise")),
+        walls_reversed: s.walls_reversed || profile_value(&ini, "wall_direction").is_some_and(|v| matches!(v.trim(), "cw" | "clockwise")),
         tree_angle: if s.tree_angle > 0.0 { s.tree_angle as f64 } else { number("support_tree_angle", number("tree_support_branch_angle", 0.0)) }.clamp(0.0, 60.0),
         tree_apart: if s.tree_apart > 0.0 { s.tree_apart as f64 } else { number("support_tree_branch_distance", number("tree_support_branch_distance", 0.0)) }.clamp(0.0, 20.0),
         tree_tip: number("support_tree_tip_diameter", number("tree_support_tip_diameter", 0.0)).clamp(0.0, 10.0),
@@ -951,7 +970,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         travel_accel: if s.travel_accel > 0.0 { s.travel_accel as f64 } else { number("travel_acceleration", 0.0) }.clamp(0.0, 50000.0),
         corner_outer: if s.corner_outer > 0.0 && s.corner_rest > 0.0 { s.corner_outer as f64 } else { number("outer_wall_jerk", 0.0) }.clamp(0.0, 50.0),
         corner: if s.corner_outer > 0.0 && s.corner_rest > 0.0 { s.corner_rest as f64 } else { number("default_jerk", 0.0) }.clamp(0.0, 50.0),
-        top_flow: number("top_solid_infill_flow_ratio", 0.0).clamp(0.0, 1.5),
+        top_flow: if s.top_flow > 0.0 { s.top_flow as f64 / 100.0 } else { number("top_solid_infill_flow_ratio", 0.0) }.clamp(0.0, 1.5),
         first_infill_speed: number("first_layer_infill_speed", 0.0).clamp(0.0, 300.0),
         filament: number("filament_diameter", base.filament).clamp(1.0, 3.5),
         walls: if s.walls >= 1 { (s.walls as usize).min(10) } else { number("perimeters", 3.0).clamp(1.0, 10.0) as usize },
@@ -1037,7 +1056,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         retract_least: number("retract_before_travel", 2.0).clamp(0.0, 50.0),
         seam_gap: number("seam_gap", 0.0).clamp(0.0, 1.0),
         top_rings: profile_value(&ini, "top_fill_pattern") == Some("concentric"),
-        bottom_rings: profile_value(&ini, "bottom_fill_pattern") == Some("concentric"),
+        bottom_rings: s.bottom_rings || profile_value(&ini, "bottom_fill_pattern") == Some("concentric"),
         fuzzy_holes: profile_value(&ini, "fuzzy_skin") == Some("all"),
         raft_gap: number("raft_contact_distance", 0.1).clamp(0.0, 0.5),
         brim_gap: number("brim_separation", 0.0).clamp(0.0, 2.0),
@@ -1130,7 +1149,19 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
     // The start and end G-code of the profile, filled in for this print.
     // One that cannot be read is said so, and a plain one is used.
     let (top, count) = gc_slice::top_of(&triangles, &settings);
-    let (start, end, note) = own_start_and_end(&ini, &settings, bed, top, count);
+    // (Where the print lies on the bed, for a start code that measures
+    // the bed only there.)
+    let around = {
+        let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+        for p in triangles.iter().flatten() {
+            for a in 0..2 {
+                (lo[a], hi[a]) = (lo[a].min(p[a] as f64), hi[a].max(p[a] as f64));
+            }
+        }
+        let (half, mid) = ([(hi[0] - lo[0]) / 2.0, (hi[1] - lo[1]) / 2.0], settings.centre);
+        [mid[0] - half[0], mid[1] - half[1], mid[0] + half[0], mid[1] + half[1]]
+    };
+    let (start, end, note) = own_start_and_end(&ini, &settings, bed, top, count, around);
     // (G-code of your own at every layer, when it asks nothing but the
     // number and the height of the layer.)
     let own = |key: &str| {
@@ -1696,7 +1727,7 @@ pub fn use_tuned(what: &str, value: f64) -> Result<String, String> {
 /// The start and end G-code of a profile filled in for a print, and a
 /// note when they could not be read (both are empty then: the slicer
 /// writes plain ones).
-pub fn own_start_and_end(ini: &str, s: &gc_slice::Settings, bed: Bed, top: f64, layers: usize) -> (String, String, Option<String>) {
+pub fn own_start_and_end(ini: &str, s: &gc_slice::Settings, bed: Bed, top: f64, layers: usize, around: [f64; 4]) -> (String, String, Option<String>) {
     let text = |key: &str| profile_value(ini, key).unwrap_or("").replace("\\n", "\n");
     let (start, end) = (text("start_gcode"), text("end_gcode"));
     if start.trim().is_empty() && end.trim().is_empty() {
@@ -1722,6 +1753,14 @@ pub fn own_start_and_end(ini: &str, s: &gc_slice::Settings, bed: Bed, top: f64, 
     names.numbers("print_bed_min", &[bed.min[0] as f64, bed.min[1] as f64]);
     names.numbers("print_bed_max", &[bed.max[0] as f64, bed.max[1] as f64]);
     names.numbers("print_bed_size", &[(bed.max[0] - bed.min[0]) as f64, (bed.max[1] - bed.min[1]) as f64]);
+    // (Where the print lies: for measuring the bed only under it. With a
+    // margin and kept on the bed for the names OrcaSlicer uses.)
+    names.numbers("first_layer_print_min", &around[..2]);
+    names.numbers("first_layer_print_max", &around[2..]);
+    names.numbers("first_layer_print_size", &[around[2] - around[0], around[3] - around[1]]);
+    let edge = 5.0;
+    names.numbers("adaptive_bed_mesh_min", &[(around[0] - edge).max(bed.min[0] as f64), (around[1] - edge).max(bed.min[1] as f64)]);
+    names.numbers("adaptive_bed_mesh_max", &[(around[2] + edge).min(bed.max[0] as f64), (around[3] + edge).min(bed.max[1] as f64)]);
     match (gc_slice::template::filled(&start, &names), gc_slice::template::filled(&end, &names)) {
         (Ok(start), Ok(end)) => (start, end, None),
         (Err(why), _) | (_, Err(why)) => (
@@ -1880,7 +1919,7 @@ pub fn settings_ui(
         // What is switched on, in one place: a click switches it off
         // again, without looking for it in the groups below.
         {
-            let switches: [(&mut bool, &str); 30] = [
+            let switches: [(&mut bool, &str); 32] = [
                 (&mut s.scarf, "Slanted seam"),
                 (&mut s.one_top_wall, "One wall on top"),
                 (&mut s.gentle_flow, "Slow down and speed up in steps"),
@@ -1908,6 +1947,8 @@ pub fn settings_ui(
                 (&mut s.curl_slow, "Slower over edges that curl up"),
                 (&mut s.overhang_walls, "More walls where it hangs over"),
                 (&mut s.infill_first, "Infill before the walls"),
+                (&mut s.bottom_rings, "Underside in rings"),
+                (&mut s.walls_reversed, "Walls the other way round"),
                 (&mut s.even_walls, "Wider walls instead of hair-thin lines"),
                 (&mut s.seam_tuck, "Seam tucked in"),
                 (&mut s.band, "Different between two heights"),
@@ -2064,6 +2105,18 @@ pub fn settings_ui(
             ui.checkbox(&mut s.seam_tuck, "Tuck the seam in").on_hover_text(
                 "When the wall that shows has gone round, the nozzle takes a small step inward before it leaves, so the last drop of plastic lands inside the part and not on the outside. (Wipe on loops.)",
             );
+            ui.checkbox(&mut s.bottom_rings, "Underside in rings").on_hover_text(
+                "The layer on the bed is filled with rings that follow the outline instead of straight lines: a pattern that shows on the underside of the part.",
+            );
+            ui.checkbox(&mut s.walls_reversed, "Walls the other way round").on_hover_text(
+                "The walls are laid clockwise round the part instead of against the clock. Can help when a part cooling fan blows from one side, or to move where ringing shows.",
+            );
+            ui.horizontal(|ui| {
+                ui.label("Plastic for the top");
+                ui.add(egui::DragValue::new(&mut s.top_flow).speed(0.5).range(0.0..=150.0).suffix(" %")).on_hover_text(
+                    "How much plastic the top that shows gets, against other lines. A little less (95 to 98 %) leaves no ridges on a top that comes out rough. 0: as my printer settings say.",
+                );
+            });
             ui.checkbox(&mut s.even_walls, "Wider walls instead of hair-thin lines").on_hover_text(
                 "Where the room between two walls is too thin for a good line of its own (under half a line), it gets none: the walls on both sides are laid that much wider there. Fewer tiny lines and stops, and no gaps where a hair of a line would not have stuck. Switched on by itself when your printer settings ask for Arachne walls.",
             );
@@ -2683,7 +2736,7 @@ mod tests {
         let Some(ini) = profile().and_then(|p| std::fs::read_to_string(p).ok()) else {
             return;
         };
-        let (start, end, note) = own_start_and_end(&ini, &gc_slice::Settings::default(), Bed::default(), 14.0, 70);
+        let (start, end, note) = own_start_and_end(&ini, &gc_slice::Settings::default(), Bed::default(), 14.0, 70, [90.0, 90.0, 130.0, 130.0]);
         println!("--- start\n{start}\n--- end\n{end}\n--- note {note:?}");
         assert_eq!(note, None);
         assert!(!start.contains('{') && !end.contains('{'));

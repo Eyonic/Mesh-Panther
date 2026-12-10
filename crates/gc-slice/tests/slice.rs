@@ -2588,3 +2588,61 @@ fn walls_take_up_a_strip_too_thin_for_a_line_of_its_own() {
     let base = Settings { skirt: false, ..Settings::default() };
     assert_eq!(slice(&thin, &base).unwrap().gcode, slice(&thin, &Settings { even_walls: true, ..base.clone() }).unwrap().gcode);
 }
+
+#[test]
+fn small_things_from_the_printer_settings() {
+    // Two towers with a move between them in every layer.
+    let mut part = block([0.0; 3], [10.0, 10.0, 3.0]);
+    part.extend(block([30.0, 0.0, 0.0], [40.0, 10.0, 3.0]));
+    let base = Settings { skirt: false, ..Settings::default() };
+    let plain = slice(&part, &base).unwrap().gcode;
+    // Pulling back left to the printer: G10 and G11 in pairs, and no
+    // pulling back written out.
+    let own = slice(&part, &Settings { firmware_retract: true, ..base.clone() }).unwrap().gcode;
+    let count = |text: &str, word: &str| text.lines().filter(|l| l.trim() == word).count();
+    assert!(count(&own, "G10") > 10 && (count(&own, "G10") as i64 - count(&own, "G11") as i64).abs() <= 1, "{} {}", count(&own, "G10"), count(&own, "G11"));
+    assert!(plain.lines().any(|l| l.starts_with("G1 E-")) && !own.lines().any(|l| l.starts_with("G1 E-")));
+    // A change of filament and a stop written the printer's own way.
+    let text = slice(&part, &Settings { pauses: vec![(1.0, true), (2.0, false)], change_gcode: "CHANGE_NOW".into(), pause_gcode: "HOLD_ON".into(), ..base.clone() }).unwrap().gcode;
+    assert!(text.contains("\nCHANGE_NOW\n") && text.contains("\nHOLD_ON\n") && !text.contains("M600") && !text.contains("\nPAUSE"));
+    // The fan of its own while the top is gone over once more.
+    let text = slice(&part, &Settings { iron: true, fan_iron: 0.2, ..base.clone() }).unwrap().gcode;
+    let last = text.matches(";LAYER_CHANGE").count() - 1;
+    let top = layer_of(&text, last);
+    let at = top.find(";TYPE:Ironing").unwrap();
+    assert_eq!(top[..at].lines().rev().chain(top[at..].lines().take(3)).find(|l| l.starts_with("M106")).map(|l| l.trim()), Some("M106 S51"));
+}
+
+#[test]
+fn a_wall_that_hangs_over_goes_the_other_way_every_other_layer() {
+    // A block with a wider block on top: where the wide one begins its
+    // walls hang over.
+    let mut part = block([10.0, 10.0, 0.0], [30.0, 30.0, 4.2]);
+    part.extend(block([0.0, 0.0, 4.2], [40.0, 40.0, 4.8]));
+    let round = |text: &str, layer: usize| -> f64 {
+        let (mut on, mut points, mut at) = (false, Vec::new(), [0.0f64; 2]);
+        for line in layer_of(text, layer).lines() {
+            if let Some(name) = line.strip_prefix(";TYPE:") {
+                on = name == "External perimeter";
+                if on {
+                    points.push(at);
+                }
+            } else if line.starts_with("G1 X") {
+                let value = |c: char| line.split_whitespace().find_map(|w| w.strip_prefix(c)).and_then(|v| v.parse::<f64>().ok());
+                at = [value('X').unwrap(), value('Y').unwrap()];
+                if on && line.contains(" E") {
+                    points.push(at);
+                }
+            }
+        }
+        (0..points.len()).map(|k| (points[k], points[(k + 1) % points.len()])).map(|(a, b)| a[0] * b[1] - b[0] * a[1]).sum::<f64>() / 2.0
+    };
+    let base = Settings { skirt: false, ..Settings::default() };
+    let plain = slice(&part, &base).unwrap().gcode;
+    let turned = slice(&part, &Settings { overhang_reverse: true, ..base.clone() }).unwrap().gcode;
+    // (Layer 21 is the first of the wide block: it hangs.)
+    let hanging: Vec<usize> = (19..24).filter(|l| round(&plain, *l) * round(&turned, *l) < 0.0).collect();
+    assert!(!hanging.is_empty() && hanging.iter().all(|l| l % 2 == 1), "{hanging:?}");
+    // Where nothing hangs, nothing changes.
+    assert_eq!(layer_of(&plain, 10), layer_of(&turned, 10));
+}

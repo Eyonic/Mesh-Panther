@@ -12,12 +12,12 @@ left out on purpose.
 | Pause or filament change at a height | **done** ("Stop at a height") | |
 | Supports: gap above and below, pattern where they touch, tree settings | air above ("Come off easier", or the contact distance of the profile), air below ("Air under supports on the part", or `support_material_bottom_contact_distance`) and rings where they touch ("Touch in rings", or `support_material_interface_pattern = concentric`) and of trees the lean, distance, tip and trunk thickness (`support_tree_angle`, `support_tree_branch_distance`, `support_tree_tip_diameter`, `support_tree_branch_diameter`) **done**, from the profile; lean and distance also beside "As trees" | medium |
 | Walls of changing width everywhere (Arachne) | rings of one width, and in every strip that is left over (a thin wall, or between walls where the next does not fit) one line as wide as the strip is there. A strip under half a line wide gets none: the walls on both sides are laid that much wider there ("Wider walls instead of hair-thin lines", or Arachne walls in the profile). Not: more or fewer walls than asked, each of an even width, where the part gets narrower | medium |
-| Pull-back details: speed of pushing back, extra on restart, least travel | and lifting only between two heights (`retract_lift_above`, `retract_lift_below`) **done** (from the profile); not: on layer change | |
+| Pull-back details: speed of pushing back, extra on restart, least travel | and lifting only between two heights (`retract_lift_above`, `retract_lift_below`) and pulling back left to the printer (`use_firmware_retraction`: G10/G11) **done** (from the profile); not: on layer change | |
 | Seam: gap, inner seams staggered, wipe along the loop, slanted seam only where it helps | gap (`seam_gap` in the profile) and a step inward at the end ("Tuck the seam in") **done**; the rest not | small to medium |
 | Bridges: thick bridges, density, a second bridge layer over infill, counterbore holes | round thick lines, flow, speed, acceleration, and tops over infill laid as bridges; not: density, counterbore holes | small |
-| Overhangs: slow for curled walls, extra walls, every other layer reversed | slowing in steps, slower over an edge that curls, and two walls more where a layer hangs over ("More walls where it hangs over", or `extra_perimeters_on_overhangs` in the profile) **done**; every other layer reversed not | medium |
+| Overhangs: slow for curled walls, extra walls, every other layer reversed | slowing in steps, slower over an edge that curls, and two walls more where a layer hangs over ("More walls where it hangs over", or `extra_perimeters_on_overhangs` in the profile) and every other layer of a wall that hangs over reversed (`overhang_reverse`) **done** | |
 | Ironing: pattern, flow, spacing, inset, speed | flow, spacing and speed **done** (from the profile) | |
-| G-code of your own at every layer and at a filament change; scripts afterwards; name of the file | at every layer **done** (`before_layer_gcode`, `layer_gcode` with the layer's number and height); the rest not | small |
+| G-code of your own at every layer and at a filament change; scripts afterwards; name of the file | at every layer **done** (`before_layer_gcode`, `layer_gcode` with the layer's number and height) and at a filament change or a stop (`color_change_gcode`, `pause_print_gcode`) **done**; scripts afterwards and a pattern for the file's name not | small |
 | Layer heights set by hand | automatic, or a height of its own between two levels ("Different between two heights") **done**; no curve drawn by hand | medium |
 | Modifier bodies, settings per height range, bodies that take away | paint, a few values per part, infill and walls between two heights, and modifier bodies for infill and walls ("A zone made differently…": an STL that lies where the part needs more; `zone=FILE.stl:40:5` on the command line) and bodies that take away ("take away" on a zone; `take-away=FILE.stl`) **done**, with one whole part on the bed | |
 | Flow slowing down ahead of a slower line | **done** (with "Slow down and speed up in steps"), where the next line begins where the last one stopped | |
@@ -30,11 +30,11 @@ left out on purpose.
 | Rough skin: kinds of noise, on holes, on all walls | one kind; outside, painted, or in holes too (`fuzzy_skin = all`) **done** | small |
 | Brim: inside only, gap to the part, painted ears | width, automatic ears, and the gap **done** (`brim_separation` in the profile) | small |
 | Vase: smooth spiral, flow at begin and end | plain spiral | small |
-| Fan for where supports touch and for ironing, kick-start | not there | small |
+| Fan for where supports touch and for ironing, kick-start | for ironing **done** (`ironing_fan_speed` in the profile); the rest not (kick-start is Klipper's own `kick_start_time`) | small |
 | Raft: gap and how much wider | gap **done** (`raft_contact_distance` in the profile) | small |
-| Bed mesh only under the print | not there (little gain) | small |
+| Bed mesh only under the print | **done**: the start code of the profile can use `first_layer_print_min`, `_max`, `_size` and `adaptive_bed_mesh_min`, `_max` (for `BED_MESH_CALIBRATE MESH_MIN=… MESH_MAX=…`) | |
 | Exact Z height, one extra wall every other layer, infill first, direction of the walls, timelapse | infill first ("Infill before the walls", or `infill_first`) and the direction of the walls (`wall_direction = cw`) **done**, from the profile; the rest not | small each |
-| Arcs (G2/G3), pull-back by the firmware | not there (little gain on Klipper) | small |
+| Arcs (G2/G3), pull-back by the firmware | pull-back by the firmware **done**; arcs not (little gain on Klipper) | small |
 
 ## Measured against PrusaSlicer (2026-12-10)
 

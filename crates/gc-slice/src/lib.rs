@@ -326,6 +326,20 @@ pub struct Settings {
     /// bed, and up to this one (0: all the way up).
     pub lift_above: f64,
     pub lift_below: f64,
+    /// A wall that hangs over is laid the other way round on every
+    /// other layer: the pull of the cooling plastic then evens out, and
+    /// a steep overhang curls less.
+    pub overhang_reverse: bool,
+    /// Pulling back is left to the printer (G10 and G11), which does it
+    /// as its own settings say.
+    pub firmware_retract: bool,
+    /// How hard the fan blows while the top is gone over once more
+    /// (0 to 1; under 0: as on the rest of the layer).
+    pub fan_iron: f64,
+    /// What is written for a change of filament and for a stop at a
+    /// height (empty: M600 and PAUSE).
+    pub change_gcode: String,
+    pub pause_gcode: String,
     /// The walls are laid the other way round (clockwise round the
     /// outside of the part).
     pub walls_reversed: bool,
@@ -570,6 +584,11 @@ impl Default for Settings {
             overhang_walls: false,
             even_walls: false,
             walls_reversed: false,
+            overhang_reverse: false,
+            firmware_retract: false,
+            fan_iron: -1.0,
+            change_gcode: String::new(),
+            pause_gcode: String::new(),
             lift_above: 0.0,
             lift_below: 0.0,
             tree_angle: 0.0,
