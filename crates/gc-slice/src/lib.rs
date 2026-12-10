@@ -200,6 +200,13 @@ pub struct Settings {
     /// printed and the top's lines run right up to it: a top without the
     /// rings of the inner walls in it.
     pub one_top_wall: bool,
+    /// Holes for pins in a flat face of the part, to line two pieces up
+    /// when gluing them: 1 in its top, 2 in its underside (0: none). In
+    /// the middle of every island of that face, two where it is long.
+    pub pin_holes: u8,
+    /// How wide those holes are and how deep, in mm. 2 mm takes a bit of
+    /// 1.75 mm filament as the pin.
+    pub pin_hole: [f64; 2],
     /// Round holes that stand upright are printed as holes with a few
     /// flat sides that just clear the circle (polyholes): the nozzle cuts
     /// the corners of a round hole and leaves it too small, and does not
@@ -331,6 +338,8 @@ impl Default for Settings {
             avoid_crossing: false,
             hole_grow: 0.0,
             one_top_wall: false,
+            pin_holes: 0,
+            pin_hole: [2.0, 6.0],
             polyholes: false,
             outer_first: false,
             sandwich: false,

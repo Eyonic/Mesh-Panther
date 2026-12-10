@@ -1312,3 +1312,32 @@ fn a_vault_of_infill_holds_the_roof_and_rests_on_the_layer_below() {
         }
     }
 }
+
+#[test]
+fn a_flat_face_gets_holes_for_pins_at_the_same_places_from_either_side() {
+    // A long block: a pin near each end of its middle line.
+    let part = block([0.0; 3], [60.0, 20.0, 10.0]);
+    let base = Settings { skirt: false, ..Settings::default() };
+    let holes = |settings: &Settings, layer: usize| -> Vec<[f64; 2]> {
+        let text = slice(&part, settings).unwrap().gcode;
+        // (The small rings of wall: their middles.)
+        let wall = printed(layer_of(&text, layer), "External perimeter");
+        let mut found: Vec<[f64; 2]> = Vec::new();
+        for (a, _) in wall.iter().filter(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]) < 0.6 && (a[1] - 110.0).abs() < 3.0) {
+            match found.iter_mut().find(|c| (c[0] - a[0]).abs() < 3.0) {
+                Some(_) => {}
+                None => found.push([a[0].round(), a[1].round()]),
+            }
+        }
+        found.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        found
+    };
+    let top = holes(&Settings { pin_holes: 1, ..base.clone() }, 45);
+    let under = holes(&Settings { pin_holes: 2, ..base.clone() }, 4);
+    assert_eq!(top.len(), 2, "{top:?}");
+    assert_eq!(top, under);
+    assert!(top[0][0] < 100.0 && top[1][0] > 120.0 && (top[0][1] - 110.0).abs() <= 2.0, "{top:?}");
+    // 6 mm deep and no deeper; none without asking.
+    assert!(holes(&Settings { pin_holes: 1, ..base.clone() }, 10).is_empty());
+    assert!(holes(&base, 45).is_empty());
+}

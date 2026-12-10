@@ -371,6 +371,56 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
     // Lines lie a little closer than they are wide, so their round sides
     // press into each other and leave no gaps.
     let room_of = |h: f64| w - h * (1.0 - std::f64::consts::FRAC_PI_4);
+    // Holes for pins, straight into the top or the underside.
+    if s.pin_holes > 0 && outlines.len() > 4 {
+        let face = if s.pin_holes == 1 { outlines.len() - 1 } else { 0 };
+        let (wide, deep) = (s.pin_hole[0].clamp(0.5, 20.0), s.pin_hole[1].clamp(0.5, 100.0));
+        let mut holes = Shapes::new();
+        for shape in &outlines[face] {
+            let island = vec![shape.clone()];
+            // (The middle: what is left when it is shaved away from all sides.)
+            let (mut lo, mut hi) = (0.0f64, 200.0f64);
+            for _ in 0..14 {
+                let mid = (lo + hi) / 2.0;
+                if grown(&island, -mid).is_empty() {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            if lo < wide / 2.0 + 2.0 {
+                continue;
+            }
+            for spot in grown(&island, -(lo - 0.3)).iter().filter_map(|s| s.first()).take(3) {
+                // (A long middle gets a pin near each end, so the pieces
+                // cannot turn; a small one a single pin.)
+                let (mut a, mut b, mut far) = (spot[0], spot[0], 0.0);
+                for p in spot {
+                    for q in spot {
+                        if dist(*p, *q) > far {
+                            (a, b, far) = (*p, *q, dist(*p, *q));
+                        }
+                    }
+                }
+                let at: Vec<P> = if far > wide * 3.0 {
+                    vec![[a[0] + (b[0] - a[0]) * 0.15, a[1] + (b[1] - a[1]) * 0.15], [a[0] + (b[0] - a[0]) * 0.85, a[1] + (b[1] - a[1]) * 0.85]]
+                } else {
+                    vec![[(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]]
+                };
+                for c in at {
+                    holes.push(vec![(0..24).map(|k| (k as f64 * std::f64::consts::TAU / 24.0).sin_cos()).map(|(sin, cos)| [c[0] + wide / 2.0 * cos, c[1] + wide / 2.0 * sin]).collect()]);
+                }
+            }
+        }
+        if !holes.is_empty() {
+            let level = heights[face].0;
+            for i in 0..outlines.len() {
+                if (heights[i].0 - level).abs() <= deep {
+                    outlines[i] = without(&outlines[i], &holes);
+                }
+            }
+        }
+    }
     // The room inside the walls, with the infill a quarter line into them.
     let mut inner: Vec<Shapes> = outlines
         .iter()

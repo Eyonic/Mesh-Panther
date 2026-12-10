@@ -649,7 +649,9 @@ What it does:
 - the seam at the back, the front, the left or the right of the part,
   at the nearest corner, or scattered;
 - "Cut at height": only the piece under or over a level cut is printed,
-  for a part too tall for the printer;
+  for a part too tall for the printer; with "Holes for pins" both
+  pieces get holes at the same places in the cut, for bits of filament
+  that line them up;
 - infill "Only what holds the top up": a vault leaning in to the walls
   under every top, hollow below it (lightning infill);
 - "One wall on top": no rings of inner walls in the top that shows;
@@ -722,7 +724,7 @@ What it does not do yet: more than one material. It has not
 been proven on a real print yet, so PrusaSlicer stays the standard.
 
 From a terminal, with your printer profile: `gcode-cad --slice part.stl
-part.gcode [20%] [supports|trees] [raft] [best-side] [smooth] [fine] [lines|squares|triangles|gyroid|cubes|honeycomb|rings] [vase] [ears] [polyholes] [one-top-wall] [seam-back|seam-front|seam-left|seam-right|seam-nearest|seam-scattered] [sandwich] [inside-travel] [light-inside|adaptive|roof-only] [slanted-seam] [rough] [three-ways|four-ways] [x3] [holes+0.1] [size150] [turn90] [mirror] [below20|above20] [on-front|on-back|on-left|on-right|upside-down]`.
+part.gcode [20%] [supports|trees] [raft] [best-side] [smooth] [fine] [lines|squares|triangles|gyroid|cubes|honeycomb|rings] [vase] [ears] [polyholes] [one-top-wall] [seam-back|seam-front|seam-left|seam-right|seam-nearest|seam-scattered] [sandwich] [inside-travel] [light-inside|adaptive|roof-only] [slanted-seam] [rough] [three-ways|four-ways] [x3] [holes+0.1] [size150] [turn90] [mirror] [below20|above20] [pins] [on-front|on-back|on-left|on-right|upside-down]`.
 
 Two tools to judge what it makes, both in `crates/gc-slice/examples`:
 

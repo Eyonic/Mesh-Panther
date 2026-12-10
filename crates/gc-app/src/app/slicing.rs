@@ -60,6 +60,8 @@ pub struct SliceSettings {
     pub cut_at: f32,
     /// The piece above the cut is the one printed, not the one below.
     pub cut_upper: bool,
+    /// Holes for pins in the cut face, to line the pieces up.
+    pub cut_pins: bool,
     /// The ways the fill of its own slicer runs, layer after layer: 0 two
     /// ways across each other, 1 three ways (0, 60, 120 degrees), 2 four
     /// ways (0, 45, 90, 135 degrees).
@@ -110,6 +112,7 @@ impl Default for SliceSettings {
             mirror: false,
             cut_at: 0.0,
             cut_upper: false,
+            cut_pins: false,
             fill_ways: 0,
             seam: 0,
             one_top_wall: false,
@@ -280,6 +283,7 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         mirror: false,
         cut_at: 0.0,
         cut_upper: false,
+        cut_pins: false,
         fill_ways: 0,
         seam: 0,
         one_top_wall: matches!(profile_value(ini, "top_one_perimeter_type"), Some("top") | Some("topmost")),
@@ -548,6 +552,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
             _ => None,
         },
         one_top_wall: s.one_top_wall,
+        pin_holes: if s.cut_pins && s.cut_at > 0.0 { if s.cut_upper { 2 } else { 1 } } else { 0 },
         xy_grow: number("xy_size_compensation", 0.0).clamp(-1.0, 1.0),
         fill_angle: number("fill_angle", 45.0),
         fill_angles: match s.fill_ways {
@@ -680,6 +685,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "slanted-seam" => s.scarf = true,
             "rough" => s.fuzzy = true,
             "mirror" => s.mirror = true,
+            "pins" => s.cut_pins = true,
             cut if cut.strip_prefix("below").is_some_and(|n| n.parse::<f32>().is_ok_and(|n| n > 0.0)) => (s.cut_at, s.cut_upper) = (cut[5..].parse().unwrap_or(0.0), false),
             cut if cut.strip_prefix("above").is_some_and(|n| n.parse::<f32>().is_ok_and(|n| n > 0.0)) => (s.cut_at, s.cut_upper) = (cut[5..].parse().unwrap_or(0.0), true),
             "three-ways" => s.fill_ways = 1,
@@ -697,7 +703,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             }
             other => match other.strip_suffix('%').and_then(|n| n.parse::<f32>().ok()) {
                 Some(infill) => s.infill = infill.clamp(0.0, 100.0),
-                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, vase, ears, polyholes, one-top-wall, seam-back, seam-front, seam-left, seam-right, seam-nearest, seam-scattered, sandwich, inside-travel, light-inside, roof-only, adaptive, slanted-seam, rough, three-ways, four-ways, mirror, on-front, on-back, on-left, on-right, upside-down, size150 (percent), turn90 (degrees), below20 or above20 (only the piece under or over that height in mm), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
+                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, vase, ears, polyholes, one-top-wall, seam-back, seam-front, seam-left, seam-right, seam-nearest, seam-scattered, sandwich, inside-travel, light-inside, roof-only, adaptive, slanted-seam, rough, three-ways, four-ways, mirror, on-front, on-back, on-left, on-right, upside-down, size150 (percent), turn90 (degrees), below20 or above20 (only the piece under or over that height in mm), pins (holes for pins in the cut), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
             },
         }
     }
@@ -1154,6 +1160,9 @@ pub fn settings_ui(
                         ui.selectable_value(&mut s.cut_upper, false, "The piece below");
                         ui.selectable_value(&mut s.cut_upper, true, "The piece above");
                     });
+                    ui.checkbox(&mut s.cut_pins, "Holes for pins").on_hover_text(
+                        "Holes 2 mm wide and 6 mm deep in the cut face, at the same places in both pieces. Push a bit of 1.75 mm filament in as a pin and the pieces line up when you glue them.",
+                    );
                 }
             });
             ui.horizontal(|ui| {
