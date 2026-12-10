@@ -714,7 +714,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             let biggest = outlines[i].iter().max_by(|a, b| area(&vec![(*a).clone()]).total_cmp(&area(&vec![(*b).clone()])));
             let wall = biggest.and_then(|shape| grown_sharp(&grown(&vec![vec![shape[0].clone()]], -w * 0.95), w * 0.45).into_iter().next()).and_then(|shape| shape.into_iter().next());
             if let Some(points) = wall.filter(|c| c.len() >= 3) {
-                paths.push(Path { kind: Kind::OuterWall, points, closed: true, slow: Vec::new(), width: 0.0, lift: Vec::new() });
+                paths.push(Path { kind: Kind::OuterWall, points, closed: true, slow: Vec::new(), width: 0.0, lift: Vec::new(), more: Vec::new() });
             }
             layers.push(Layer { z: heights[i].0, height: heights[i].1, paths, spiral: true, inside: Shapes::new(), rooms: Shapes::new(), seams: Vec::new() });
             continue;
@@ -755,7 +755,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                     break;
                 }
                 for ring in left.iter().flatten().filter(|c| c.len() > 2) {
-                    paths.push(Path { kind: Kind::Skirt, points: ring.clone(), closed: true, slow: Vec::new(), width: 0.0, lift: Vec::new() });
+                    paths.push(Path { kind: Kind::Skirt, points: ring.clone(), closed: true, slow: Vec::new(), width: 0.0, lift: Vec::new(), more: Vec::new() });
                 }
                 left = grown(&left, -sp);
             }
@@ -765,7 +765,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             for k in (1..=(s.brim / sp).round() as usize).rev() {
                 for shape in grown(&outlines[0], w / 2.0 + k as f64 * sp + s.brim_gap.clamp(0.0, 2.0)) {
                     if let Some(outside) = shape.first() {
-                        paths.push(Path { kind: Kind::Skirt, points: outside.clone(), closed: true, slow: Vec::new(), width: 0.0, lift: Vec::new() });
+                        paths.push(Path { kind: Kind::Skirt, points: outside.clone(), closed: true, slow: Vec::new(), width: 0.0, lift: Vec::new(), more: Vec::new() });
                     }
                 }
             }
@@ -774,7 +774,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
         // close for the part to lie on; in between, lines far apart. On
         // the bed it is close too, to stick.
         for ring in grown(&stems[i], -w / 2.0).into_iter().flatten().filter(|c| c.len() > 2) {
-            paths.push(Path { kind: Kind::Support, points: ring, closed: true, slow: Vec::new(), width: 0.0, lift: Vec::new() });
+            paths.push(Path { kind: Kind::Support, points: ring, closed: true, slow: Vec::new(), width: 0.0, lift: Vec::new(), more: Vec::new() });
         }
         if !supports[i].is_empty() {
             let k = s.support_roof_layers;
@@ -789,7 +789,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             let close = if i == 0 && s.raft_layers == 0 { Shapes::new() } else { opened(&close, w * 0.5) };
             let far = if i == 0 && s.raft_layers == 0 { sp / 0.9 } else { w + s.support_spacing.max(0.2) };
             for points in fill::lines(&without(&supports[i], &close), far, 0.0) {
-                paths.push(Path { kind: Kind::Support, points, closed: false, slow: Vec::new(), width: 0.0, lift: Vec::new() });
+                paths.push(Path { kind: Kind::Support, points, closed: false, slow: Vec::new(), width: 0.0, lift: Vec::new(), more: Vec::new() });
             }
             if s.support_roof_rings {
                 let room = sp + s.support_roof_spacing.max(0.0);
@@ -799,13 +799,13 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                         break;
                     }
                     for ring in left.iter().flatten().filter(|c| c.len() > 2) {
-                        paths.push(Path { kind: Kind::Support, points: ring.clone(), closed: true, slow: Vec::new(), width: 0.0, lift: Vec::new() });
+                        paths.push(Path { kind: Kind::Support, points: ring.clone(), closed: true, slow: Vec::new(), width: 0.0, lift: Vec::new(), more: Vec::new() });
                     }
                     left = grown(&left, -room);
                 }
             } else {
                 for points in fill::lines(&close, sp + s.support_roof_spacing.max(0.0), std::f64::consts::FRAC_PI_2) {
-                    paths.push(Path { kind: Kind::Support, points, closed: false, slow: Vec::new(), width: 0.0, lift: Vec::new() });
+                    paths.push(Path { kind: Kind::Support, points, closed: false, slow: Vec::new(), width: 0.0, lift: Vec::new(), more: Vec::new() });
                 }
             }
         }
@@ -851,7 +851,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                         .collect();
                     for points in fill::clipped(rings, &there) {
                         if points.windows(2).map(|l| dist(l[0], l[1])).sum::<f64>() > w * 2.0 {
-                            mine.push(Path { kind: Kind::Wall, points, closed: false, slow: Vec::new(), width: 0.0, lift: Vec::new() });
+                            mine.push(Path { kind: Kind::Wall, points, closed: false, slow: Vec::new(), width: 0.0, lift: Vec::new(), more: Vec::new() });
                         }
                     }
                 }
@@ -928,12 +928,12 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                             let left: f64 = kept.iter().flat_map(|run| run.windows(2)).map(|l| dist(l[0], l[1])).sum();
                             if left < long - 0.05 {
                                 for points in kept.into_iter().filter(|run| run.windows(2).map(|l| dist(l[0], l[1])).sum::<f64>() > w) {
-                                    mine.push(Path { kind, points, closed: false, slow: Vec::new(), width: 0.0, lift: Vec::new() });
+                                    mine.push(Path { kind, points, closed: false, slow: Vec::new(), width: 0.0, lift: Vec::new(), more: Vec::new() });
                                 }
                                 continue;
                             }
                         }
-                        mine.push(Path { kind, points: contour, closed: true, slow, width: if own != w { own } else { 0.0 }, lift: Vec::new() });
+                        mine.push(Path { kind, points: contour, closed: true, slow, width: if own != w { own } else { 0.0 }, lift: Vec::new(), more: Vec::new() });
                     }
                 }
             }
@@ -946,10 +946,15 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                 let walled = grown(&grown(&island, -(w * 0.95 + k as f64 * sp)), w * 0.95 + 0.02);
                 let thin = opened(&without(&room, &walled), 0.08);
                 for (points, closed, width) in crate::thin::spines(&thin).unwrap_or_else(|| middles(&thin)) {
+                    // (Too thin for a good line, with a wall on both
+                    // sides: those take it up, half each.)
+                    if s.even_walls && k > 0 && (0.03..w * 0.55).contains(&width) && points.len() >= 2 && widened(&mut mine, &points, closed, width, w) {
+                        continue;
+                    }
                     if width < 0.15 {
                         continue;
                     }
-                    mine.push(Path { kind: Kind::Thin, points, closed, slow: Vec::new(), width: width.clamp(0.2, w * 1.7), lift: Vec::new() });
+                    mine.push(Path { kind: Kind::Thin, points, closed, slow: Vec::new(), width: width.clamp(0.2, w * 1.7), lift: Vec::new(), more: Vec::new() });
                 }
             }
             by_island.push((island, mine));
@@ -1026,7 +1031,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                     (0..12).map(|k| (k as f64 * 15.0).to_radians()).max_by(|a, b| resting(*a).total_cmp(&resting(*b))).unwrap_or(0.0)
                 };
                 for points in fill::lines(&bridge, s.nozzle_hole + 0.05, across) {
-                    fills.push(Path { kind: Kind::Bridge, points, closed: false, slow: Vec::new(), width: 0.0, lift: Vec::new() });
+                    fills.push(Path { kind: Kind::Bridge, points, closed: false, slow: Vec::new(), width: 0.0, lift: Vec::new(), more: Vec::new() });
                 }
             }
         }
@@ -1071,7 +1076,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                     for points in fill::clipped(rings, &near) {
                         let long: f64 = points.windows(2).map(|p| dist(p[0], p[1])).sum();
                         if long > sp * 2.0 {
-                            fills.push(Path { kind: Kind::Solid, points, closed: false, slow: Vec::new(), width: 0.0, lift: Vec::new() });
+                            fills.push(Path { kind: Kind::Solid, points, closed: false, slow: Vec::new(), width: 0.0, lift: Vec::new(), more: Vec::new() });
                         }
                     }
                 }
@@ -1090,16 +1095,16 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                 // no strip: one small ring in it.)
                 let blob = if wide.is_empty() && area(&left) < sp * sp * 9.0 { grown(&left, -sp * 0.45) } else { Shapes::new() };
                 for contour in blob.iter().flatten().filter(|c| c.len() > 2) {
-                    fills.push(Path { kind: Kind::Solid, points: contour.clone(), closed: true, slow: Vec::new(), width: 0.0, lift: Vec::new() });
+                    fills.push(Path { kind: Kind::Solid, points: contour.clone(), closed: true, slow: Vec::new(), width: 0.0, lift: Vec::new(), more: Vec::new() });
                 }
                 let strips = if blob.is_empty() { opened(&without(&left, &wide), 0.08) } else { Shapes::new() };
                 for (points, closed, width) in middles(&strips) {
                     if width >= 0.15 {
-                        fills.push(Path { kind: Kind::Thin, points, closed, slow: Vec::new(), width: width.clamp(0.2, w * 1.7), lift: Vec::new() });
+                        fills.push(Path { kind: Kind::Thin, points, closed, slow: Vec::new(), width: width.clamp(0.2, w * 1.7), lift: Vec::new(), more: Vec::new() });
                     }
                 }
                 for contour in grown(&wide, -sp / 2.0).into_iter().flatten().filter(|c| c.len() > 2) {
-                    fills.push(Path { kind: Kind::Solid, points: contour, closed: true, slow: Vec::new(), width: 0.0, lift: Vec::new() });
+                    fills.push(Path { kind: Kind::Solid, points: contour, closed: true, slow: Vec::new(), width: 0.0, lift: Vec::new(), more: Vec::new() });
                 }
                 left = grown(&wide, -sp);
             }
@@ -1112,7 +1117,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             i == 0 || outlines.get(i + 1).is_none_or(|above| area(&without(&patch, above)) > area(&patch) * 0.3)
         });
         for points in fill::lines(&hidden, sp, angle) {
-            fills.push(Path { kind: Kind::Solid, points, closed: false, slow: Vec::new(), width: 0.0, lift: Vec::new() });
+            fills.push(Path { kind: Kind::Solid, points, closed: false, slow: Vec::new(), width: 0.0, lift: Vec::new(), more: Vec::new() });
         }
         // (A top may be laid in narrower lines, closer together.)
         let top_wide = if i > 0 && s.top_width > 0.0 { s.top_width.clamp(w * 0.6, w * 1.5) } else { w };
@@ -1178,7 +1183,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             fill::monotonic(&shows, sp + top_wide - w, angle)
         };
         for points in top_lines {
-            tops.push(Path { kind: Kind::Top, points, closed: false, slow: Vec::new(), width: if top_wide != w { top_wide } else { 0.0 }, lift: Vec::new() });
+            tops.push(Path { kind: Kind::Top, points, closed: false, slow: Vec::new(), width: if top_wide != w { top_wide } else { 0.0 }, lift: Vec::new(), more: Vec::new() });
         }
         // Spots with infill of their own: each its patch of the open
         // inside, the later ones over the earlier.
@@ -1317,12 +1322,12 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             let thick = if doubled { 2.0 * w - heights[i].1 * (1.0 - std::f64::consts::FRAC_PI_4) } else { 0.0 };
             let thick = if thick == 0.0 && infill_wide != w { infill_wide } else { thick };
             for points in runs {
-                fills.push(Path { kind: Kind::Infill, points, closed: false, slow: Vec::new(), width: thick, lift: Vec::new() });
+                fills.push(Path { kind: Kind::Infill, points, closed: false, slow: Vec::new(), width: thick, lift: Vec::new(), more: Vec::new() });
             }
             for (there, percent, shape) in &painted {
                 if *percent > 0.5 {
                     for points in pattern(there, sp / (percent / 100.0).min(1.0), *shape) {
-                        fills.push(Path { kind: Kind::Infill, points, closed: false, slow: Vec::new(), width: 0.0, lift: Vec::new() });
+                        fills.push(Path { kind: Kind::Infill, points, closed: false, slow: Vec::new(), width: 0.0, lift: Vec::new(), more: Vec::new() });
                     }
                 }
             }
@@ -1332,7 +1337,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                 let rims: Vec<Vec<P>> = grown(&hollow[i], w * 0.5).into_iter().flatten().filter(|c| c.len() > 2).map(|c| c.iter().copied().chain([c[0]]).collect()).collect();
                 for points in fill::clipped(rims, &grown(&open, -w * 0.25)) {
                     if points.windows(2).map(|l| dist(l[0], l[1])).sum::<f64>() > w * 2.0 {
-                        fills.push(Path { kind: Kind::Infill, points, closed: false, slow: Vec::new(), width: 0.0, lift: Vec::new() });
+                        fills.push(Path { kind: Kind::Infill, points, closed: false, slow: Vec::new(), width: 0.0, lift: Vec::new(), more: Vec::new() });
                     }
                 }
             }
@@ -1365,7 +1370,7 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                 None => inner[i].clone(),
             };
             for points in fill::lines(&top, s.iron_spacing.clamp(0.05, 0.5), angle + std::f64::consts::FRAC_PI_2) {
-                paths.push(Path { kind: Kind::Iron, points, closed: false, slow: Vec::new(), width: 0.0, lift: Vec::new() });
+                paths.push(Path { kind: Kind::Iron, points, closed: false, slow: Vec::new(), width: 0.0, lift: Vec::new(), more: Vec::new() });
             }
         }
         if s.walls_reversed && !s.vase {
@@ -1431,14 +1436,14 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
             }
             for shape in grown(&here, -w / 2.0) {
                 for ring in shape {
-                    paths.push(Path { kind: Kind::Support, points: ring, closed: true, slow: Vec::new(), width: 0.0, lift: Vec::new() });
+                    paths.push(Path { kind: Kind::Support, points: ring, closed: true, slow: Vec::new(), width: 0.0, lift: Vec::new(), more: Vec::new() });
                 }
             }
             let top = k + 1 == s.raft_layers;
             let pitch = if k == 0 { sp / 0.9 } else if top { sp + 0.2 } else { w + 1.5 };
             let angle = if k % 2 == 0 { 0.0 } else { std::f64::consts::FRAC_PI_2 };
             for points in fill::lines(&grown(&here, -(w / 2.0 + sp * 0.75)), pitch, angle) {
-                paths.push(Path { kind: Kind::Support, points, closed: false, slow: Vec::new(), width: 0.0, lift: Vec::new() });
+                paths.push(Path { kind: Kind::Support, points, closed: false, slow: Vec::new(), width: 0.0, lift: Vec::new(), more: Vec::new() });
             }
             raft.push(Layer { z, height: h, paths, spiral: false, inside: Shapes::new(), rooms: Shapes::new(), seams: Vec::new() });
         }
@@ -1506,7 +1511,7 @@ fn skirt(around: &Shapes, away: f64, s: &Settings, first_layer: bool) -> Vec<Pat
     for k in (0..loops).rev() {
         for shape in grown(around, away + k as f64 * sp) {
             if let Some(outside) = shape.first() {
-                paths.push(Path { kind: Kind::Skirt, points: outside.clone(), closed: true, slow: Vec::new(), width: 0.0, lift: Vec::new() });
+                paths.push(Path { kind: Kind::Skirt, points: outside.clone(), closed: true, slow: Vec::new(), width: 0.0, lift: Vec::new(), more: Vec::new() });
             }
         }
     }
@@ -1678,4 +1683,79 @@ mod tests {
             }
         }
     }
+}
+
+/// The walls beside a thin strip (its spine and how wide it is) made
+/// wider by half the strip each, where they run along it. Only if walls
+/// run along it on both sides for most of its length; otherwise nothing
+/// is changed and `false` comes back.
+fn widened(paths: &mut [Path], spine: &[P], closed: bool, strip: f64, w: f64) -> bool {
+    let mut spine: Vec<P> = spine.to_vec();
+    if closed {
+        spine.push(spine[0]);
+    }
+    let long: f64 = spine.windows(2).map(|l| dist(l[0], l[1])).sum();
+    if long < 0.2 {
+        return false;
+    }
+    let to_spine = |p: P| -> f64 {
+        spine
+            .windows(2)
+            .map(|l| {
+                let (dx, dy) = (l[1][0] - l[0][0], l[1][1] - l[0][1]);
+                let t = (((p[0] - l[0][0]) * dx + (p[1] - l[0][1]) * dy) / (dx * dx + dy * dy).max(1e-12)).clamp(0.0, 1.0);
+                (p[0] - l[0][0] - t * dx).hypot(p[1] - l[0][1] - t * dy)
+            })
+            .fold(f64::MAX, f64::min)
+    };
+    // (The middle of a wall beside it lies half the strip and half a
+    // line from the spine.)
+    let reach = strip / 2.0 + w * 0.5 + 0.2;
+    let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+    for p in &spine {
+        for a in 0..2 {
+            (lo[a], hi[a]) = (lo[a].min(p[a] - reach - 1.0), hi[a].max(p[a] + reach + 1.0));
+        }
+    }
+    let near_box = |p: P| p[0] >= lo[0] && p[0] <= hi[0] && p[1] >= lo[1] && p[1] <= hi[1];
+    // First cut the walls that pass by into short pieces, then mark
+    // those of the pieces that run along the strip.
+    let mut found: Vec<(usize, usize, f64)> = Vec::new();
+    for (index, path) in paths.iter_mut().enumerate() {
+        if !matches!(path.kind, Kind::Wall | Kind::OuterWall) || path.points.len() < 2 || !path.lift.is_empty() || !path.points.iter().any(|p| near_box(*p)) {
+            continue;
+        }
+        let count = path.points.len();
+        let ends = if path.closed { count } else { count - 1 };
+        let (mut points, mut slow, mut more) = (Vec::new(), Vec::new(), Vec::new());
+        for k in 0..ends {
+            let (a, b) = (path.points[k], path.points[(k + 1) % count]);
+            let steps = if near_box(a) || near_box(b) { (dist(a, b) / 1.0).ceil().max(1.0) as usize } else { 1 };
+            for c in 0..steps {
+                points.push([a[0] + (b[0] - a[0]) * c as f64 / steps as f64, a[1] + (b[1] - a[1]) * c as f64 / steps as f64]);
+                slow.push(path.slow.get(k).copied().unwrap_or(0));
+                more.push(path.more.get(k).copied().unwrap_or(0.0));
+            }
+        }
+        if !path.closed {
+            points.push(path.points[count - 1]);
+        }
+        let pieces = if path.closed { points.len() } else { points.len() - 1 };
+        for k in 0..pieces {
+            let (a, b) = (points[k], points[(k + 1) % points.len()]);
+            if to_spine([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]) < reach {
+                found.push((index, k, dist(a, b)));
+            }
+        }
+        path.points = points;
+        path.slow = if slow.iter().all(|k| *k == 0) { Vec::new() } else { slow };
+        path.more = more;
+    }
+    if found.iter().map(|f| f.2).sum::<f64>() < long * 1.5 {
+        return false;
+    }
+    for (index, k, _) in found {
+        paths[index].more[k] += strip / 2.0;
+    }
+    true
 }

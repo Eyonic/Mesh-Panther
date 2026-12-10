@@ -428,6 +428,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
             let kind = path.kind;
             let mut points: Vec<P> = path.points.clone();
             let mut slow = path.slow.clone();
+            let mut more = path.more.clone();
             let mut lift = path.lift.clone();
             if path.closed {
                 if lift.len() == points.len() {
@@ -439,9 +440,13 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                 if !slow.is_empty() {
                     slow.rotate_left(begin);
                 }
+                if !more.is_empty() {
+                    more.rotate_left(begin);
+                }
             } else if begin != 0 {
                 points.reverse();
                 slow.reverse();
+                more.reverse();
                 lift.reverse();
             }
             if points.len() < 2 {
@@ -736,7 +741,7 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
             // over that stretch again, thinning out, so the two ends lie
             // over each other as two wedges.
             let round: f64 = points.windows(2).map(|w| away(w[0], w[1])).sum();
-            if s.scarf && n > 0 && kind == Kind::OuterWall && path.closed && round > 12.0 && slow.iter().all(|&k| k == 0) {
+            if s.scarf && n > 0 && kind == Kind::OuterWall && path.closed && round > 12.0 && slow.iter().all(|&k| k == 0) && more.iter().all(|&m| m == 0.0) {
                 flow_before = None;
                 const LOW: f64 = 0.2;
                 let ramp = 12.0f64.min(round / 3.0);
@@ -829,6 +834,14 @@ pub fn write(layers: &[Layer], s: &Settings) -> Sliced {
                 // the hop from one long line to the next.)
                 let link = k > 0 && k + 1 < lengths.len() && long < s.width * 1.6 && lengths[k - 1] > long * 2.0 && lengths[k + 1] > long * 2.0;
                 let per_mm = if !lengths.is_empty() && long < 10.0 && !link { per_mm * short_line(long) } else { per_mm };
+                // (Wider here: it takes up a thin strip beside it.)
+                let per_mm = match more.get(k) {
+                    Some(extra) if *extra > 0.0 && per_mm > 0.0 => {
+                        let wide = if path.width > 0.0 { path.width } else { s.width };
+                        per_mm * (1.0 + extra * h / ((wide - h).max(0.0) * h + std::f64::consts::PI * (h / 2.0).powi(2)))
+                    }
+                    _ => per_mm,
+                };
                 // (A line that hangs out over the layer below: slower the
                 // further it hangs, down to well under the speed of a bridge
                 // where it lies in the air altogether.)

@@ -2549,3 +2549,42 @@ fn a_solid_of_its_own_can_be_taken_out_of_the_part() {
     };
     assert_eq!(inside(&text), 0);
 }
+
+#[test]
+fn walls_take_up_a_strip_too_thin_for_a_line_of_its_own() {
+    // A bar a little wider than four lines: between the walls on both
+    // sides a hair of room is left.
+    let plastic = |text: &str, layer: usize, kind: &str| -> f64 {
+        let (mut on, mut sum) = (false, 0.0);
+        for line in layer_of(text, layer).lines() {
+            if let Some(name) = line.strip_prefix(";TYPE:") {
+                on = name == kind;
+            } else if on && line.starts_with("G1 X") {
+                sum += line.split_whitespace().find_map(|w| w.strip_prefix('E')).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+            }
+        }
+        sum
+    };
+    let mut seen = 0;
+    for wide in (20..70).map(|k| k as f64 * 0.05) {
+        let part = block([0.0; 3], [wide as f32, 30.0, 2.0]);
+        let base = Settings { skirt: false, walls: 2, ..Settings::default() };
+        let plain = slice(&part, &base).unwrap().gcode;
+        let even = slice(&part, &Settings { even_walls: true, ..base.clone() }).unwrap().gcode;
+        let hair = plastic(&plain, 5, "Gap fill");
+        if hair == 0.0 || plastic(&even, 5, "Gap fill") >= hair {
+            continue;
+        }
+        seen += 1;
+        // No line of its own any more; the walls carry what it carried.
+        assert_eq!(plastic(&even, 5, "Gap fill"), 0.0, "{wide}");
+        let walls = |text: &str| plastic(text, 5, "Perimeter") + plastic(text, 5, "External perimeter");
+        let (was, now) = (walls(&plain) + hair, walls(&even));
+        assert!(walls(&even) > walls(&plain) && (now / was - 1.0).abs() < 0.08, "{wide}: {was} {now}");
+    }
+    assert!(seen >= 1);
+    // A wall with no walls beside it keeps its one line.
+    let thin = block([0.0; 3], [0.5, 30.0, 2.0]);
+    let base = Settings { skirt: false, ..Settings::default() };
+    assert_eq!(slice(&thin, &base).unwrap().gcode, slice(&thin, &Settings { even_walls: true, ..base.clone() }).unwrap().gcode);
+}

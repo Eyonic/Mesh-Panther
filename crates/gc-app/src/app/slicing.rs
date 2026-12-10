@@ -118,6 +118,8 @@ pub struct SliceSettings {
     pub overhang_walls: bool,
     /// The sparse infill of a layer before its walls.
     pub infill_first: bool,
+    /// Walls take up a strip beside them that is too thin for a line.
+    pub even_walls: bool,
     /// Its own slicer steps inward when the outer wall has gone round.
     pub seam_tuck: bool,
     /// Its own slicer climbs to full speed over this many layers.
@@ -203,6 +205,7 @@ impl Default for SliceSettings {
             curl_slow: false,
             overhang_walls: false,
             infill_first: false,
+            even_walls: false,
             seam_tuck: false,
             slow_layers: 0,
             band: false,
@@ -411,6 +414,7 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         curl_slow: false,
         overhang_walls: false,
         infill_first: false,
+        even_walls: false,
         seam_tuck: false,
         slow_layers: 0,
         band: false,
@@ -891,6 +895,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         top_width: number("top_infill_extrusion_width", 0.0).clamp(0.0, 1.2),
         infill_width: number("infill_extrusion_width", 0.0).clamp(0.0, 1.2),
         support_width: number("support_material_extrusion_width", 0.0).clamp(0.0, 1.2),
+        even_walls: s.even_walls || profile_value(&ini, "wall_generator") == Some("arachne") || profile_value(&ini, "perimeter_generator") == Some("arachne"),
         overhang_walls: s.overhang_walls || number("extra_perimeters_on_overhangs", 0.0) > 0.5,
         walls_reversed: profile_value(&ini, "wall_direction").is_some_and(|v| matches!(v.trim(), "cw" | "clockwise")),
         tree_angle: number("support_tree_angle", number("tree_support_branch_angle", 0.0)).clamp(0.0, 60.0),
@@ -1155,6 +1160,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "mind-curl" => s.curl_slow = true,
             "overhang-walls" => s.overhang_walls = true,
             "infill-first" => s.infill_first = true,
+            "even-walls" => s.even_walls = true,
             "tuck-seam" => s.seam_tuck = true,
             _ if word.starts_with("band@") => {
                 // band@FROM-TO:INFILL[:WALLS[:LAYER]], like band@4-8:80:4:0.1
@@ -1802,7 +1808,7 @@ pub fn settings_ui(
         // What is switched on, in one place: a click switches it off
         // again, without looking for it in the groups below.
         {
-            let switches: [(&mut bool, &str); 27] = [
+            let switches: [(&mut bool, &str); 28] = [
                 (&mut s.scarf, "Slanted seam"),
                 (&mut s.one_top_wall, "One wall on top"),
                 (&mut s.gentle_flow, "Slow down and speed up in steps"),
@@ -1828,6 +1834,7 @@ pub fn settings_ui(
                 (&mut s.curl_slow, "Slower over edges that curl up"),
                 (&mut s.overhang_walls, "More walls where it hangs over"),
                 (&mut s.infill_first, "Infill before the walls"),
+                (&mut s.even_walls, "Wider walls instead of hair-thin lines"),
                 (&mut s.seam_tuck, "Seam tucked in"),
                 (&mut s.band, "Different between two heights"),
             ];
@@ -1968,6 +1975,9 @@ pub fn settings_ui(
             });
             ui.checkbox(&mut s.seam_tuck, "Tuck the seam in").on_hover_text(
                 "When the wall that shows has gone round, the nozzle takes a small step inward before it leaves, so the last drop of plastic lands inside the part and not on the outside. (Wipe on loops.)",
+            );
+            ui.checkbox(&mut s.even_walls, "Wider walls instead of hair-thin lines").on_hover_text(
+                "Where the room between two walls is too thin for a good line of its own (under half a line), it gets none: the walls on both sides are laid that much wider there. Fewer tiny lines and stops, and no gaps where a hair of a line would not have stuck. Switched on by itself when your printer settings ask for Arachne walls.",
             );
             ui.checkbox(&mut s.overhang_walls, "More walls where it hangs over").on_hover_text(
                 "Where a layer sticks out over the one below, it gets two walls more there. Each ring leans on the one before it, so a steep overhang comes out cleaner than with lines of filling laid across the gap. (Extra walls on overhangs in other slicers.)",

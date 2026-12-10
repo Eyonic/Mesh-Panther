@@ -329,6 +329,10 @@ pub struct Settings {
     /// The walls are laid the other way round (clockwise round the
     /// outside of the part).
     pub walls_reversed: bool,
+    /// A strip between walls that is too thin for a good line of its
+    /// own (under half a line) gets none: the walls on both sides are
+    /// laid that much wider there, half of the strip each.
+    pub even_walls: bool,
     /// Where a layer sticks out over the one below, two walls more:
     /// rings that each lean on the one before reach further out than
     /// lines of filling laid across the gap.
@@ -564,6 +568,7 @@ impl Default for Settings {
             support_width: 0.0,
             support_air_below: 0,
             overhang_walls: false,
+            even_walls: false,
             walls_reversed: false,
             lift_above: 0.0,
             lift_below: 0.0,
@@ -838,6 +843,10 @@ pub struct Path {
     /// Of each point, how far above (or, under 0, below) the layer the
     /// nozzle is there: a top that follows a slope. Empty: level.
     pub lift: Vec<f64>,
+    /// Of each line from point to point, how much wider it is than the
+    /// rest, in mm: it takes up a strip beside it that is too thin for a
+    /// line of its own. Empty: none is.
+    pub more: Vec<f64>,
 }
 
 /// What came of slicing.
