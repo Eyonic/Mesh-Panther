@@ -61,6 +61,9 @@ pub struct PrinterPanel {
     tune_range: [[f64; 2]; 9],
     /// The value that came out best, to keep for new prints.
     tune_best: [f64; 9],
+    /// Pressure advance is looked for with the walls at this many
+    /// percent of their speed.
+    tune_pace: f64,
     /// Which tuning prints had their value kept, since the program started.
     tune_done: [bool; 9],
 }
@@ -91,6 +94,7 @@ impl PrinterPanel {
             tune_what: 0,
             tune_range: [[220.0, 190.0], [0.0, 0.1], [1.0, 5.0], [0.91, 1.09], [5.0, 25.0], [0.0, 0.0], [2.0, 11.0], [20.0, 70.0], [40.0, 140.0]],
             tune_best: [205.0, 0.04, 3.0, 1.0, 12.0, 0.1, 5.0, 40.0, 60.0],
+            tune_pace: 0.0,
             tune_done: [false; 9],
         }
     }
@@ -409,8 +413,8 @@ impl App {
         let idle = !self.busy();
         let mut open = true;
         let mut ask: Option<bool> = None;
-        let mut tune: Option<(&'static str, f64, f64)> = None;
-        let mut keep: Option<(&'static str, f64)> = None;
+        let mut tune: Option<(String, f64, f64)> = None;
+        let mut keep: Option<(String, f64)> = None;
         let panel = &mut self.printer;
         let mut window = egui::Window::new("Printer")
             .open(&mut open)
@@ -679,12 +683,24 @@ impl App {
                         8 => "A square tower, its walls faster at every step. Look for fine stripes on the flat sides; print walls at a speed without them.",
                         _ => "A strip with six holes, drawn 6.0 to 6.5 mm across from the end with the lip, and a 6.0 mm peg. The smallest hole the peg goes into tells the value: 1st 0, 2nd 0.05, 3rd 0.1, 4th 0.15, 5th 0.2, 6th 0.25 mm.",
                     });
+                    // (Pressure advance can differ with how much plastic a
+                    // second a line asks: looked for at more than one speed.)
+                    let named = |what: usize, pace: f64| if what == 1 && pace >= 30.0 { format!("pressure@{pace:.0}") } else { WHAT[what].1.to_string() };
+                    if now == 1 {
+                        ui.horizontal(|ui| {
+                            ui.label("Walls at");
+                            ui.add(egui::DragValue::new(&mut panel.tune_pace).speed(1.0).range(0.0..=250.0).suffix(" %"));
+                            ui.label(if panel.tune_pace < 30.0 { "of their speed (0: slowed down to cool, as usual)" } else { "of their speed, not slowed down to cool" });
+                        })
+                        .response
+                        .on_hover_text("Optional. The best value can differ between slow and fast lines. Leave it at 0 for the one usual value. For a value per speed, do the print at 50 %, 100 % and 150 % and keep the best value each time: its own slicer then uses the value that fits how much plastic each line asks a second.");
+                    }
                     if icons::button(ui, "Make the tuning print")
                         .on_hover_text("Makes the G-code and opens it here. Nothing is sent to the printer until you send it yourself.")
                         .clicked()
                     {
                         let range = panel.tune_range[now];
-                        tune = Some((WHAT[now].1, range[0], range[1]));
+                        tune = Some((named(now, panel.tune_pace), range[0], range[1]));
                     }
                     ui.horizontal(|ui| {
                         let (_, _, unit, speed, range) = WHAT[now];
@@ -694,7 +710,7 @@ impl App {
                             .on_hover_text("Writes the value into your printer settings on this computer, so every part sliced from now on uses it. Nothing is sent to the printer.")
                             .clicked()
                         {
-                            keep = Some((WHAT[now].1, panel.tune_best[now]));
+                            keep = Some((named(now, panel.tune_pace), panel.tune_best[now]));
                             panel.tune_done[now] = true;
                         }
                     });
@@ -716,12 +732,12 @@ impl App {
             self.printer_ask_send(start);
         }
         if let Some((what, value)) = keep {
-            self.printer.note = Some(super::slicing::use_tuned(what, value));
+            self.printer.note = Some(super::slicing::use_tuned(&what, value));
         }
         if let Some((what, from, to)) = tune {
             let folder = eframe::storage_dir("gcode-cad").unwrap_or_else(std::env::temp_dir).join("tuning");
-            let out = folder.join(format!("tuning-{what}.gcode"));
-            match std::fs::create_dir_all(&folder).map_err(|e| e.to_string()).and_then(|()| super::slicing::tune_file(what, from, to, &out)) {
+            let out = folder.join(format!("tuning-{}.gcode", what.replace('@', "-at-")));
+            match std::fs::create_dir_all(&folder).map_err(|e| e.to_string()).and_then(|()| super::slicing::tune_file(&what, from, to, &out)) {
                 Ok(done) => {
                     self.printer.note = Some(Ok(done));
                     self.request_open(&out, ctx);

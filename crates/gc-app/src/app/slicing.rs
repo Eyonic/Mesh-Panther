@@ -124,6 +124,9 @@ pub struct SliceSettings {
     pub infill_first: bool,
     /// Walls take up a strip beside them that is too thin for a line.
     pub even_walls: bool,
+    /// A tuning print whose walls keep their speed: not slowed down
+    /// for a layer to cool.
+    pub tune_fast: bool,
     /// Its own slicer steps inward when the outer wall has gone round.
     pub seam_tuck: bool,
     /// Its own slicer climbs to full speed over this many layers.
@@ -212,6 +215,7 @@ impl Default for SliceSettings {
             overhang_walls: false,
             infill_first: false,
             even_walls: false,
+            tune_fast: false,
             seam_tuck: false,
             slow_layers: 0,
             band: false,
@@ -423,6 +427,7 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         overhang_walls: false,
         infill_first: false,
         even_walls: false,
+        tune_fast: false,
         seam_tuck: false,
         slow_layers: 0,
         band: false,
@@ -1077,13 +1082,13 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
             // slowing down to cool.)
             most_flow: if what == gc_slice::Tuned::MaxFlow { 0.0 } else { settings.most_flow },
             // (Nor where the speed is what is being tried.)
-            layer_seconds: if matches!(what, gc_slice::Tuned::MaxFlow | gc_slice::Tuned::Cornering | gc_slice::Tuned::Shaper | gc_slice::Tuned::Speed) { 0.0 } else { settings.layer_seconds },
+            layer_seconds: if s.tune_fast || matches!(what, gc_slice::Tuned::MaxFlow | gc_slice::Tuned::Cornering | gc_slice::Tuned::Shaper | gc_slice::Tuned::Speed) { 0.0 } else { settings.layer_seconds },
             ..settings
         },
         None => settings,
     };
     // (Faster or slower all round, as asked; not a tuning print.)
-    let pace = if tune.is_none() && s.speed.is_finite() { (s.speed as f64 / 100.0).clamp(0.1, 3.0) } else { 1.0 };
+    let pace = if (tune.is_none() || s.tune_fast) && s.speed.is_finite() { (s.speed as f64 / 100.0).clamp(0.1, 3.0) } else { 1.0 };
     let settings = gc_slice::Settings {
         // (Six tenths of what the printer's acceleration would do to the
         // flow of a wall anyway: below that it does something.)
@@ -1510,6 +1515,14 @@ pub fn tune_file(what: &str, from: f64, to: f64, out: &Path) -> Result<String, S
             out.display()
         ));
     }
+    // (Pressure advance at another speed of the walls: "pressure@150".)
+    let what = match what.split_once('@').and_then(|(name, pace)| Some((name, pace.parse::<f32>().ok()?))) {
+        Some(("pressure", pace)) => {
+            (s.speed, s.tune_fast) = (pace.clamp(30.0, 250.0), true);
+            "pressure"
+        }
+        _ => what,
+    };
     let (what, steps, every, look) = match what {
         "temperature" => (Tuned::Temperature, (((from - to).abs() / 5.0).round() as usize + 1).clamp(2, 12), 8.0, "the step with the cleanest bridge and the fewest threads between the towers"),
         "pressure" => (Tuned::PressureAdvance, 11, 3.0, "the step with the sharpest corners: not bulging, not rounded off"),
@@ -1592,6 +1605,34 @@ pub fn use_tuned(what: &str, value: f64) -> Result<String, String> {
         }
         save(path, ini)
     };
+    // Pressure advance found at another speed of the walls: a row in
+    // the table by how much plastic a second a line asks. (At the usual
+    // speed: the one value, and its row too.)
+    let row = |pace: f64| -> Result<f64, String> {
+        let ini = profile().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+        let number = |key: &str, usual: f64| profile_value(&ini, key).and_then(first_number).map_or(usual, |v| v as f64);
+        let (wide, high) = (number("extrusion_width", 0.45).clamp(0.2, 1.2), number("layer_height", 0.2).clamp(0.05, 0.6));
+        let flow = number("external_perimeter_speed", 30.0) * pace / 100.0 * ((wide - high).max(0.0) * high + std::f64::consts::PI * (high / 2.0).powi(2));
+        let text = std::fs::read_to_string(tuned_path()).unwrap_or_default();
+        let mut table: Vec<[f64; 2]> = profile_value(&text, "pressure_advance_by_flow")
+            .unwrap_or_default()
+            .split(',')
+            .filter_map(|pair| pair.trim().trim_matches('"').split_once(':').and_then(|(f, v)| Some([f.trim().parse::<f64>().ok()?, v.trim().parse::<f64>().ok()?])))
+            .filter(|r| (r[0] - flow).abs() > 0.25)
+            .collect();
+        table.push([flow, value]);
+        table.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        let written = table.iter().map(|r| format!("{:.2}:{}", r[0], r[1])).collect::<Vec<_>>().join(", ");
+        save(tuned_path(), with_value(&text, "pressure_advance_by_flow", &written))?;
+        Ok(flow)
+    };
+    if let Some(("pressure", pace)) = what.split_once('@').and_then(|(name, pace)| Some((name, pace.parse::<f64>().ok()?))) {
+        if !(0.0..=2.0).contains(&value) {
+            return Err("Pressure advance is between 0 and 2.".to_string());
+        }
+        let flow = row(pace.clamp(30.0, 250.0))?;
+        return Ok(format!("Lines that ask about {flow:.1} mm3 of plastic a second get pressure advance {value}; in between the values you kept, something in between. (The table is used once it has two rows.)"));
+    }
     match what {
         "temperature" if (170.0..=300.0).contains(&value) => {
             in_profile(&|ini| {
