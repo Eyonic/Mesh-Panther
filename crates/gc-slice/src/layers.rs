@@ -256,6 +256,75 @@ fn area(shapes: &Shapes) -> f64 {
 ///
 /// With `adaptive` on, a layer is thin where the outside of the part
 /// slopes (so the steps do not show) and thick where it stands upright.
+/// The middle and the radius of a hole when it is round: every point
+/// as far from the middle as the others.
+fn round_hole(hole: &[P]) -> Option<(P, f64)> {
+    if hole.len() < 8 {
+        return None;
+    }
+    let count = hole.len() as f64;
+    let mid = [hole.iter().map(|p| p[0]).sum::<f64>() / count, hole.iter().map(|p| p[1]).sum::<f64>() / count];
+    let far: Vec<f64> = hole.iter().map(|p| dist(*p, mid)).collect();
+    let r = far.iter().fold(0.0f64, |a, b| a.max(*b));
+    (r > 0.0 && far.iter().all(|d| r - d <= (r * 0.04).max(0.03))).then_some((mid, r))
+}
+
+/// Small round holes are made a little wider: a hole of a few mm prints
+/// tighter than drawn, because the wall is pulled to the inside of so
+/// tight a turn, and on a small hole that is a large part of it. Holes
+/// up to 3 mm across get `by` mm all round, fading to nothing at 5 mm.
+pub(crate) fn widen_small_holes(outlines: &mut [Shapes], by: f64) {
+    for outline in outlines {
+        let mut wider = Shapes::new();
+        for hole in outline.iter().flat_map(|shape| shape.iter().skip(1)) {
+            let Some((_, r)) = round_hole(hole) else { continue };
+            let more = by.min(0.3) * (2.5 - r).clamp(0.0, 1.0);
+            if r < 0.3 || more < 0.005 {
+                continue;
+            }
+            let island: Shapes = vec![vec![hole.iter().rev().copied().collect::<Vec<P>>()]];
+            wider.extend(grown(&island.simplify_shape(FillRule::NonZero), more));
+        }
+        if !wider.is_empty() {
+            *outline = without(outline, &wider.simplify_shape(FillRule::NonZero));
+        }
+    }
+}
+
+/// A hole that begins in a roof laid over nothing (a screw hole in the
+/// top of a cap printed open side down) leaves the bridge lines around
+/// it ending in the air. Such a hole is closed in its first two layers:
+/// the roof is bridged whole, and the thin skin is pushed through
+/// afterwards. Returns how many holes were closed.
+pub(crate) fn skin_roof_holes(outlines: &mut [Shapes]) -> usize {
+    let before = outlines.to_vec();
+    let mut closed = 0;
+    for i in 1..before.len() {
+        for hole in before[i].iter().flat_map(|shape| shape.iter().skip(1)) {
+            let island: Shapes = vec![vec![hole.iter().rev().copied().collect::<Vec<P>>()]].simplify_shape(FillRule::NonZero);
+            let size = area(&island);
+            // (Not a speck, and not an opening too wide to push through.)
+            if !(0.5..=120.0).contains(&size) {
+                continue;
+            }
+            // Open below, and the part around it lies on nothing: one
+            // layer down there is neither a floor in the hole nor a wall
+            // under its rim.
+            let rim = both(&without(&grown(&island, 1.0), &island), &before[i]);
+            let rim_size = area(&rim);
+            if rim_size < 0.2 || area(&both(&rim, &before[i - 1])) > rim_size * 0.1 || area(&both(&island, &before[i - 1])) > size * 0.1 {
+                continue;
+            }
+            outlines[i] = either(&outlines[i], &island);
+            if i + 1 < before.len() && area(&both(&island, &before[i + 1])) < size * 0.1 {
+                outlines[i + 1] = either(&outlines[i + 1], &island);
+            }
+            closed += 1;
+        }
+    }
+    closed
+}
+
 pub fn heights_of(placed: &[Triangle], s: &Settings) -> Vec<(f64, f64)> {
     let tall = placed.iter().flatten().map(|p| p[2]).fold(0.0f32, f32::max) as f64;
     // Per tenth of a mm of height: how flat the flattest face is there
@@ -434,6 +503,12 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                 *outline = without(outline, &wider);
             }
         }
+    }
+    if s.small_hole_grow > 0.0 {
+        widen_small_holes(&mut outlines, s.small_hole_grow);
+    }
+    if s.roof_hole_skin {
+        skin_roof_holes(&mut outlines);
     }
     if s.first_shrink > 0.0 {
         if let Some(first) = outlines.first_mut() {
@@ -2387,4 +2462,71 @@ fn real_walls(island: &Shapes, h: f64, own: f64, w: f64, s: &Settings, ends: boo
     }
     let left: Vec<Vec<P>> = made.inner_contour.iter().filter(|ring| ring.len() >= 3).map(|ring| ring.iter().map(|p| [unscaled(p[0]), unscaled(p[1])]).collect()).collect();
     Some((lines, if left.is_empty() { Shapes::new() } else { left.simplify_shape(FillRule::EvenOdd) }))
+}
+
+#[cfg(test)]
+mod hole_tests {
+    use super::*;
+
+    fn square(half: f64) -> Shapes {
+        vec![vec![vec![[-half, -half], [half, -half], [half, half], [-half, half]]]]
+    }
+
+    fn disc(at: P, r: f64) -> Shapes {
+        vec![vec![(0..48).map(|k| (k as f64 * std::f64::consts::TAU / 48.0).sin_cos()).map(|(sin, cos)| [at[0] + r * cos, at[1] + r * sin]).collect()]]
+    }
+
+    fn hole_area(layer: &Shapes) -> f64 {
+        area(&square(20.0)) - area(layer)
+    }
+
+    #[test]
+    fn a_small_round_hole_is_widened_and_a_big_one_or_a_square_one_is_not() {
+        // A plate with a 2 mm hole, an 8 mm hole and a square opening.
+        let plate = without(&without(&without(&square(20.0), &disc([-10.0, 0.0], 1.0)), &disc([8.0, 0.0], 4.0)), &vec![vec![vec![[-2.0, 10.0], [2.0, 10.0], [2.0, 14.0], [-2.0, 14.0]]]]);
+        let mut layers = vec![plate.clone()];
+        widen_small_holes(&mut layers, 0.1);
+        let more = hole_area(&layers[0]) - hole_area(&plate);
+        // Only the 2 mm hole grew, from radius 1.0 to 1.1.
+        let wanted = std::f64::consts::PI * (1.1 * 1.1 - 1.0);
+        assert!((more - wanted).abs() < 0.03, "{more} for {wanted}");
+        // A 4 mm hole gets half of it, a 5 mm hole nothing.
+        for (r, by) in [(2.0, 0.05), (2.5, 0.0)] {
+            let plate = without(&square(20.0), &disc([0.0, 0.0], r));
+            let mut layers = vec![plate.clone()];
+            widen_small_holes(&mut layers, 0.1);
+            let wanted = std::f64::consts::PI * ((r + by) * (r + by) - r * r);
+            assert!((hole_area(&layers[0]) - hole_area(&plate) - wanted).abs() < 0.03, "{r}");
+        }
+    }
+
+    #[test]
+    fn a_hole_in_a_roof_over_nothing_is_closed_for_two_layers() {
+        // A cap printed open side down: a ring of wall, then a roof with
+        // a screw hole in the middle of it.
+        let wall = without(&square(20.0), &square(18.0));
+        let roof = without(&square(20.0), &disc([0.0, 0.0], 1.7));
+        let mut layers = vec![wall.clone(), wall.clone(), roof.clone(), roof.clone(), roof.clone(), roof.clone()];
+        assert_eq!(skin_roof_holes(&mut layers), 1);
+        assert!(hole_area(&layers[2]) < 0.01 && hole_area(&layers[3]) < 0.01, "the first two layers of the roof are whole");
+        assert!((hole_area(&layers[4]) - hole_area(&roof)).abs() < 0.01 && (hole_area(&layers[5]) - hole_area(&roof)).abs() < 0.01, "above the skin the hole is open");
+        assert!((area(&layers[0]) - area(&wall)).abs() < 0.01 && (area(&layers[1]) - area(&wall)).abs() < 0.01, "the wall is as it was");
+    }
+
+    #[test]
+    fn a_hole_through_solid_plastic_or_next_to_a_wall_stays_open() {
+        // A plate lying on the bed with a hole all the way through.
+        let plate = without(&square(20.0), &disc([0.0, 0.0], 1.7));
+        let mut layers = vec![plate.clone(); 5];
+        assert_eq!(skin_roof_holes(&mut layers), 0);
+        assert!(layers.iter().all(|layer| (hole_area(layer) - hole_area(&plate)).abs() < 0.01));
+        // A blind hole that begins on a solid floor.
+        let mut layers = vec![square(20.0), square(20.0), plate.clone(), plate.clone()];
+        assert_eq!(skin_roof_holes(&mut layers), 0);
+        // A wide opening in a roof is meant to be an opening.
+        let wall = without(&square(20.0), &square(18.0));
+        let window = without(&square(20.0), &disc([0.0, 0.0], 9.0));
+        let mut layers = vec![wall.clone(), wall, window.clone(), window];
+        assert_eq!(skin_roof_holes(&mut layers), 0);
+    }
 }

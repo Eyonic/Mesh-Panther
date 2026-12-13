@@ -35,6 +35,35 @@ fn cost(faces: &[(V, f64, [V; 3])], down: V) -> f64 {
     hangs - rests * 0.3 + if rests < 20.0 { 200.0 } else { 0.0 }
 }
 
+/// How the part lies now: mm² that hang in the air flatter than 45
+/// degrees, and mm² that rest on the bed.
+pub fn hangs_and_rests(triangles: &[Triangle]) -> (f64, f64) {
+    let down = [0.0, 0.0, -1.0];
+    let faces: Vec<(V, f64, [V; 3])> = triangles
+        .iter()
+        .filter_map(|t| {
+            let c = t.map(|p| [p[0] as f64, p[1] as f64, p[2] as f64]);
+            let n = cross([c[1][0] - c[0][0], c[1][1] - c[0][1], c[1][2] - c[0][2]], [c[2][0] - c[0][0], c[2][1] - c[0][1], c[2][2] - c[0][2]]);
+            let long = dot(n, n).sqrt();
+            (long > 1e-12).then(|| ([n[0] / long, n[1] / long, n[2] / long], long / 2.0, c))
+        })
+        .collect();
+    let low = faces.iter().flat_map(|f| f.2).map(|p| dot(p, down)).fold(f64::MIN, f64::max);
+    let (mut hangs, mut rests) = (0.0, 0.0);
+    for (normal, size, corners) in &faces {
+        let facing = dot(*normal, down);
+        if facing < 0.7071 {
+            continue;
+        }
+        if facing > 0.999 && corners.iter().all(|p| low - dot(*p, down) < 0.05) {
+            rests += size;
+        } else {
+            hangs += size * facing;
+        }
+    }
+    (hangs, rests)
+}
+
 /// The part turned so its best side lies down, and whether that is
 /// another side than it lay on. It is only turned when that is clearly
 /// better.

@@ -236,6 +236,27 @@ WHAT VALUE`) writes the value that came out best into your printer
 settings on this computer, so every part sliced from now on uses it.
 Nothing is sent to the printer until you send it yourself.
 
+Three things it does without being asked, each learned from a real
+print:
+
+- **Small holes a little wider.** Round holes up to 5 mm across are
+  widened, the smallest the most (0.1 mm all round up to 3 mm, fading to
+  nothing at 5 mm): a 2 mm hole nearly closed in the print test. The
+  0.1 mm is a first guess, not a measured value; once the `fit` tuning
+  print has given your printer's own value, that one widens every hole
+  instead. `exact-holes` (or the box under "All settings") switches it
+  off.
+- **A skin under holes in a roof.** A hole that begins in a roof laid
+  over nothing would leave the bridge lines around it ending in the
+  air. It is closed for its first two layers, so the roof is bridged
+  whole; push a screw or a drill through the skin afterwards. Openings
+  larger than about 120 mm² are left alone. `open-roof-holes` switches
+  it off. Checked in sliced files only, not yet in plastic.
+- **A word when the part lies the wrong way up.** From the terminal,
+  `--slice` now says how much hangs in the air and that another side
+  down would be better (the window already offered "Lay it on its best
+  side"). The file is still made as asked.
+
 What it does not do yet: more than one material. It has printed real
 parts since 13 December 2026 (see [the first real print](#the-first-real-print)):
 plain parts, bridges, leaning faces, thin walls and holes came out
@@ -244,7 +265,7 @@ and the tuning prints have not been shown in plastic yet, so
 PrusaSlicer stays the standard for now.
 
 From a terminal, with your printer profile: `gcode-cad --slice part.stl
-part.gcode [quick|good-looking|strong] [20%] [supports|trees] [supports-from-bed] [supports-under30] [raft] [best-side] [smooth] [fine] [lines|squares|triangles|gyroid|cubes|honeycomb|rings|stars|aligned|spiral|cross-hatch|lattice|maze|star-spiral|diamond|twisted|pyramids|cells|leaning|leaning-skin] [lean-slopes] [vase] [ears] [polyholes] [one-top-wall] [tidy-corners] [exact-outside] [gentle-flow] [thick-infill] [change@MM|pause@MM] [seam-back|seam-front|seam-left|seam-right|seam-nearest|seam-scattered] [sandwich] [inside-travel] [light-inside|adaptive|roof-only] [slanted-seam] [rough] [three-ways|four-ways] [x3] [holes+0.1] [size150] [turn90] [mirror] [below20|above20] [pins] [also=OTHER.stl] [one-by-one] [walls3] [top5] [bottom4] [brim5] [speed80] [on-front|on-back|on-left|on-right|upside-down|on-flat1]`.
+part.gcode [quick|good-looking|strong] [20%] [supports|trees] [supports-from-bed] [supports-under30] [raft] [best-side] [smooth] [fine] [lines|squares|triangles|gyroid|cubes|honeycomb|rings|stars|aligned|spiral|cross-hatch|lattice|maze|star-spiral|diamond|twisted|pyramids|cells|leaning|leaning-skin] [lean-slopes] [vase] [ears] [polyholes] [exact-holes] [open-roof-holes] [one-top-wall] [tidy-corners] [exact-outside] [gentle-flow] [thick-infill] [change@MM|pause@MM] [seam-back|seam-front|seam-left|seam-right|seam-nearest|seam-scattered] [sandwich] [inside-travel] [light-inside|adaptive|roof-only] [slanted-seam] [rough] [three-ways|four-ways] [x3] [holes+0.1] [size150] [turn90] [mirror] [below20|above20] [pins] [also=OTHER.stl] [one-by-one] [walls3] [top5] [bottom4] [brim5] [speed80] [on-front|on-back|on-left|on-right|upside-down|on-flat1]`.
 
 Two tools to judge what it makes, both in `crates/gc-slice/examples`:
 

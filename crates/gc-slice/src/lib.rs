@@ -20,7 +20,7 @@ mod thin;
 mod tree;
 
 pub use gcode::write;
-pub use side::{best_side_down, flat_sides, laid_on};
+pub use side::{best_side_down, flat_sides, hangs_and_rests, laid_on};
 pub use layers::{cut, Layer};
 
 /// A point of a layer, in mm.
@@ -370,6 +370,14 @@ pub struct Settings {
     /// much wider all round, in mm: printed holes come out a little
     /// small, and a screw or a shaft has to fit.
     pub hole_grow: f64,
+    /// Small round holes (up to 5 mm across) are made this much wider
+    /// all round, in mm, the smallest the most: they print tighter than
+    /// drawn. Nothing when `hole_grow` already widens every hole.
+    pub small_hole_grow: f64,
+    /// A hole that begins in a roof bridged over nothing is closed for
+    /// its first two layers, so the bridge is laid whole; the thin skin
+    /// is pushed through afterwards.
+    pub roof_hole_skin: bool,
     /// Where a layer is the top of the part, only the wall that shows is
     /// printed and the top's lines run right up to it: a top without the
     /// rings of the inner walls in it.
@@ -694,6 +702,8 @@ impl Default for Settings {
             vase: false,
             avoid_crossing: false,
             hole_grow: 0.0,
+            small_hole_grow: 0.0,
+            roof_hole_skin: false,
             one_top_wall: false,
             pin_holes: 0,
             pin_hole: [2.0, 6.0],

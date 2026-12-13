@@ -194,6 +194,12 @@ pub struct SliceSettings {
     pub all_settings: bool,
     /// Its own slicer prints round holes with flat sides, true to size.
     pub polyholes: bool,
+    /// Its own slicer leaves small round holes exactly as drawn (it
+    /// otherwise makes them a little wider, because they print tight).
+    pub exact_holes: bool,
+    /// Its own slicer leaves a hole that begins in a bridged roof open
+    /// (it otherwise closes it with a skin of two layers).
+    pub open_roof_holes: bool,
     /// Its own slicer puts round pads under sharp corners.
     pub ears: bool,
     /// Its own slicer prints the wall that shows between the inner ones.
@@ -296,6 +302,8 @@ impl Default for SliceSettings {
             pause_change: true,
             all_settings: false,
             polyholes: false,
+            exact_holes: false,
+            open_roof_holes: false,
             ears: false,
             sandwich: false,
             vase: false,
@@ -545,6 +553,8 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         pause_change: true,
         all_settings: false,
         polyholes: false,
+        exact_holes: false,
+        open_roof_holes: false,
         ears: false,
         sandwich: false,
         vase: profile_value(ini, "spiral_vase") == Some("1"),
@@ -751,6 +761,31 @@ impl SliceSettings {
 }
 
 /// A number of a profile, or what is usual.
+/// How many layers of air are left between a support and the part: above
+/// the support (under what it carries) and below it (where it stands on
+/// the part). `above` and `below` are the profile's distances in mm.
+///
+/// A thick bridge strand is as tall as the nozzle is wide and hangs
+/// below its own layer by the difference, so that much comes on top of
+/// the distance asked for. A distance of 0 below means "the same as
+/// above"; only a profile that asks for no gap above either (supports
+/// that wash away) gets none, unless the box for a gap below is ticked.
+fn support_gaps(layer: f64, nozzle: f64, thick_bridges: bool, above: f64, below: f64, loose: bool, gap_below_wanted: bool) -> (usize, usize) {
+    let hangs = if thick_bridges { (nozzle - layer).max(0.0) } else { 0.0 };
+    let air = (((above + hangs) / layer) - 0.01).ceil().clamp(1.0, 3.0) as usize;
+    let air = if loose { (air + 1).min(3) } else { air };
+    let air_below = if below > 0.0 {
+        (below / layer).round().clamp(1.0, 3.0) as usize
+    } else if above > 0.0 {
+        (above / layer).round().clamp(1.0, 3.0) as usize
+    } else if gap_below_wanted {
+        1
+    } else {
+        0
+    };
+    (air, air_below)
+}
+
 fn number_of(ini: &str, key: &str, usual: f32) -> f32 {
     profile_value(ini, key).and_then(first_number).unwrap_or(usual)
 }
@@ -1100,6 +1135,10 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         infill_vault: s.vault,
         scarf: s.scarf,
         hole_grow: s.hole_grow.clamp(0.0, 1.0) as f64,
+        // (A first guess of 0.1 mm all round, until the fit print has
+        // given this printer's own value: that one then widens every hole.)
+        small_hole_grow: if s.exact_holes || s.polyholes || s.hole_grow > 0.0 { 0.0 } else { 0.1 },
+        roof_hole_skin: !s.open_roof_holes,
         outer_first: profile_value(&ini, "external_perimeters_first") == Some("1"),
         fuzzy: if s.fuzzy { number("fuzzy_skin_thickness", 0.3).clamp(0.05, 1.0) } else { 0.0 },
         fuzzy_step: number("fuzzy_skin_point_dist", 0.8).clamp(0.2, 5.0),
@@ -1167,12 +1206,16 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         // (In the profile, 0 under a support means "the same as above
         // it"; only a profile that asks for no gap above either, for
         // supports that wash away, gets none.)
-        support_air_below: match (number("support_material_bottom_contact_distance", 0.0), number("support_material_contact_distance", 0.2)) {
-            (d, _) if d > 0.0 => (d / (s.layer as f64).max(0.05)).round().clamp(1.0, 3.0) as usize,
-            (_, above) if above > 0.0 => (above / (s.layer as f64).max(0.05)).round().clamp(1.0, 3.0) as usize,
-            _ if s.support_air_below => 1,
-            _ => 0,
-        },
+        support_air_below: support_gaps(
+            (s.layer as f64).max(0.05),
+            number("nozzle_diameter", 0.4),
+            number("thick_bridges", 1.0) != 0.0,
+            number("support_material_contact_distance", 0.2),
+            number("support_material_bottom_contact_distance", 0.0),
+            s.support_loose,
+            s.support_air_below,
+        )
+        .1,
         support_roof_rings: s.support_rings || profile_value(&ini, "support_material_interface_pattern").is_some_and(|v| v.trim() == "concentric"),
         infill_overlap: match number("infill_overlap", 25.0) {
             // (In percent of a line, or in mm.)
@@ -1256,12 +1299,16 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         // strand as thick as the nozzle hole, which hangs lower than the
         // layer it belongs to. The gap is measured from under that
         // strand, or it would lie right on the support and weld to it.
-        support_air: {
-            let layer = (s.layer as f64).max(0.05);
-            let hangs = if number("thick_bridges", 1.0) != 0.0 { (number("nozzle_diameter", 0.4) - layer).max(0.0) } else { 0.0 };
-            let air = (((number("support_material_contact_distance", 0.2) + hangs) / layer) - 0.01).ceil().clamp(1.0, 3.0) as usize;
-            if s.support_loose { (air + 1).min(3) } else { air }
-        },
+        support_air: support_gaps(
+            (s.layer as f64).max(0.05),
+            number("nozzle_diameter", 0.4),
+            number("thick_bridges", 1.0) != 0.0,
+            number("support_material_contact_distance", 0.2),
+            number("support_material_bottom_contact_distance", 0.0),
+            s.support_loose,
+            s.support_air_below,
+        )
+        .0,
         support_roof_spacing: number("support_material_interface_spacing", base.support_roof_spacing).clamp(0.0, 5.0),
         support_roof_layers: number("support_material_interface_layers", base.support_roof_layers as f64).clamp(0.0, 10.0) as usize,
         raft_layers: if s.raft { number("raft_layers", 0.0).clamp(0.0, 20.0).max(3.0) as usize } else { 0 },
@@ -1482,6 +1529,8 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "vase" => s.vase = true,
             "ears" => s.ears = true,
             "polyholes" => s.polyholes = true,
+            "exact-holes" => s.exact_holes = true,
+            "open-roof-holes" => s.open_roof_holes = true,
             "exact-height" => s.exact_height = true,
             "arcs" => s.arcs = true,
             "hole-skin" => s.hole_skin = true,
@@ -1592,12 +1641,29 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             }
             other => match other.strip_suffix('%').and_then(|n| n.parse::<f32>().ok()) {
                 Some(infill) => s.infill = infill.clamp(0.0, 100.0),
-                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, stars, aligned, spiral, cross-hatch, lattice, vase, ears, polyholes, exact-height, arcs, hole-skin, hole-bridges, lean-slopes, one-top-wall, seam-back, seam-front, seam-left, seam-right, seam-nearest, seam-scattered, sandwich, inside-travel, light-inside, roof-only, adaptive, slanted-seam, rough, rough-waves, rough-bumps, rough-ridges, rough-patches, three-ways, four-ways, mirror, on-front, on-back, on-left, on-right, upside-down, on-flat1 (its biggest flat side; up to on-flat6), size150 (percent), turn90 (degrees), below20 or above20 (only the piece under or over that height in mm), pins (holes for pins in the cut), quick, good-looking or strong (a set of settings for what matters most; give it first), also=OTHER.stl (another part on the same bed), zone=OTHER.stl:40 (that much infill where that solid runs through the part; :40:5 for walls too), take-away=OTHER.stl (that solid is taken out of the part), one-by-one (the parts one after the other), walls3, top5, bottom4 (so many walls and closed layers), brim5 (a brim so many mm wide), speed80 (percent of the usual speeds), supports-from-bed, supports-under30 (supports under what lies flatter than so many degrees), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
+                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, exact-holes, open-roof-holes, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, stars, aligned, spiral, cross-hatch, lattice, vase, ears, polyholes, exact-height, arcs, hole-skin, hole-bridges, lean-slopes, one-top-wall, seam-back, seam-front, seam-left, seam-right, seam-nearest, seam-scattered, sandwich, inside-travel, light-inside, roof-only, adaptive, slanted-seam, rough, rough-waves, rough-bumps, rough-ridges, rough-patches, three-ways, four-ways, mirror, on-front, on-back, on-left, on-right, upside-down, on-flat1 (its biggest flat side; up to on-flat6), size150 (percent), turn90 (degrees), below20 or above20 (only the piece under or over that height in mm), pins (holes for pins in the cut), quick, good-looking or strong (a set of settings for what matters most; give it first), also=OTHER.stl (another part on the same bed), zone=OTHER.stl:40 (that much infill where that solid runs through the part; :40:5 for walls too), take-away=OTHER.stl (that solid is taken out of the part), one-by-one (the parts one after the other), walls3, top5, bottom4 (so many walls and closed layers), brim5 (a brim so many mm wide), speed80 (percent of the usual speeds), supports-from-bed, supports-under30 (supports under what lies flatter than so many degrees), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
             },
         }
     }
+    // A part that would lie better on another side: say so, the file is
+    // made as asked all the same.
+    let mut note = String::new();
+    if !s.supports && !s.best_side {
+        if let Ok(triangles) = gc_slice::read_stl(&bytes) {
+            let laid = placed_whole(triangles, &s);
+            let (hangs, rests) = gc_slice::hangs_and_rests(&laid);
+            if gc_slice::best_side_down(&laid).1 {
+                note = format!(
+                    "\nLOOK: as it lies now {:.0} mm² of it hangs in the air and {:.0} mm² rests on the bed; with another side down less would hang. If that is not meant (a short bridge is fine), add best-side (or upside-down, on-front, ...) to turn it, or supports to hold it up.",
+                    hangs, rests
+                );
+            } else if hangs > 15.0 {
+                note = format!("\nNote: {hangs:.0} mm² of it hangs in the air flatter than 45 degrees. Short bridges are fine; otherwise add supports.");
+            }
+        }
+    }
     slice_own(&bytes, out, s, bed_of(&ini), "")?;
-    Ok(format!("Sliced {} to {} with gcode-cad's own slicer", stl.display(), out.display()))
+    Ok(format!("Sliced {} to {} with gcode-cad's own slicer{note}", stl.display(), out.display()))
 }
 
 /// The bed of a printer profile.
@@ -2839,6 +2905,18 @@ pub fn settings_ui(
                     ui.weak("Measure both on your printer first: a wrong number lets the head run into a finished part.");
                 }
             }
+            let mut widen = !s.exact_holes;
+            if ui.checkbox(&mut widen, "Small holes a little wider").on_hover_text(
+                "Round holes up to 5 mm across are made wider, the smallest the most (0.1 mm all round up to 3 mm): they print tighter than drawn, and a 2 mm hole can nearly close. This is a first guess; once the fit print has given your printer's own value, that one is used for every hole instead.",
+            ).changed() {
+                s.exact_holes = !widen;
+            }
+            let mut skin = !s.open_roof_holes;
+            if ui.checkbox(&mut skin, "A skin under holes in a roof").on_hover_text(
+                "A hole that begins in a roof laid over nothing (a screw hole in the top of a cap printed open side down) would leave the bridge lines around it ending in the air. It is closed for its first two layers, so the roof is laid whole; push the screw or a drill through the thin skin afterwards.",
+            ).changed() {
+                s.open_roof_holes = !skin;
+            }
             ui.checkbox(&mut s.best_side, "Lay it on its best side").on_hover_text(
                 "Before slicing, the part is turned onto the side where the least of it hangs in the air and the most of it lies on the bed. Only when that is clearly better than how it lies now.",
             );
@@ -3041,6 +3119,26 @@ mod tuned_tests {
         let above = with(&|s| (s.cut_at, s.cut_upper) = (1.0, true));
         assert!((size(&above)[2] - 3.0).abs() < 1e-4 && above.len() == 1);
         assert_eq!(with(&|s| s.cut_at = 9.0), part);
+    }
+
+    #[test]
+    fn the_gap_over_a_support_counts_the_thick_bridge_strand() {
+        // The printer's own profile: 0.2 mm layers, 0.4 mm nozzle, thick
+        // bridges, 0.15 mm asked above and 0 below. The strand hangs
+        // 0.2 mm under its layer, so one layer of air would weld it on.
+        assert_eq!(support_gaps(0.2, 0.4, true, 0.15, 0.0, false, false), (2, 1));
+        // Thin bridges lie in their own layer: one layer is enough.
+        assert_eq!(support_gaps(0.2, 0.4, false, 0.15, 0.0, false, false), (1, 1));
+        // "Easier to take off" adds a layer, and three is the most.
+        assert_eq!(support_gaps(0.2, 0.4, true, 0.15, 0.0, true, false), (3, 1));
+        assert_eq!(support_gaps(0.1, 0.4, true, 0.3, 0.0, true, false), (3, 3));
+        // A distance below of its own is kept.
+        assert_eq!(support_gaps(0.2, 0.4, true, 0.2, 0.4, false, false), (2, 2));
+        // Supports that wash away: no gap asked above or below. Above
+        // there is still the one layer the strand needs; below none,
+        // unless it is asked for.
+        assert_eq!(support_gaps(0.2, 0.4, false, 0.0, 0.0, false, false), (1, 0));
+        assert_eq!(support_gaps(0.2, 0.4, false, 0.0, 0.0, false, true), (1, 1));
     }
 
     #[test]
