@@ -429,6 +429,85 @@ fn repeated(feature: &Feature<f32>, tool: Tool) -> Result<Tool, String> {
     Ok(tool)
 }
 
+impl Solid {
+    /// The solid turned around the zero point by `angle` degrees about
+    /// `axis`, then moved by `shift`.
+    pub fn placed(&self, shift: [f32; 3], axis: Axis, angle: f32) -> Solid {
+        let (Some(tree), Some(b)) = (&self.tree, self.bounds) else {
+            return self.clone();
+        };
+        let c = axes();
+        let [ip, iq] = axis.across();
+        let (sin, cos) = angle.to_radians().sin_cos();
+        // The value at a point is the original's at the point moved and
+        // turned back.
+        let back = [0, 1, 2].map(|k| c[k].clone() - shift[k]);
+        let mut from = back.clone();
+        from[ip] = back[ip].clone() * cos + back[iq].clone() * sin;
+        from[iq] = back[iq].clone() * cos - back[ip].clone() * sin;
+        let [fx, fy, fz] = from;
+        let bounds = Bounds::of_points(b.corners().map(|p| {
+            let mut q = p;
+            q[ip] = p[ip] * cos - p[iq] * sin;
+            q[iq] = p[iq] * cos + p[ip] * sin;
+            [0, 1, 2].map(|k| q[k] + shift[k])
+        }));
+        Solid {
+            tree: Some(tree.remap_xyz(fx, fy, fz)),
+            bounds,
+            problems: self.problems.clone(),
+        }
+    }
+
+    /// What two solids have in common: where they would be in each
+    /// other's way. Empty when their boxes do not even meet.
+    pub fn overlap(&self, other: &Solid) -> Solid {
+        let nothing = Solid {
+            tree: None,
+            bounds: None,
+            problems: Vec::new(),
+        };
+        let (Some(a), Some(b), Some(ba), Some(bb)) =
+            (&self.tree, &other.tree, self.bounds, other.bounds)
+        else {
+            return nothing;
+        };
+        if (0..3).any(|k| ba.lo[k] >= bb.hi[k] || bb.lo[k] >= ba.hi[k]) {
+            return nothing;
+        }
+        Solid {
+            tree: Some(a.clone().max(b.clone())),
+            bounds: Some(ba.intersection(bb)),
+            problems: Vec::new(),
+        }
+    }
+}
+
+/// The things shown beside the part, each built and put in its place:
+/// one per entry of `model.beside`, `None` for one that is switched off.
+pub fn beside(model: &gc_model::Model) -> Vec<Option<Result<Solid, String>>> {
+    let env = model.resolve().env.0;
+    model
+        .beside
+        .iter()
+        .map(|b| {
+            if b.off {
+                return None;
+            }
+            Some(b.placed(&env).and_then(|placed| {
+                let solid = build(&placed.model.resolve());
+                if let Some(problem) = solid.problems.iter().flatten().next() {
+                    return Err(problem.clone());
+                }
+                if solid.is_empty() {
+                    return Err("There is nothing in it".into());
+                }
+                Ok(solid.placed(placed.shift, placed.axis, placed.angle))
+            }))
+        })
+        .collect()
+}
+
 /// Build the part from its features, in order.
 pub fn build(resolved: &Resolved) -> Solid {
     let mut tree: Option<Tree> = None;

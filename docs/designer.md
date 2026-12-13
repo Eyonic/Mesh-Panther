@@ -19,6 +19,17 @@
   row or a ring and mirrored.
 - Steps can be switched off, reordered, copied and deleted; a step with a
   mistake is marked and left out, the rest still builds. Undo and redo.
+- **Shown with it**: put a bought part (a servo, a linear rail and its
+  carriage, a 20 x 20 profile, nuts and screws, a 608 bearing) or another
+  design made here beside the part, to see whether they fit together.
+  Each is placed by numbers or formulas (turned around its own zero
+  point, then moved) and drawn grey. Where one is in the way of the part
+  or of another, the list says by how many mm³ and where, and it turns
+  red. They are never printed, sliced or saved to an STL. The bought
+  parts have catalogue sizes: measure your own before trusting a tight
+  fit. "It sits inside the part on purpose" silences the warning for a
+  pressed-in nut. The example "servo mount" shows it. Not there yet:
+  moving them with the mouse, and turning about more than one axis.
 - The solid is rebuilt in the background after every change (about a
   tenth of a second for a small part) and shown next to the drawing.
 - "Make G-code" slices it with an installed PrusaSlicer and stores the

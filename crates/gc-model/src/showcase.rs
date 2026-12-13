@@ -949,6 +949,73 @@ pub fn print_test() -> Model {
 }
 
 /// All example parts, simplest first.
+/// A plate that carries a servo and a linear rail in line with it. The
+/// servo, the rail and its carriage are shown beside the plate, so it is
+/// plain to see whether the opening and the slot are where they must be.
+pub fn servo_mount() -> Model {
+    let mut m = Model::new("servo mount");
+    sizes(
+        &mut m,
+        &[("thick", "4"), ("rail_from", "40"), ("rail_long", "100"), ("servo_room", "41.3")],
+    );
+    m.features.push(pulled(
+        "Plate",
+        Op::Add,
+        Plane::Top,
+        "0",
+        "thick",
+        vec![figure(Kind2::Rect {
+            x: n("rail_from / 2 + rail_long / 2 - 20"),
+            y: n("0"),
+            w: n("rail_from + rail_long + 50"),
+            h: n("40"),
+            r: n("3"),
+        })],
+    ));
+    m.features.push(pulled(
+        "Opening for the servo",
+        Op::Cut,
+        Plane::Top,
+        "-1",
+        "thick + 2",
+        vec![figure(Kind2::Rect {
+            x: n("-10.15"),
+            y: n("0"),
+            w: n("servo_room"),
+            h: n("20.5"),
+            r: n("0.5"),
+        })],
+    ));
+    for (x, y) in [(-34.8, 5.0), (-34.8, -5.0), (14.7, 5.0), (14.7, -5.0)] {
+        m.features.push(Feature::hole("Servo screw", x, y, 2.6));
+    }
+    m.features.push(pulled(
+        "Slot for the rail's screws",
+        Op::Cut,
+        Plane::Top,
+        "-1",
+        "thick + 2",
+        vec![figure(Kind2::Slot {
+            x1: n("rail_from + 6"),
+            y1: n("0"),
+            x2: n("rail_from + rail_long - 6"),
+            y2: n("0"),
+            w: n("3.4"),
+        })],
+    ));
+    let mut servo = crate::Beside::bought(crate::Bought::ServoMg996r);
+    servo.shift[2] = n("thick");
+    let mut rail = crate::Beside::bought(crate::Bought::Rail9);
+    if let crate::What::Bought { length, .. } = &mut rail.what {
+        *length = n("rail_long");
+    }
+    rail.shift = [n("rail_from + rail_long / 2"), n("0"), n("thick")];
+    let mut carriage = crate::Beside::bought(crate::Bought::Carriage9);
+    carriage.shift = [n("rail_from + 20"), n("0"), n("thick")];
+    m.beside = vec![servo, rail, carriage];
+    m
+}
+
 pub fn all() -> Vec<Model> {
     vec![
         Model::example(),
@@ -962,5 +1029,6 @@ pub fn all() -> Vec<Model> {
         pen_holder(),
         fan_wheel(),
         print_test(),
+        servo_mount(),
     ]
 }

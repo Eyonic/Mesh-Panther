@@ -32,6 +32,88 @@ struct Built {
     cut: Option<f32>,
     problems: Vec<Option<String>>,
     bounds: Option<Bounds>,
+    /// One per thing shown beside the part.
+    beside: Vec<BesideBuilt>,
+}
+
+/// A thing beside the part as built: its surface with the way every
+/// triangle faces, what is wrong with it, and where it is in the part's
+/// way (mm³ of overlap and the box around it).
+#[derive(Default)]
+struct BesideBuilt {
+    surface: Option<(Mesh, Vec<[f32; 3]>)>,
+    problem: Option<String>,
+    clash: Option<(f64, Bounds)>,
+    /// What it is in the way of: the part, or the name of another thing
+    /// beside it.
+    clash_with: Option<String>,
+}
+
+/// What the list says about a thing beside the part.
+#[derive(Clone, Default)]
+struct BesideState {
+    problem: Option<String>,
+    clash: Option<(f64, Bounds)>,
+    clash_with: Option<String>,
+}
+
+/// Less overlap than this (mm³) is two faces touching, not a clash.
+const CLASH_FROM: f64 = 1.0;
+
+fn box_of(mesh: &Mesh) -> Option<Bounds> {
+    let first = *mesh.vertices.first()?;
+    let mut b = Bounds { lo: first, hi: first };
+    for v in &mesh.vertices {
+        for k in 0..3 {
+            b.lo[k] = b.lo[k].min(v[k]);
+            b.hi[k] = b.hi[k].max(v[k]);
+        }
+    }
+    Some(b)
+}
+
+/// Build what stands beside the part and find where it is in the way.
+/// `None` when cancelled.
+fn build_beside(model: &Model, part: &gc_kernel::Solid, stop: &Cancel) -> Option<Vec<BesideBuilt>> {
+    let mut out = Vec::with_capacity(model.beside.len());
+    // The ones built before this one, to find two of them in each
+    // other's way.
+    let mut earlier: Vec<(&gc_model::Beside, gc_kernel::Solid)> = Vec::new();
+    for (entry, built) in model.beside.iter().zip(gc_kernel::beside(model)) {
+        let mut one = BesideBuilt::default();
+        match built {
+            None => {}
+            Some(Err(problem)) => one.problem = Some(problem),
+            Some(Ok(other)) => {
+                let mesh = gc_kernel::mesh(&other, 0.0, stop)?;
+                let normals = gc_kernel::surface_normals(&other, &mesh);
+                one.surface = Some((mesh, normals));
+                let common = part.overlap(&other);
+                if !entry.may_touch && !common.is_empty() {
+                    let common = gc_kernel::mesh(&common, 0.0, stop)?;
+                    let volume = common.volume();
+                    if volume >= CLASH_FROM {
+                        one.clash = box_of(&common).map(|b| (volume, b));
+                    }
+                }
+                for (before, solid) in &earlier {
+                    let common = solid.overlap(&other);
+                    if one.clash.is_some() || entry.may_touch || before.may_touch || common.is_empty() {
+                        continue;
+                    }
+                    let common = gc_kernel::mesh(&common, 0.0, stop)?;
+                    let volume = common.volume();
+                    if volume >= CLASH_FROM {
+                        one.clash = box_of(&common).map(|b| (volume, b));
+                        one.clash_with = Some(before.name.clone());
+                    }
+                }
+                earlier.push((entry, other));
+            }
+        }
+        out.push(one);
+    }
+    Some(out)
 }
 
 struct Building {
@@ -100,6 +182,10 @@ pub struct Session {
     slicing: Option<Receiver<Result<PathBuf, String>>>,
     slicer: Option<PathBuf>,
     pub leaving: Option<Leaving>,
+    /// What is known about each thing shown beside the part.
+    beside: Vec<BesideState>,
+    /// The one whose place is being typed.
+    beside_open: Option<usize>,
 }
 
 impl Drop for Session {
@@ -143,6 +229,8 @@ impl Session {
             slicing: None,
             slicer: find_slicer(),
             leaving: None,
+            beside: Vec::new(),
+            beside_open: None,
         }
     }
 
@@ -692,6 +780,59 @@ impl App {
                                 .map(|p| [p[0] + centre[0], p[1] + centre[1], p[2]]),
                         );
                     }
+                    // Where something is in the way, both it and the part
+                    // are shown red.
+                    let clashes: Vec<Bounds> = built
+                        .beside
+                        .iter()
+                        .filter_map(|b| b.clash.map(|(_, at)| at))
+                        .collect();
+                    let in_clash = |t: &[[f32; 3]; 3]| {
+                        let mid = [0, 1, 2].map(|k| (t[0][k] + t[1][k] + t[2][k]) / 3.0);
+                        clashes
+                            .iter()
+                            .any(|b| (0..3).all(|k| mid[k] > b.lo[k] - 0.3 && mid[k] < b.hi[k] + 0.3))
+                    };
+                    if !clashes.is_empty() {
+                        for (t, colour) in mesh.triangles.iter().enumerate().map(|(t, _)| t).zip(colors.iter_mut()) {
+                            if in_clash(&mesh.corners(t)) {
+                                let shade = colour[2] as f32 / 228.0;
+                                *colour = [(235.0 * shade) as u8, (70.0 * shade) as u8, (60.0 * shade) as u8, 255];
+                            }
+                        }
+                    }
+                    for one in &built.beside {
+                        let Some((other, normals)) = &one.surface else {
+                            continue;
+                        };
+                        for (t, n) in normals.iter().enumerate() {
+                            let corners = other.corners(t);
+                            let shade =
+                                (0.62 + 0.30 * n[2] + 0.10 * n[0] + 0.05 * n[1]).clamp(0.2, 1.0);
+                            // Grey, or red when it is in the way of something.
+                            let base = if one.clash.is_some() {
+                                [235.0, 96.0, 82.0]
+                            } else {
+                                [176.0, 178.0, 186.0]
+                            };
+                            colors.push([
+                                (base[0] * shade) as u8,
+                                (base[1] * shade) as u8,
+                                (base[2] * shade) as u8,
+                                255,
+                            ]);
+                            triangles.push(corners.map(|p| [p[0] + centre[0], p[1] + centre[1], p[2]]));
+                        }
+                    }
+                    session.beside = built
+                        .beside
+                        .iter()
+                        .map(|b| BesideState {
+                            problem: b.problem.clone(),
+                            clash: b.clash,
+                            clash_with: b.clash_with.clone(),
+                        })
+                        .collect();
                     self.renderer.set_mesh(&triangles, &colors);
                     (self.solid_shown, self.painted_shown) = ((triangles, colors), None);
                     self.generation += 1;
@@ -732,19 +873,50 @@ impl App {
                     (Some(s), Some(m)) => gc_kernel::surface_normals(s, m),
                     _ => gc_kernel::surface_normals(&solid, &mesh),
                 };
-                let _ = tx.send(Built {
-                    model,
-                    mesh,
-                    opened,
-                    normals,
-                    cut,
-                    problems: solid.problems,
-                    bounds: solid.bounds,
-                });
+                if let Some(beside) = build_beside(&model, &solid, &stop) {
+                    let _ = tx.send(Built {
+                        model,
+                        mesh,
+                        opened,
+                        normals,
+                        cut,
+                        problems: solid.problems,
+                        bounds: solid.bounds,
+                        beside,
+                    });
+                }
             }
             wake.request_repaint();
         });
         session.building = Some(Building { rx, cancel });
+    }
+
+    /// Show the design stored in another file beside this part.
+    pub(super) fn design_add_beside(&mut self, path: &Path) {
+        let Some(session) = &mut self.design else {
+            return;
+        };
+        let found = std::fs::read(path)
+            .map_err(|e| format!("Could not read {}: {e}", path.display()))
+            .and_then(|bytes| {
+                gc_model::extract(&bytes).ok_or_else(|| {
+                    format!(
+                        "{} holds no design made here, so it cannot be shown beside the part",
+                        path.display()
+                    )
+                })
+            });
+        match found {
+            Ok(other) => {
+                let before = session.model.clone();
+                let name = other.name.clone();
+                session.model.beside.push(gc_model::Beside::part(other));
+                session.beside_open = Some(session.model.beside.len() - 1);
+                session.commit(before, None);
+                self.say(format!("\"{name}\" is shown beside the part"));
+            }
+            Err(why) => self.error = Some(why),
+        }
     }
 
     pub(super) fn design_export_stl(&mut self, path: &Path) {
@@ -916,6 +1088,11 @@ impl App {
         let Some(session) = &self.design else {
             return;
         };
+        if purpose == DialogPurpose::DesignBeside {
+            self.dialog_purpose = purpose;
+            self.file_dialog.pick_file();
+            return;
+        }
         let extension = if purpose == DialogPurpose::DesignStl {
             "stl"
         } else {
@@ -1266,6 +1443,127 @@ impl App {
                 }
                 _ => {}
             }
+        }
+        ui.add_space(12.0);
+
+        // ---- shown with it ----
+        ui.heading("Shown with it");
+        ui.weak("A bought part or another design, to see whether they fit together. It is not printed.");
+        let current = session.is_current();
+        let mut remove = None;
+        for i in 0..session.model.beside.len() {
+            let state = session.beside.get(i).cloned().unwrap_or_default();
+            let open = session.beside_open == Some(i);
+            let mut toggle = false;
+            ui.horizontal(|ui| {
+                let entry = &mut session.model.beside[i];
+                let mut on = !entry.off;
+                if ui
+                    .checkbox(&mut on, "")
+                    .on_hover_text("Show it beside the part")
+                    .changed()
+                {
+                    entry.off = !on;
+                }
+                if ui
+                    .selectable_label(open, &entry.name)
+                    .on_hover_text("Its place, in numbers")
+                    .clicked()
+                {
+                    toggle = true;
+                }
+                if let Some(problem) = &state.problem {
+                    ui.colored_label(ui.visuals().error_fg_color, "problem")
+                        .on_hover_text(problem);
+                }
+            });
+            if toggle {
+                session.beside_open = if open { None } else { Some(i) };
+            }
+            let entry = &session.model.beside[i];
+            if let (Some((volume, at)), false, true) = (state.clash, entry.off, current) {
+                let size = at.size();
+                let mid = [0, 1, 2].map(|k| (at.lo[k] + at.hi[k]) / 2.0);
+                let tidy = |v: f32| {
+                    let v = (v * 10.0).round() / 10.0;
+                    short(if v == 0.0 { 0.0 } else { v as f64 })
+                };
+                ui.colored_label(
+                    ui.visuals().warn_fg_color,
+                    format!(
+                        "In the way of {}: they overlap by {} mm³, {} x {} x {} mm around x {}, y {}, z {}. It is shown red.",
+                        state.clash_with.as_ref().map_or("the part".to_string(), |name| format!("\"{name}\"")),
+                        if volume >= 10.0 { format!("{volume:.0}") } else { format!("{volume:.1}") },
+                        tidy(size[0]),
+                        tidy(size[1]),
+                        tidy(size[2]),
+                        tidy(mid[0]),
+                        tidy(mid[1]),
+                        tidy(mid[2]),
+                    ),
+                );
+            } else if current && !entry.off && state.problem.is_none() && !entry.may_touch {
+                ui.weak("Nothing in the way.");
+            }
+            if open {
+                let env = &session.resolved.env.0;
+                let entry = &mut session.model.beside[i];
+                egui::Grid::new(("beside", i)).num_columns(2).show(ui, |ui| {
+                    ui.label("Name");
+                    ui.add(egui::TextEdit::singleline(&mut entry.name).desired_width(170.0));
+                    ui.end_row();
+                    if let gc_model::What::Bought { kind, length } = &mut entry.what {
+                        if kind.length().is_some() {
+                            row(ui, "Length", length, env);
+                        }
+                    }
+                    row_tip(ui, "To the right", "How far its zero point lies to the right of the part's", &mut entry.shift[0], env);
+                    row_tip(ui, "To the back", "How far its zero point lies behind the part's", &mut entry.shift[1], env);
+                    row_tip(ui, "Up", "How far its zero point lies above the bed", &mut entry.shift[2], env);
+                    ui.label("Turned around").on_hover_text("It is turned around its own zero point first, then moved");
+                    combo(
+                        ui,
+                        &format!("beside axis {i}"),
+                        &mut entry.axis,
+                        &Axis::ALL.map(|a| (a, a.label())),
+                    );
+                    ui.end_row();
+                    row(ui, "By degrees", &mut entry.angle, env);
+                });
+                if let gc_model::What::Bought { kind, .. } = &entry.what {
+                    ui.weak(format!("{}. Sizes from the catalogue: measure yours before trusting a tight fit.", kind.zero()));
+                } else {
+                    ui.weak("A copy of the other design as it was when added. Its zero point is the middle of its footprint, on the bed.");
+                }
+                ui.checkbox(&mut entry.may_touch, "It sits inside the part on purpose")
+                    .on_hover_text("For a pressed-in nut or a shaft in a tight socket: an overlap is then not reported");
+                if icons::button(ui, "Take it away").clicked() {
+                    remove = Some(i);
+                }
+            }
+        }
+        if let Some(i) = remove {
+            session.model.beside.remove(i);
+            session.beside_open = None;
+        }
+        ui.horizontal(|ui| {
+            egui::ComboBox::from_id_salt("add beside")
+                .selected_text("Add a bought part")
+                .width(170.0)
+                .show_ui(ui, |ui| {
+                    for kind in gc_model::Bought::ALL {
+                        if ui.selectable_label(false, kind.label()).clicked() {
+                            session.model.beside.push(gc_model::Beside::bought(kind));
+                            session.beside_open = Some(session.model.beside.len() - 1);
+                        }
+                    }
+                });
+        });
+        if icons::button(ui, "Add another design…")
+            .on_hover_text("A G-code file with a design made here: shown beside this part, to see whether they fit")
+            .clicked()
+        {
+            ask = Some(DialogPurpose::DesignBeside);
         }
         ui.add_space(12.0);
 

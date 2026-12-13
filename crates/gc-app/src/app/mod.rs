@@ -108,6 +108,8 @@ enum DialogPurpose {
     DesignGcode,
     DesignStl,
     DesignSave,
+    /// Another design's file, to show beside the part being designed.
+    DesignBeside,
     /// A sliced G-code file to take the printer's slicer settings from.
     SliceProfile,
     /// An STL file to print on the same bed as the part.
@@ -1686,6 +1688,7 @@ impl App {
                 DialogPurpose::DesignGcode => self.design_make_gcode(&path, ctx),
                 DialogPurpose::DesignStl => self.design_export_stl(&path),
                 DialogPurpose::DesignSave => self.design_save_only(&path),
+                DialogPurpose::DesignBeside => self.design_add_beside(&path),
                 DialogPurpose::SliceProfile => self.take_profile(&path),
                 DialogPurpose::PlatePart => match slicing::add_to_plate(&path) {
                     Ok(done) => self.say(&done),

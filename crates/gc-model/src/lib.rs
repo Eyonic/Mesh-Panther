@@ -8,12 +8,14 @@
 //! Coordinates are mm. The part's own origin is the middle of its
 //! footprint on the bed: x to the right, y to the back, z up from the bed.
 
+mod beside;
 mod embed;
 pub mod showcase;
 mod expr;
 
 use serde::{Deserialize, Serialize};
 
+pub use beside::{Beside, Bought, Placed, What};
 pub use embed::{embed, extract, strip};
 pub use expr::{eval, name_problem, Env};
 
@@ -285,6 +287,9 @@ pub struct Model {
     pub name: String,
     pub params: Vec<Param>,
     pub features: Vec<Feature<Num>>,
+    /// Shown beside the part to see whether they fit; never printed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub beside: Vec<Beside>,
 }
 
 type Fallible<U> = Result<U, String>;
@@ -653,6 +658,7 @@ impl Model {
             name: name.to_string(),
             params: Vec::new(),
             features: Vec::new(),
+            beside: Vec::new(),
         }
     }
 
