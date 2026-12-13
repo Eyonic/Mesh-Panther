@@ -782,6 +782,172 @@ pub fn wall_hook() -> Model {
     model
 }
 
+/// A test piece for a printer and a slicer: two bridges, two leaning
+/// faces, a shelf that needs supports, thin walls, pins, small holes
+/// and two posts to show stringing.
+pub fn print_test() -> Model {
+    let mut model = Model::new("print test");
+    sizes(&mut model, &[("deep", "8"), ("base", "2")]);
+    model.features.push(pulled(
+        "Base",
+        Op::Add,
+        Plane::Top,
+        "0",
+        "base",
+        vec![figure(Kind2::Rect {
+            x: n("0"),
+            y: n("0"),
+            w: n("80"),
+            h: n("50"),
+            r: n("3"),
+        })],
+    ));
+    // Seen from the front: three legs under one beam, 20 and 36 mm apart.
+    let bridges = vec![
+        [-38.0, 1.0],
+        [-34.0, 1.0],
+        [-34.0, 12.0],
+        [-14.0, 12.0],
+        [-14.0, 1.0],
+        [-10.0, 1.0],
+        [-10.0, 12.0],
+        [26.0, 12.0],
+        [26.0, 1.0],
+        [30.0, 1.0],
+        [30.0, 14.0],
+        [-38.0, 14.0],
+    ];
+    model.features.push(pulled(
+        "Bridges 20 and 36",
+        Op::Add,
+        Plane::Front,
+        "13",
+        "deep",
+        vec![figure(Kind2::Poly { points: bridges })],
+    ));
+    // A stem that leans out 45 degrees to the left and 55 to the right.
+    let leaning = vec![
+        [-30.0, 1.0],
+        [-24.0, 1.0],
+        [-24.0, 5.0],
+        [-12.6, 13.0],
+        [-38.0, 13.0],
+        [-30.0, 5.0],
+    ];
+    model.features.push(pulled(
+        "Leaning 45 and 55",
+        Op::Add,
+        Plane::Front,
+        "-21",
+        "deep",
+        vec![figure(Kind2::Poly { points: leaning })],
+    ));
+    // A shelf on a post, hanging free on both sides: this wants supports.
+    let shelf = vec![
+        [10.0, 1.0],
+        [16.0, 1.0],
+        [16.0, 10.0],
+        [34.0, 10.0],
+        [34.0, 13.0],
+        [4.0, 13.0],
+        [4.0, 10.0],
+        [10.0, 10.0],
+    ];
+    model.features.push(pulled(
+        "Shelf on a post",
+        Op::Add,
+        Plane::Front,
+        "-4",
+        "deep",
+        vec![figure(Kind2::Poly { points: shelf })],
+    ));
+    for (name, x, w) in [
+        ("Wall 0.45", "2", "0.45"),
+        ("Wall 0.8", "8", "0.8"),
+        ("Wall 1.2", "14", "1.2"),
+    ] {
+        model.features.push(pulled(
+            name,
+            Op::Add,
+            Plane::Top,
+            "1",
+            "7",
+            vec![figure(Kind2::Rect {
+                x: n(x),
+                y: n("-17"),
+                w: n(w),
+                h: n("10"),
+                r: n("0"),
+            })],
+        ));
+    }
+    for (name, x, d) in [("Pin 2", "21", "2"), ("Pin 3", "27", "3")] {
+        model.features.push(pulled(
+            name,
+            Op::Add,
+            Plane::Top,
+            "1",
+            "9",
+            vec![figure(Kind2::Circle {
+                x: n(x),
+                y: n("-17"),
+                d: n(d),
+            })],
+        ));
+    }
+    model.features.push(pulled(
+        "Posts for strings",
+        Op::Add,
+        Plane::Top,
+        "1",
+        "21",
+        vec![
+            figure(Kind2::Circle {
+                x: n("35"),
+                y: n("-19"),
+                d: n("5"),
+            }),
+            figure(Kind2::Circle {
+                x: n("35"),
+                y: n("20"),
+                d: n("5"),
+            }),
+        ],
+    ));
+    model.features.push(pulled(
+        "Holes 2, 3, 4 and a slot",
+        Op::Cut,
+        Plane::Top,
+        "-1",
+        "4",
+        vec![
+            figure(Kind2::Circle {
+                x: n("-33"),
+                y: n("0"),
+                d: n("2"),
+            }),
+            figure(Kind2::Circle {
+                x: n("-27"),
+                y: n("0"),
+                d: n("3"),
+            }),
+            figure(Kind2::Circle {
+                x: n("-20"),
+                y: n("0"),
+                d: n("4"),
+            }),
+            figure(Kind2::Slot {
+                x1: n("-13"),
+                y1: n("-3"),
+                x2: n("-13"),
+                y2: n("3"),
+                w: n("1"),
+            }),
+        ],
+    ));
+    model
+}
+
 /// All example parts, simplest first.
 pub fn all() -> Vec<Model> {
     vec![
@@ -795,5 +961,6 @@ pub fn all() -> Vec<Model> {
         gear(),
         pen_holder(),
         fan_wheel(),
+        print_test(),
     ]
 }

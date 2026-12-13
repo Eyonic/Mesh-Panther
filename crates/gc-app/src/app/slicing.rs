@@ -1164,8 +1164,12 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         tree_apart: if s.tree_apart > 0.0 { s.tree_apart as f64 } else { number("support_tree_branch_distance", number("tree_support_branch_distance", 0.0)) }.clamp(0.0, 20.0),
         tree_tip: number("support_tree_tip_diameter", number("tree_support_tip_diameter", 0.0)).clamp(0.0, 10.0),
         tree_thick: number("support_tree_branch_diameter", number("tree_support_branch_diameter", 0.0)).clamp(0.0, 30.0),
-        support_air_below: match number("support_material_bottom_contact_distance", 0.0) {
-            d if d > 0.0 => (d / (s.layer as f64).max(0.05)).round().clamp(1.0, 3.0) as usize,
+        // (In the profile, 0 under a support means "the same as above
+        // it"; only a profile that asks for no gap above either, for
+        // supports that wash away, gets none.)
+        support_air_below: match (number("support_material_bottom_contact_distance", 0.0), number("support_material_contact_distance", 0.2)) {
+            (d, _) if d > 0.0 => (d / (s.layer as f64).max(0.05)).round().clamp(1.0, 3.0) as usize,
+            (_, above) if above > 0.0 => (above / (s.layer as f64).max(0.05)).round().clamp(1.0, 3.0) as usize,
             _ if s.support_air_below => 1,
             _ => 0,
         },
@@ -1248,10 +1252,15 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
             _ => base.support_angle,
         },
         support_spacing: number("support_material_spacing", base.support_spacing).clamp(0.2, 10.0),
-        support_air: if s.support_loose {
-            2
-        } else {
-            (number("support_material_contact_distance", 0.2) / (s.layer as f64).max(0.05)).round().clamp(1.0, 3.0) as usize
+        // The underside over a support is laid as a bridge: a round
+        // strand as thick as the nozzle hole, which hangs lower than the
+        // layer it belongs to. The gap is measured from under that
+        // strand, or it would lie right on the support and weld to it.
+        support_air: {
+            let layer = (s.layer as f64).max(0.05);
+            let hangs = if number("thick_bridges", 1.0) != 0.0 { (number("nozzle_diameter", 0.4) - layer).max(0.0) } else { 0.0 };
+            let air = (((number("support_material_contact_distance", 0.2) + hangs) / layer) - 0.01).ceil().clamp(1.0, 3.0) as usize;
+            if s.support_loose { (air + 1).min(3) } else { air }
         },
         support_roof_spacing: number("support_material_interface_spacing", base.support_roof_spacing).clamp(0.0, 5.0),
         support_roof_layers: number("support_material_interface_layers", base.support_roof_layers as f64).clamp(0.0, 10.0) as usize,

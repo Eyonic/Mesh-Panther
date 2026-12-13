@@ -342,6 +342,31 @@ hanging slot whose top is printed across open air, no supports).
 It came out clean: a closed first layer, a straight wall, round holes
 and a slot without sagging. The owner's verdict: "it looks perfect".
 
+A third part, also that day, was drawn for the purpose: the example
+"print test", an 80 x 50 mm plate carrying two bridges (20 and 36 mm),
+faces leaning 45 and 55 degrees, a shelf on supports, walls of 0.45,
+0.8 and 1.2 mm, pins of 2 and 3 mm, holes of 2, 3 and 4 mm with a
+1 mm slot, and two posts 39 mm apart to show stringing.
+
+| | predicted by the program | measured by the printer |
+|---|---|---|
+| print time | 1 h 44 min 33 s | 1 h 45 min 27 s |
+| filament | 5.22 m | 5.21 m |
+
+What came out well: both bridges held (a strand or two sagging under
+the longer one), both leaning faces, all three walls, the pins, the
+posts without strings, the larger holes and the slot. The 2 mm hole
+came out very small.
+
+What failed: the supports would not come off. Two faults in the
+slicer, both mended since. The underside over a support is laid as a
+bridge, a round strand as thick as the nozzle hole, which hangs lower
+than its layer; the gap was not measured from under that strand, so
+it lay right on the support. And a profile's 0 for the gap under a
+support that stands on the part means "the same as above it", not
+"none". The mended gaps are measured in the sliced file; they still
+have to be shown in plastic.
+
 Two lessons went back into how the program is used:
 
 - The very first attempt was stopped after a minute and a half. The
@@ -350,7 +375,7 @@ Two lessons went back into how the program is used:
   does this part want supports?") and the line was not taken
   seriously. Turned over (`upside-down`), the same part printed
   without supports.
-- Two parts on one printer say the basics work. Supports, long
-  bridges, fine detail and the tuning prints still have to show
-  themselves in plastic.
+- Three parts on one printer say the basics work. Supports that come
+  off, and the tuning prints, still have to show themselves in
+  plastic.
 
