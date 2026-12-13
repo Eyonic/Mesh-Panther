@@ -30,9 +30,19 @@
   fit. "It sits inside the part on purpose" silences the warning for a
   pressed-in nut. The example "servo mount" shows it. Not there yet:
   moving them with the mouse, and turning about more than one axis.
+- A hole can be sized for a screw from M2 to M8 in three ways: the
+  screw slides through, bites into the plastic (cuts its own thread),
+  or goes in a brass insert melted in. The insert sizes are the common
+  ones; makers differ.
+- **The guide.** Every part of the screen comes with a line of
+  explanation. The (i) button at the top right hides them all at once
+  and brings them back; the same words stay in the hover text.
+- The buttons that make the G-code and print stay in sight at the foot
+  of the left column, however long the list above them is.
 - The solid is rebuilt in the background after every change (about a
   tenth of a second for a small part) and shown next to the drawing.
-- "Make G-code" slices it with an installed PrusaSlicer and stores the
+- "Make G-code" slices it with gcode-cad's own slicer (or with
+  PrusaSlicer, when that is installed and chosen) and stores the
   design in comment lines of the file, so "Edit design" reopens it. A
   design can also be saved as STL.
 - Parts are sliced with PrusaSlicer's standard settings, or exactly like
@@ -80,8 +90,7 @@ Fewer steps
 - An unsaved design is written to a recovery file every few seconds and
   comes back when the program is started after a crash.
 
-Not built yet: its own slicer (G-code from a design or blueprint needs
-PrusaSlicer installed, and there is no STL import), the AI assistant,
+Not built yet: STL import, the AI assistant,
 clicking faces and edges of the solid,
 the webcam and the files stored on the printer.
 

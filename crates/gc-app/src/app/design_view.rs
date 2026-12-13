@@ -975,9 +975,11 @@ impl App {
         let Some(session) = &mut self.design else {
             return;
         };
-        let Some(slicer) = session.slicer.clone() else {
-            return;
-        };
+        // (Its own slicer needs no program beside it.)
+        if session.slicer.is_none() {
+            self.settings.slice.own = true;
+        }
+        let slicer = session.slicer.clone().unwrap_or_default();
         let out = if path.extension().is_none() {
             path.with_extension("gcode")
         } else {
@@ -1187,6 +1189,7 @@ impl App {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 egui::widgets::global_theme_preference_buttons(ui);
+                super::help::switch(ui, &mut self.settings.guide);
                 if let Some((message, when)) = &self.status {
                     if when.elapsed() < std::time::Duration::from_secs(8) {
                         ui.label(message);
@@ -1206,7 +1209,6 @@ impl App {
             return;
         };
         let mut ask: Option<DialogPurpose> = None;
-        let mut save = false;
 
         ui.add_space(4.0);
         ui.horizontal(|ui| {
@@ -1216,8 +1218,7 @@ impl App {
         ui.add_space(8.0);
 
         // ---- named sizes ----
-        ui.heading("Sizes");
-        ui.weak("Give a size a name and use it in any field: width/2 - 5");
+        super::help::heading(ui, "Sizes", "Give a size a name and use it in any field: width/2 - 5");
         let mut remove = None;
         let mut renamed: Option<(usize, String)> = None;
         egui::Grid::new("design-params")
@@ -1295,8 +1296,7 @@ impl App {
         ui.add_space(10.0);
 
         // ---- steps ----
-        ui.heading("Steps");
-        ui.weak("The part is built from top to bottom.");
+        super::help::heading(ui, "Steps", "The part is built from top to bottom.");
         let mut action: Option<(&str, usize)> = None;
         for i in 0..session.model.features.len() {
             let problem = session
@@ -1447,8 +1447,7 @@ impl App {
         ui.add_space(12.0);
 
         // ---- shown with it ----
-        ui.heading("Shown with it");
-        ui.weak("A bought part or another design, to see whether they fit together. It is not printed.");
+        super::help::heading(ui, "Shown with it", "A bought part or another design, to see whether they fit together. It is not printed.");
         let current = session.is_current();
         let mut remove = None;
         for i in 0..session.model.beside.len() {
@@ -1503,7 +1502,7 @@ impl App {
                     ),
                 );
             } else if current && !entry.off && state.problem.is_none() && !entry.may_touch {
-                ui.weak("Nothing in the way.");
+                super::help::guide(ui, "Nothing in the way.");
             }
             if open {
                 let env = &session.resolved.env.0;
@@ -1531,9 +1530,9 @@ impl App {
                     row(ui, "By degrees", &mut entry.angle, env);
                 });
                 if let gc_model::What::Bought { kind, .. } = &entry.what {
-                    ui.weak(format!("{}. Sizes from the catalogue: measure yours before trusting a tight fit.", kind.zero()));
+                    super::help::guide(ui, format!("{}. Sizes from the catalogue: measure yours before trusting a tight fit.", kind.zero()));
                 } else {
-                    ui.weak("A copy of the other design as it was when added. Its zero point is the middle of its footprint, on the bed.");
+                    super::help::guide(ui, "A copy of the other design as it was when added. Its zero point is the middle of its footprint, on the bed.");
                 }
                 ui.checkbox(&mut entry.may_touch, "It sits inside the part on purpose")
                     .on_hover_text("For a pressed-in nut or a shaft in a tight socket: an overlap is then not reported");
@@ -1600,49 +1599,14 @@ impl App {
             ui.weak("There is no part yet.");
         }
         ui.add_space(6.0);
-        let big = |ui: &mut egui::Ui, text: &str| {
-            ui.add_sized([ui.available_width(), 30.0], egui::Button::new(text))
-        };
-        if session.slicer.is_some() {
-            if let Some(action) = slicing::settings_ui(ui, &mut self.settings.slice, session.overhang, session.bounds.map_or([0.0; 3], |b| b.size())) {
-                        self.profile_action = Some(action);
-                    }
-            ui.add_space(6.0);
-            if session.slicing.is_some() {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label("Making the G-code…");
-                });
-            } else {
-                if let Some(path) = &session.path {
-                    let name = path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    if big(ui, &format!("Make G-code in {name}")).clicked() {
-                        self.print_wanted = false;
-                        save = true;
-                    }
-                }
-                if icons::big(ui, "Make G-code as…").clicked() {
-                    self.print_wanted = false;
-                    ask = Some(DialogPurpose::DesignGcode);
-                }
-                if icons::big(ui, "Make G-code and print…")
-                    .on_hover_text("Slices the part and opens the printer's send dialog; nothing is sent before you confirm there")
-                    .clicked()
-                {
-                    self.print_wanted = true;
-                    save = true;
-                }
-            }
-            ui.weak(format!("Sliced by {}. The file remembers this design: open it later and click Edit design.", if self.settings.slice.own { "gcode-cad's own slicer" } else { "PrusaSlicer" }));
-        } else {
-            ui.weak("gcode-cad has no slicer of its own yet. Install PrusaSlicer to make G-code here, or save an STL for your own slicer.");
-            if icons::big(ui, "Save the design…").clicked() {
-                ask = Some(DialogPurpose::DesignSave);
-            }
+        // Without PrusaSlicer the part is sliced by gcode-cad itself.
+        if session.slicer.is_none() {
+            self.settings.slice.own = true;
         }
+        if let Some(action) = slicing::settings_ui(ui, &mut self.settings.slice, session.overhang, session.bounds.map_or([0.0; 3], |b| b.size())) {
+            self.profile_action = Some(action);
+        }
+        super::help::guide(ui, format!("Sliced by {}. The file remembers this design: open it later and click Edit design.", if self.settings.slice.own { "gcode-cad's own slicer" } else { "PrusaSlicer" }));
         ui.add_space(4.0);
         if icons::big(ui, "Save as STL…")
             .on_hover_text("A 3D model file for any slicer")
@@ -1652,6 +1616,56 @@ impl App {
         }
 
         self.design = Some(session);
+        if let Some(purpose) = ask {
+            self.design_ask_file(purpose);
+        }
+    }
+
+    /// The way on from the design, always in sight at the foot of the
+    /// left column: slice it, and print it.
+    pub(super) fn design_go(&mut self, ui: &mut egui::Ui) {
+        let Some(session) = &self.design else {
+            return;
+        };
+        let mut ask: Option<DialogPurpose> = None;
+        let mut save = false;
+        ui.add_space(6.0);
+        if session.slicing.is_some() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Making the G-code…");
+            });
+        } else {
+            if icons::big(ui, "Make G-code and print…")
+                .on_hover_text("Slices the part and opens the printer's send dialog; nothing is sent before you confirm there")
+                .clicked()
+            {
+                self.print_wanted = true;
+                save = true;
+            }
+            if let Some(path) = &session.path {
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                if ui
+                    .add_sized([ui.available_width(), 26.0], egui::Button::new(format!("Make G-code in {name}")))
+                    .on_hover_text("Slices the part into the file it was opened from")
+                    .clicked()
+                {
+                    self.print_wanted = false;
+                    save = true;
+                }
+            }
+            if icons::big(ui, "Make G-code as…")
+                .on_hover_text("Slices the part into a file you name, to look at its layers before printing")
+                .clicked()
+            {
+                self.print_wanted = false;
+                ask = Some(DialogPurpose::DesignGcode);
+            }
+        }
+        ui.add_space(4.0);
         if save {
             self.design_save(ui.ctx());
         }
@@ -1795,7 +1809,7 @@ impl App {
                     row(ui, &format!("Axis {}", labels[0]), &mut at[0], &env);
                     row(ui, &format!("Axis {}", labels[1]), &mut at[1], &env);
                 });
-                ui.weak("In the drawing, the left edge is the axis: draw the profile to the right of it.");
+                super::help::guide(ui, "In the drawing, the left edge is the axis: draw the profile to the right of it.");
             }
             Body::Hole {
                 axis,
@@ -1808,7 +1822,7 @@ impl App {
                 head_depth,
             } => {
                 // How the screw will sit: remembered while the program runs.
-                let use_id = egui::Id::new("design screw use");
+                let use_id = egui::Id::unique("design screw use");
                 let mut screw_use = ui
                     .data(|d| d.get_temp::<u8>(use_id))
                     .map_or(gc_model::ScrewUse::Through, |n| gc_model::ScrewUse::ALL[(n as usize).min(2)]);
@@ -1909,7 +1923,7 @@ impl App {
                     );
                     ui.end_row();
                 });
-                ui.weak("Hollows out everything the steps above it made.");
+                super::help::guide(ui, "Hollows out everything the steps above it made.");
             }
         }
 
@@ -1967,7 +1981,7 @@ impl App {
                         }
                     });
                     if matches!(shape.kind, Kind2::Poly { .. }) {
-                        ui.weak("Drag the points in the drawing. Click a line to add a point, right-click a point to remove it.");
+                        super::help::guide(ui, "Drag the points in the drawing. Click a line to add a point, right-click a point to remove it.");
                     }
                     ui.horizontal(|ui| {
                         ui.checkbox(&mut shape.hole, "Take it away from the others");
@@ -2608,6 +2622,7 @@ impl App {
         egui::Panel::left("design-steps")
             .default_size(330.0)
             .show(ui, |ui| {
+                egui::Panel::bottom("design-go").show(ui, |ui| self.design_go(ui));
                 egui::ScrollArea::vertical()
                     .id_salt("design-left")
                     .show(ui, |ui| self.design_left(ui));

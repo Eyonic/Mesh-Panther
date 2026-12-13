@@ -4387,9 +4387,11 @@ impl App {
         let Some(session) = &mut self.blueprint else {
             return;
         };
-        let Some(slicer) = session.slicer.clone() else {
-            return;
-        };
+        // (Its own slicer needs no program beside it.)
+        if session.slicer.is_none() {
+            self.settings.slice.own = true;
+        }
+        let slicer = session.slicer.clone().unwrap_or_default();
         let out = if path.extension().is_none() {
             path.with_extension("gcode")
         } else {
@@ -4779,21 +4781,22 @@ impl App {
             icons::toggle(ui, &mut self.settings.show_bed, "Bed");
             ui.separator();
             let busy = session.slicing.is_some();
-            let can_slice = session.slicer.is_some() && !busy;
+            // (Its own slicer is always there; PrusaSlicer is only another choice.)
+            let can_slice = !busy;
             if busy {
                 ui.spinner();
             }
             ui.add_enabled_ui(can_slice, |ui| {
                 if icons::named(ui, "send-print", "Send to the printer")
                     .on_hover_text("Makes the G-code and opens the printer's send dialog; nothing is sent before you confirm there")
-                    .on_disabled_hover_text("Needs PrusaSlicer installed")
+                    .on_disabled_hover_text("The G-code is being made")
                     .clicked()
                 {
                     wanted = Some("print");
                 }
                 if icons::named(ui, "make-gcode", "Make G-code…")
                     .on_hover_text("Save the sliced part as a G-code file")
-                    .on_disabled_hover_text("Needs PrusaSlicer installed")
+                    .on_disabled_hover_text("The G-code is being made")
                     .clicked()
                 {
                     wanted = Some("gcode");
@@ -4845,6 +4848,7 @@ impl App {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 egui::widgets::global_theme_preference_buttons(ui);
+                super::help::switch(ui, &mut self.settings.guide);
                 if let Some((message, when)) = &self.status {
                     if when.elapsed() < std::time::Duration::from_secs(8) {
                         ui.label(message);
@@ -5051,7 +5055,7 @@ impl App {
                     ui.checkbox(&mut session.show_photo, "Show the photo behind the drawing");
                     ui.add_space(10.0);
                     ui.strong("A case for it");
-                    ui.weak("Makes a box that the thing in the photo fits in, with a lid. Set its real size first.");
+                    super::help::guide(ui, "Makes a box that the thing in the photo fits in, with a lid. Set its real size first.");
                     ui.horizontal(|ui| {
                         if ui.button("Box").on_hover_text("A plain box with room for it").clicked() {
                             session.case_wanted = Some((false, false));
@@ -5099,7 +5103,7 @@ impl App {
                                 .text("brush size")
                                 .show_value(false),
                         );
-                        ui.weak("Paint on the photo in the middle. Draw adds what the tracing missed; Erase removes what does not belong. Every stroke traces the photo again, so use the brush before moving points by hand.");
+                        super::help::guide(ui, "Paint on the photo in the middle. Draw adds what the tracing missed; Erase removes what does not belong. Every stroke traces the photo again, so use the brush before moving points by hand.");
                     }
                     let strokes = session.photo.as_ref().map_or(0, |p| p.strokes.len());
                     if strokes > 0 {
@@ -5261,7 +5265,7 @@ impl App {
                         "Green shapes in the {} drawing: bumps, pockets and holes.",
                         dv.label().to_lowercase()
                     ));
-                    ui.weak("• Drag inside a shape to move it\n• Drag its points to reshape it");
+                    super::help::guide(ui, "• Drag inside a shape to move it\n• Drag its points to reshape it");
                     ui.add_space(6.0);
                     let size = session.bp.view_size(dv);
                     let own = session.bp.shape(dv).loops.len();
@@ -5692,7 +5696,7 @@ impl App {
                     }
                     ui.add_space(6.0);
                     ui.strong("Add a detail");
-                    ui.weak("Starts as a bump; choose bump, pocket or hole above.");
+                    super::help::guide(ui, "Starts as a bump; choose bump, pocket or hole above.");
                     if let Some(kind) = palette(ui, "Add a detail") {
                         session.bp.details.push(Detail {
                             outline: new_basic(kind, size),
@@ -5730,7 +5734,7 @@ impl App {
             3 => {
                 
                 ui.label("Measure the real thing and type it in.");
-                ui.weak("Every drawing also shows its own two sizes, below it and to its left; they can be changed there too.");
+                super::help::guide(ui, "Every drawing also shows its own two sizes, below it and to its left; they can be changed there too.");
                 ui.add_space(6.0);
                 let bp = &mut session.bp;
                 let (w0, h0, d0) = (bp.width, bp.height, bp.depth);
@@ -5870,7 +5874,7 @@ impl App {
                     volume * DENSITY
                 ));
                 ui.add_space(8.0);
-                if session.slicer.is_some() {
+                if session.slicer.is_some() || self.settings.slice.own {
                     if let Some(action) = slicing::settings_ui(ui, &mut self.settings.slice, session.overhang, [session.bp.width, session.bp.depth, session.bp.height]) {
                         self.profile_action = Some(action);
                     }
@@ -5903,9 +5907,9 @@ impl App {
                             make_gcode = true;
                         }
                     }
-                    ui.weak(format!("Sliced by {}. The file remembers this blueprint, so you can open it later and click Edit blueprint.", if self.settings.slice.own { "gcode-cad's own slicer" } else { "PrusaSlicer" }));
+                    super::help::guide(ui, format!("Sliced by {}. The file remembers this blueprint, so you can open it later and click Edit blueprint.", if self.settings.slice.own { "gcode-cad's own slicer" } else { "PrusaSlicer" }));
                 } else {
-                    ui.weak("gcode-cad has no slicer of its own yet. Install PrusaSlicer to make G-code here, or save an STL for your own slicer.");
+                    ui.weak("Tick \"Use gcode-cad's own slicer\" above to make G-code here, or install PrusaSlicer.");
                 }
                 ui.add_space(8.0);
                 if icons::big(ui, "Save as STL…")
@@ -5922,7 +5926,7 @@ impl App {
             ui.add_space(10.0);
             ui.separator();
             ui.strong(format!("{} points selected", session.multi.len()));
-            ui.weak("Drag one of them to move them all.");
+            super::help::guide(ui, "Drag one of them to move them all.");
             ui.horizontal(|ui| {
                 if icons::button(ui, "Delete these points")
                     .on_hover_text("Or press Delete")
@@ -5943,7 +5947,7 @@ impl App {
             ui.add_space(10.0);
             ui.separator();
             ui.strong(format!("{} shapes selected", session.group.1.len()));
-            ui.weak("Drag one of them to move them all; the arrow keys move them 1 mm.");
+            super::help::guide(ui, "Drag one of them to move them all; the arrow keys move them 1 mm.");
             ui.label("Line them up");
             ui.horizontal_wrapped(|ui| {
                 for (label, k, which, tip) in [
@@ -6045,7 +6049,7 @@ impl App {
                     ui.add_space(10.0);
                     ui.separator();
                     ui.strong("Distance between the two");
-                    ui.weak("Type a number; the second one you picked moves.");
+                    super::help::guide(ui, "Type a number; the second one you picked moves.");
                     let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
                     let d = (dx * dx + dy * dy).sqrt();
                     let mut delta = None;
@@ -6151,7 +6155,7 @@ impl App {
                     if let Some(delta) = delta {
                         move_thing(&mut session.bp, things[0], delta);
                     }
-                    ui.weak("Shift-click a second shape (or select two points) to set the distance between them.");
+                    super::help::guide(ui, "Shift-click a second shape (or select two points) to set the distance between them.");
                 }
                 _ => {}
             }

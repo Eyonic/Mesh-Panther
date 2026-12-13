@@ -27,6 +27,11 @@ pub struct Settings {
     pub printer: String,
     /// The print settings last used for slicing a design.
     pub slice: crate::app::SliceSettings,
+    /// The guide: a line of explanation with every part of the screen.
+    pub guide: bool,
+    /// Set once the program's own slicer was made the standard choice on
+    /// this computer (it was not, before it had printed real parts).
+    pub own_slicer_standard: bool,
 }
 
 impl Default for Settings {
@@ -43,6 +48,8 @@ impl Default for Settings {
             last_dir: None,
             printer: String::new(),
             slice: Default::default(),
+            guide: true,
+            own_slicer_standard: false,
         }
     }
 }

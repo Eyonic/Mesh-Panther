@@ -4,6 +4,7 @@
 mod blueprint_view;
 mod code_view;
 mod design_view;
+mod help;
 mod icons;
 mod edit_panel;
 mod overlays;
@@ -208,11 +209,20 @@ impl App {
             .storage
             .and_then(|s| eframe::get_value(s, settings::KEY))
             .unwrap_or_default();
+        // (Once: settings kept from before the own slicer was the
+        // standard still say PrusaSlicer. The box can be unticked again.)
+        if !settings.own_slicer_standard {
+            settings.slice.own = true;
+            settings.own_slicer_standard = true;
+        }
         if let Some(test) = &selftest {
             settings = Settings::default();
             if let Some(mode) = test.color {
                 settings.set_color_mode(mode);
             }
+            // (A picture shows the guide unless asked otherwise, whatever
+            // this computer has stored.)
+            settings.guide = !test.no_guide;
             cc.egui_ctx.set_theme(if test.light {
                 egui::Theme::Light
             } else {
@@ -1113,6 +1123,7 @@ impl App {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 egui::widgets::global_theme_preference_buttons(ui);
+                help::switch(ui, &mut self.settings.guide);
             });
         });
     }
@@ -1789,6 +1800,7 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        help::set(&ctx, self.settings.guide);
         self.poll_job(&ctx);
 
         let dropped: Option<PathBuf> =

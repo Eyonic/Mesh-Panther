@@ -203,7 +203,7 @@ impl App {
                     ui.end_row();
                 });
                 if self.form.scale != 100.0 {
-                    ui.weak("Scaling stretches the paths in X and Y and feeds more filament to match. Line width stays the same, so the gaps between lines change: fine for a few percent, otherwise re-slice.");
+                    super::help::guide(ui, "Scaling stretches the paths in X and Y and feeds more filament to match. Line width stays the same, so the gaps between lines change: fine for a few percent, otherwise re-slice.");
                 }
                 ui.horizontal(|ui| {
                     let changed = self.form.dx != 0.0 || self.form.dy != 0.0 || self.form.rotate.rem_euclid(360.0) != 0.0 || self.form.scale != 100.0;
@@ -273,7 +273,7 @@ impl App {
                     }
                     ui.end_row();
                 });
-                ui.weak("Speed and flow multiply what is in the file, so applying 90% twice gives 81%. Temperature and fan set a fixed value. For the whole print, the temperature in the start G-code changes too.");
+                super::help::guide(ui, "Speed and flow multiply what is in the file, so applying 90% twice gives 81%. Temperature and fan set a fixed value. For the whole print, the temperature in the start G-code changes too.");
                 if !has_fan {
                     ui.weak("This file never turns the fan on.");
                 }
@@ -342,7 +342,7 @@ impl App {
                     ui.weak("The start section of this file is too large to edit here; use the G-code tab.");
                     return;
                 }
-                ui.weak(format!("Lines 1 to {}: everything before the first layer.", sections.body_start));
+                super::help::guide(ui, format!("Lines 1 to {}: everything before the first layer.", sections.body_start));
                 egui::ScrollArea::vertical().id_salt("start-gcode").max_height(260.0).show(ui, |ui| {
                     ui.add(egui::TextEdit::multiline(&mut self.form.start_gcode).code_editor().desired_rows(8).desired_width(f32::INFINITY));
                 });
@@ -361,7 +361,7 @@ impl App {
                     ui.weak("The end section of this file is too large to edit here; use the G-code tab.");
                     return;
                 }
-                ui.weak(format!("Lines {} to {}: everything after the print.", sections.body_end + 1, sections.lines));
+                super::help::guide(ui, format!("Lines {} to {}: everything after the print.", sections.body_end + 1, sections.lines));
                 egui::ScrollArea::vertical().id_salt("end-gcode").max_height(260.0).show(ui, |ui| {
                     ui.add(egui::TextEdit::multiline(&mut self.form.end_gcode).code_editor().desired_rows(8).desired_width(f32::INFINITY));
                 });

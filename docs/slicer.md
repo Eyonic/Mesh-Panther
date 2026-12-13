@@ -261,8 +261,9 @@ What it does not do yet: more than one material. It has printed real
 parts since 13 December 2026 (see [the first real print](#the-first-real-print)):
 plain parts, bridges, leaning faces, thin walls and holes came out
 well on one printer. Supports that come off, tree supports, the raft
-and the tuning prints have not been shown in plastic yet, so
-PrusaSlicer stays the standard for now.
+and the tuning prints have not been shown in plastic yet. It is the
+standard choice since 13 December 2026; PrusaSlicer, when installed, is
+one untick away for a part that needs what is not proven yet.
 
 From a terminal, with your printer profile: `gcode-cad --slice part.stl
 part.gcode [quick|good-looking|strong] [20%] [supports|trees] [supports-from-bed] [supports-under30] [raft] [best-side] [smooth] [fine] [lines|squares|triangles|gyroid|cubes|honeycomb|rings|stars|aligned|spiral|cross-hatch|lattice|maze|star-spiral|diamond|twisted|pyramids|cells|leaning|leaning-skin] [lean-slopes] [vase] [ears] [polyholes] [exact-holes] [open-roof-holes] [one-top-wall] [tidy-corners] [exact-outside] [gentle-flow] [thick-infill] [change@MM|pause@MM] [seam-back|seam-front|seam-left|seam-right|seam-nearest|seam-scattered] [sandwich] [inside-travel] [light-inside|adaptive|roof-only] [slanted-seam] [rough] [three-ways|four-ways] [x3] [holes+0.1] [size150] [turn90] [mirror] [below20|above20] [pins] [also=OTHER.stl] [one-by-one] [walls3] [top5] [bottom4] [brim5] [speed80] [on-front|on-back|on-left|on-right|upside-down|on-flat1]`.

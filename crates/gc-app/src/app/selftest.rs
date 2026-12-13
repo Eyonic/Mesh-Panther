@@ -37,6 +37,8 @@ pub struct SelfTestOptions {
     pub turned: bool,
     /// In blueprint mode: the photo was taken from above.
     pub flat: bool,
+    /// Take the picture with the guide switched off.
+    pub no_guide: bool,
     /// In blueprint mode: width and thickness of the part in mm.
     pub width: Option<f32>,
     pub thickness: Option<f32>,

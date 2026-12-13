@@ -495,7 +495,7 @@ impl App {
                         );
                         ui.label(&status.klippy_message);
                         if status.klippy == "disconnected" {
-                            ui.weak("A pad that serves several printers has one port for each; press Find to pick the one that is ready.");
+                            super::help::guide(ui, "A pad that serves several printers has one port for each; press Find to pick the one that is ready.");
                         }
                     }
                     (Some(Ok(status)), _) => {
@@ -650,7 +650,7 @@ impl App {
                     let step_of = |what: usize| ORDER.iter().position(|n| *n == what).unwrap_or(0) + 1;
                     let name = |what: usize, done: bool| format!("{}. {}{}", step_of(what), WHAT[what].0, if done { "  ✓" } else { "" });
                     ui.horizontal(|ui| {
-                        ui.weak(format!("Step {} of 9, best done in this order.", step_of(now)));
+                        super::help::guide(ui, format!("Step {} of 9, best done in this order.", step_of(now)));
                         if let Some(next) = ORDER.iter().copied().find(|n| !panel.tune_done[*n] && *n != now).filter(|_| panel.tune_done[now]) {
                             if ui.small_button(format!("Next: {}", WHAT[next].0)).clicked() {
                                 panel.tune_what = next;

@@ -218,7 +218,7 @@ impl Default for SliceSettings {
             nozzle: 210.0,
             bed: 60.0,
             supports: false,
-            own: false,
+            own: true,
             pattern: 0,
             iron: false,
             fine: false,
@@ -442,7 +442,7 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         nozzle: number("temperature", d.nozzle),
         bed: number("bed_temperature", d.bed),
         supports: profile_value(ini, "support_material") == Some("1"),
-        own: false,
+        own: true,
         pattern: match profile_value(ini, "fill_pattern") {
             Some("grid") => 1,
             Some("triangles") => 2,
@@ -2217,8 +2217,8 @@ pub fn settings_ui(
             ui.end_row();
         });
     ui.checkbox(&mut s.supports, "Supports (for overhanging parts)");
-    ui.checkbox(&mut s.own, "Use gcode-cad's own slicer (new)").on_hover_text(
-        "Slices inside gcode-cad, without PrusaSlicer. New and not yet proven on a real print: walls (also thin ones), closed top and bottom, infill, bridges, supports, a skirt or brim. It uses the start and end G-code of your printer profile.",
+    ui.checkbox(&mut s.own, "Use gcode-cad's own slicer").on_hover_text(
+        "Slices inside gcode-cad, with the start and end G-code of your printer profile. It has printed real parts since December 2026; supports that come off, tree supports and the raft are not proven in plastic yet. Untick it to slice with PrusaSlicer instead, when that is installed.",
     );
     // (For a picture of the window with everything in view.)
     let shown = std::env::var_os("GCODE_CAD_SHOW_OWN_SLICER").is_some();

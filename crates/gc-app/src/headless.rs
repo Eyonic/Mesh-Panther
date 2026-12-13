@@ -116,6 +116,7 @@ pub struct RenderArgs {
     pub with: Vec<String>,
     pub turned: bool,
     pub flat: bool,
+    pub no_guide: bool,
     pub width: Option<f32>,
     pub thickness: Option<f32>,
     /// Make a case round what the photo shows: pi, pi-lid, box or box-lid.
@@ -146,6 +147,7 @@ impl RenderArgs {
             with: Vec::new(),
             turned: false,
             flat: false,
+            no_guide: false,
             width: None,
             thickness: None,
             case: None,
@@ -196,6 +198,7 @@ impl RenderArgs {
                 "--seams" => r.seams = true,
                 "--turned" => r.turned = true,
                 "--flat" => r.flat = true,
+                "--no-guide" => r.no_guide = true,
                 "--case" => r.case = Some(value("--case")?.to_string()),
                 "--width" => {
                     r.width = Some(
