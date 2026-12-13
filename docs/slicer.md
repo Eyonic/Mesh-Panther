@@ -329,6 +329,19 @@ out of date (up to 0.26 mm off) and the nozzle stood about 0.2 mm too
 high. A fresh mesh and one-layer test squares at stepped nozzle
 heights, all sliced here, were used to find that.
 
+The same day, with the fresh bed mesh and the nozzle 0.27 mm closer
+saved on the printer, a second part followed: the example wall bracket
+(60 x 40 x 36 mm, a flat base, an upright wall, two screw holes and a
+hanging slot whose top is printed across open air, no supports).
+
+| | predicted by the program | measured by the printer |
+|---|---|---|
+| print time | 1 h 34 min 1 s | 1 h 33 min 49 s |
+| filament | 4.81 m | 4.81 m |
+
+It came out clean: a closed first layer, a straight wall, round holes
+and a slot without sagging. The owner's verdict: "it looks perfect".
+
 Two lessons went back into how the program is used:
 
 - The very first attempt was stopped after a minute and a half. The
@@ -337,7 +350,7 @@ Two lessons went back into how the program is used:
   does this part want supports?") and the line was not taken
   seriously. Turned over (`upside-down`), the same part printed
   without supports.
-- One part on one printer says the basics work. Seams, bridges,
-  supports and the tuning prints still have to show themselves in
-  plastic.
+- Two parts on one printer say the basics work. Supports, long
+  bridges, fine detail and the tuning prints still have to show
+  themselves in plastic.
 
