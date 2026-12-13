@@ -82,7 +82,11 @@ joins along the wall). The bracket went from 179 pull-backs to 76
 (PrusaSlicer 80), the holder from 528 to 275 (323), the table from 1139
 to 585 (995). 60 models pass every check, the same 4 known flags remain.
 
-Nothing of all this, done or not, has been proven on a real print yet.
+The numbers on this page come from sliced files, not from plastic. The
+slicer has printed real parts since 13 December 2026, on one printer
+(see [the first real print](slicer.md#the-first-real-print)): the
+basics hold up there. Most of the single features listed here have
+still not been tried on a printer one by one.
 
 ---
 [Back to the front page](../README.md)
