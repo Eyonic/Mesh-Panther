@@ -135,6 +135,12 @@ pub struct Settings {
     /// leaves a slot as wide as the narrow hole, the next a square, each
     /// laid as bridges; the hole stays open and nothing is poked through.
     pub hole_bridges: bool,
+    /// Closed lines behind every sloping wall, wherever the walls of the
+    /// layers above or below step aside of this layer's (OrcaSlicer's
+    /// "ensure vertical shell thickness: all"). Without it only what has
+    /// air over or under it within a roof's thickness is closed: less
+    /// plastic and fewer stops, the skin still as thick as a roof.
+    pub slope_rings: bool,
     /// From one line of infill to the next inside the same room, the
     /// plastic is not pulled back, on every layer (what oozes there is
     /// inside the part and not seen).
@@ -592,6 +598,7 @@ impl Default for Settings {
             arcs: false,
             hole_skin: false,
             hole_bridges: false,
+            slope_rings: true,
             infill_no_retract: false,
             infill_link: 12.0,
             skirt: true,

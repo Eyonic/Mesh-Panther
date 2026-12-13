@@ -659,11 +659,20 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
     // What of a layer counts as lying over or under another: all but its
     // outermost lines. On a slope those step aside layer by layer, and the
     // skin of the part would be thin there without a closed ring inside.
+    //
+    // Without `slope_rings` the walls of the other layers count as closed
+    // too: all of a layer but the outer half of its outermost line. A
+    // place then gets a closed layer only when there is air over or
+    // under it within the thickness of a roof or a floor.
     let covers: Vec<Shapes> = outlines
         .iter()
         .zip(&heights)
-        .map(|(o, (_, h))| grown(o, -(w / 2.0 + (s.walls as f64 - 0.55) * room_of(*h))))
+        .map(|(o, (_, h))| grown(o, -(w / 2.0 + if s.slope_rings { (s.walls as f64 - 0.55) * room_of(*h) } else { 0.0 })))
         .collect();
+    // (And then, where the innermost wall of the layer right above would
+    // lie for more than half over this layer's infill, a closed line
+    // under it for a bed.)
+    let beds: Vec<Shapes> = if s.slope_rings { Vec::new() } else { inner.iter().map(|room| grown(room, 0.05)).collect() };
     let n = outlines.len();
     // Less infill deep down: all of it only in the few mm under a roof,
     // where the roof rests on it; under that every other line, and deeper
@@ -809,6 +818,9 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                 if j != i && near {
                     open = both(&open, &covers[j]);
                 }
+            }
+            if let (Some(bed), true) = (beds.get(i + 1), roof > 0.0) {
+                open = both(&open, bed);
             }
             open
         };
@@ -1230,11 +1242,37 @@ pub fn plan(triangles: &[Triangle], s: &Settings) -> Vec<Layer> {
                 open = both(&open, &covers[j]);
             }
         }
+        if let (Some(bed), true) = (beds.get(i + 1), roof > 0.0) {
+            open = both(&open, bed);
+        }
         if z - heights[0].0 < floor - slack || heights[n - 1].0 - z < roof - slack {
             open.clear();
         }
         // (A hair of a ring on a wall that barely leans is left out.)
         let mut solid = opened(&without(&inner[i], &open), 0.12);
+        // A small closed patch with part right over and right under it is
+        // seen by nobody and holds nothing up: left out, unless it closes a
+        // whole room of the inside. Such bits lie behind every short piece
+        // of sloping wall, and the nozzle went round for each of them in
+        // every layer. (As OrcaSlicer's discover_vertical_shells filters
+        // them: under 1.5 mm of line, or under 8 mm and wrapped in the part.)
+        if i > 0 && i + 1 < n && !solid.is_empty() && !open.is_empty() {
+            let line = sp * 1.05;
+            let wrapped = both(&outlines[i - 1], &outlines[i + 1]);
+            let before = solid.len();
+            solid.retain(|patch| {
+                let patch = vec![patch.clone()];
+                let size = area(&patch);
+                if size >= line * 8.0 || (size >= line * 1.5 && area(&without(&patch, &wrapped)) > 1e-4) {
+                    return true;
+                }
+                let around = grown(&patch, line);
+                inner[i].iter().any(|room| area(&without(&vec![room.clone()], &around)) < 1e-6)
+            });
+            if solid.len() != before {
+                open = without(&inner[i], &solid);
+            }
+        }
         // (A sliver of closed layer is not worth its lines; a closed patch
         // reaches a little under the open part beside it, to rest on.)
         if area(&solid) < w * w * 2.0 {

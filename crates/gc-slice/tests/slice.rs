@@ -3375,3 +3375,32 @@ fn pyramids_cells_and_leaning_lines() {
         assert!(dense > 100.0 && light > 100.0, "{pattern:?}: {dense:.0} mm and {light:.0} mm of infill");
     }
 }
+
+#[test]
+fn closed_lines_behind_a_slope_only_where_they_are_worth_it() {
+    // A block that leans: its top `lean` mm further along per mm of height.
+    // (The thin one longer, so the room inside it is no small room, which
+    // is closed anyway.)
+    let leaning = |wide: f32, lean: f32| -> Vec<Triangle> { block([0.0, 0.0, 0.0], [if wide < 10.0 { 80.0 } else { 30.0 }, wide, 20.0]).into_iter().map(|t| t.map(|p| [p[0] + p[2] * lean, p[1], p[2]])).collect() };
+    let base = Settings { skirt: false, ..Settings::default() };
+    let closed = |wide: f32, lean: f32, rings: bool| -> f64 {
+        let text = slice(&leaning(wide, lean), &Settings { slope_rings: rings, ..base.clone() }).unwrap().gcode;
+        (40..60).map(|n| printed(layer_of(&text, n), "Solid infill").iter().map(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1])).sum::<f64>()).sum()
+    };
+    // A wide block leaning steeply (63 degrees up from level, each layer
+    // 0.1 mm aside of the one below): closed lines behind both sloping
+    // sides, as the walls there do not lie right over each other.
+    assert!(closed(30.0, 0.5, true) > 500.0, "{} mm behind a steep slope", closed(30.0, 0.5, true));
+    // Without them: over any place inside the walls there are walls for
+    // as many layers as a top is thick. Nothing to close.
+    assert!(closed(30.0, 0.5, false) < 1.0, "{} mm behind a steep slope, lean", closed(30.0, 0.5, false));
+    // A flat slope (27 degrees, 0.4 mm aside per layer): five layers up
+    // there is air over the first mm inside the wall. Closed either way.
+    assert!(closed(30.0, 2.0, false) > 500.0, "{} mm behind a flat slope, lean", closed(30.0, 2.0, false));
+    assert!(closed(30.0, 2.0, true) >= closed(30.0, 2.0, false));
+    // A thin wall with sloping ends (4 mm thick, 45 degrees): the closed
+    // patch behind each end would be a few mm of line with part over and
+    // under it. Left out: the nozzle would go to and fro for it in every
+    // layer.
+    assert!(closed(4.0, 1.0, true) < 1.0, "{} mm behind the short ends of a thin wall", closed(4.0, 1.0, true));
+}

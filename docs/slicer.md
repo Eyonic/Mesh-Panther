@@ -81,6 +81,12 @@ What it does:
   and the infill of a layer begins right beside where the last wall
   ended, led in along the wall, so the plastic need not be pulled back
   in between;
+- behind a sloping wall closed lines are laid, as the walls of one
+  layer do not lie right on those of the next; a small patch of them
+  that has part right over and under it is left out (it holds nothing
+  up, and the nozzle went round for each one in every layer). "Nothing
+  extra behind sloping walls" (`lean-slopes`) leaves all of them out
+  where the walls alone make the skin as thick as a top;
 - the walls round each hole are printed together (inner ones, then the
   one that shows) before the nozzle goes on to the next hole, and the
   outside of the part comes last: the nozzle passes every hole once
@@ -234,7 +240,7 @@ What it does not do yet: more than one material. It has not
 been proven on a real print yet, so PrusaSlicer stays the standard.
 
 From a terminal, with your printer profile: `gcode-cad --slice part.stl
-part.gcode [quick|good-looking|strong] [20%] [supports|trees] [supports-from-bed] [supports-under30] [raft] [best-side] [smooth] [fine] [lines|squares|triangles|gyroid|cubes|honeycomb|rings|stars|aligned|spiral|cross-hatch|lattice|maze|star-spiral|diamond|twisted|pyramids|cells|leaning|leaning-skin] [vase] [ears] [polyholes] [one-top-wall] [tidy-corners] [exact-outside] [gentle-flow] [thick-infill] [change@MM|pause@MM] [seam-back|seam-front|seam-left|seam-right|seam-nearest|seam-scattered] [sandwich] [inside-travel] [light-inside|adaptive|roof-only] [slanted-seam] [rough] [three-ways|four-ways] [x3] [holes+0.1] [size150] [turn90] [mirror] [below20|above20] [pins] [also=OTHER.stl] [one-by-one] [walls3] [top5] [bottom4] [brim5] [speed80] [on-front|on-back|on-left|on-right|upside-down|on-flat1]`.
+part.gcode [quick|good-looking|strong] [20%] [supports|trees] [supports-from-bed] [supports-under30] [raft] [best-side] [smooth] [fine] [lines|squares|triangles|gyroid|cubes|honeycomb|rings|stars|aligned|spiral|cross-hatch|lattice|maze|star-spiral|diamond|twisted|pyramids|cells|leaning|leaning-skin] [lean-slopes] [vase] [ears] [polyholes] [one-top-wall] [tidy-corners] [exact-outside] [gentle-flow] [thick-infill] [change@MM|pause@MM] [seam-back|seam-front|seam-left|seam-right|seam-nearest|seam-scattered] [sandwich] [inside-travel] [light-inside|adaptive|roof-only] [slanted-seam] [rough] [three-ways|four-ways] [x3] [holes+0.1] [size150] [turn90] [mirror] [below20|above20] [pins] [also=OTHER.stl] [one-by-one] [walls3] [top5] [bottom4] [brim5] [speed80] [on-front|on-back|on-left|on-right|upside-down|on-flat1]`.
 
 Two tools to judge what it makes, both in `crates/gc-slice/examples`:
 
@@ -300,3 +306,38 @@ and made again with the outline turned a little when one is found, as
 OrcaSlicer does. Where the skeleton still cannot be made, or gives far
 more line than the outline can hold, that island gets the plain walls.
 Not tried on a printer yet.
+
+## The first real print
+
+On 13 December 2026 the slicer made its first part on a real printer:
+the example knob from the part designer (34 mm across, 22 mm tall,
+110 layers), sliced here with the owner's printer profile and sent by
+the program itself to an Ender 5 S1 driven by Klipper on a Creality
+Sonic Pad.
+
+| | predicted by the program | measured by the printer |
+|---|---|---|
+| print time | 53 min 15 s | 54 min 0 s |
+| filament | 2.52 m | 2.51 m |
+
+What came out: the right size (34 mm by tape measure), clean flutes,
+top ring, shaft hole and nut pocket. What was not right: the first
+layer lay in separate lines. The first layer in the file has the same
+line width, spacing and amount of plastic as PrusaSlicer's for the
+same part, and the cause was on the printer: its stored bed mesh was
+out of date (up to 0.26 mm off) and the nozzle stood about 0.2 mm too
+high. A fresh mesh and one-layer test squares at stepped nozzle
+heights, all sliced here, were used to find that.
+
+Two lessons went back into how the program is used:
+
+- The very first attempt was stopped after a minute and a half. The
+  knob had been sliced standing on its narrow collar, with the wide
+  body starting in the air. The checker had said so ("an overhang:
+  does this part want supports?") and the line was not taken
+  seriously. Turned over (`upside-down`), the same part printed
+  without supports.
+- One part on one printer says the basics work. Seams, bridges,
+  supports and the tuning prints still have to show themselves in
+  plastic.
+

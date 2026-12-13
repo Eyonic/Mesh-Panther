@@ -147,6 +147,9 @@ pub struct SliceSettings {
     pub hole_skin: bool,
     /// Bridges over a wide hole under a narrow one, the hole left open.
     pub hole_bridges: bool,
+    /// No closed lines behind sloping walls where the walls alone do.
+    #[serde(default)]
+    pub lean_slopes: bool,
     pub alternate_wall: bool,
     pub support_width: f32,
     pub lift_above: f32,
@@ -264,6 +267,7 @@ impl Default for SliceSettings {
             arcs: false,
             hole_skin: false,
             hole_bridges: false,
+            lean_slopes: false,
             timelapse: false,
             alternate_wall: false,
             support_width: 0.0,
@@ -512,6 +516,7 @@ pub fn settings_from_profile(ini: &str) -> SliceSettings {
         arcs: false,
         hole_skin: false,
         hole_bridges: false,
+        lean_slopes: false,
         timelapse: false,
         alternate_wall: false,
         support_width: 0.0,
@@ -1271,6 +1276,7 @@ fn slice_triangles(triangles: Vec<gc_slice::Triangle>, out: &Path, s: SliceSetti
         arcs: s.arcs || profile_value(&ini, "arc_fitting") == Some("emit_center") || number("enable_arc_fitting", 0.0) > 0.5,
         hole_skin: !s.hole_bridges && (s.hole_skin || profile_value(&ini, "counterbore_hole_bridging").is_some_and(|v| v.trim() == "sacrificiallayer")),
         hole_bridges: s.hole_bridges || (!s.hole_skin && profile_value(&ini, "counterbore_hole_bridging").is_some_and(|v| v.trim() == "partiallybridge")),
+        slope_rings: !s.lean_slopes && !profile_value(&ini, "ensure_vertical_shell_thickness").is_some_and(|v| matches!(v.trim(), "0" | "disabled" | "none" | "critical_only")),
         scarf_not_sharper: if number("seam_slope_conditional", 1.0) > 0.5 { number("scarf_angle_threshold", 155.0).clamp(0.0, 179.0) } else { 0.0 },
         infill_no_retract: number("only_retract_when_crossing_perimeters", number("reduce_infill_retraction", 0.0)) > 0.5,
         // (How far along the wall loose ends of infill are joined: in mm,
@@ -1471,6 +1477,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             "arcs" => s.arcs = true,
             "hole-skin" => s.hole_skin = true,
             "hole-bridges" => s.hole_bridges = true,
+            "lean-slopes" => s.lean_slopes = true,
             "one-top-wall" => s.one_top_wall = true,
             "tidy-corners" => s.small_flow = true,
             "exact-outside" => s.precise_wall = true,
@@ -1576,7 +1583,7 @@ pub fn slice_file(stl: &Path, out: &Path, words: &[String]) -> Result<String, St
             }
             other => match other.strip_suffix('%').and_then(|n| n.parse::<f32>().ok()) {
                 Some(infill) => s.infill = infill.clamp(0.0, 100.0),
-                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, stars, aligned, spiral, cross-hatch, lattice, vase, ears, polyholes, exact-height, arcs, hole-skin, hole-bridges, one-top-wall, seam-back, seam-front, seam-left, seam-right, seam-nearest, seam-scattered, sandwich, inside-travel, light-inside, roof-only, adaptive, slanted-seam, rough, rough-waves, rough-bumps, rough-ridges, rough-patches, three-ways, four-ways, mirror, on-front, on-back, on-left, on-right, upside-down, on-flat1 (its biggest flat side; up to on-flat6), size150 (percent), turn90 (degrees), below20 or above20 (only the piece under or over that height in mm), pins (holes for pins in the cut), quick, good-looking or strong (a set of settings for what matters most; give it first), also=OTHER.stl (another part on the same bed), zone=OTHER.stl:40 (that much infill where that solid runs through the part; :40:5 for walls too), take-away=OTHER.stl (that solid is taken out of the part), one-by-one (the parts one after the other), walls3, top5, bottom4 (so many walls and closed layers), brim5 (a brim so many mm wide), speed80 (percent of the usual speeds), supports-from-bed, supports-under30 (supports under what lies flatter than so many degrees), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
+                None => return Err(format!("\"{other}\" is not one of: supports, trees, raft, best-side, smooth, fine, lines, squares, triangles, gyroid, cubes, honeycomb, rings, stars, aligned, spiral, cross-hatch, lattice, vase, ears, polyholes, exact-height, arcs, hole-skin, hole-bridges, lean-slopes, one-top-wall, seam-back, seam-front, seam-left, seam-right, seam-nearest, seam-scattered, sandwich, inside-travel, light-inside, roof-only, adaptive, slanted-seam, rough, rough-waves, rough-bumps, rough-ridges, rough-patches, three-ways, four-ways, mirror, on-front, on-back, on-left, on-right, upside-down, on-flat1 (its biggest flat side; up to on-flat6), size150 (percent), turn90 (degrees), below20 or above20 (only the piece under or over that height in mm), pins (holes for pins in the cut), quick, good-looking or strong (a set of settings for what matters most; give it first), also=OTHER.stl (another part on the same bed), zone=OTHER.stl:40 (that much infill where that solid runs through the part; :40:5 for walls too), take-away=OTHER.stl (that solid is taken out of the part), one-by-one (the parts one after the other), walls3, top5, bottom4 (so many walls and closed layers), brim5 (a brim so many mm wide), speed80 (percent of the usual speeds), supports-from-bed, supports-under30 (supports under what lies flatter than so many degrees), x3 (so many copies), holes+0.1 (holes that much wider), or an infill like 20%")),
             },
         }
     }
@@ -2210,7 +2217,7 @@ pub fn settings_ui(
         // What is switched on, in one place: a click switches it off
         // again, without looking for it in the groups below.
         {
-            let switches: [(&mut bool, &str); 39] = [
+            let switches: [(&mut bool, &str); 40] = [
                 (&mut s.scarf, "Slanted seam"),
                 (&mut s.one_top_wall, "One wall on top"),
                 (&mut s.gentle_flow, "Slow down and speed up in steps"),
@@ -2229,6 +2236,7 @@ pub fn settings_ui(
                 (&mut s.arcs, "Curves as arcs"),
                 (&mut s.hole_skin, "Skin over sunk holes"),
                 (&mut s.hole_bridges, "Bridges over sunk holes"),
+                (&mut s.lean_slopes, "Nothing extra behind slopes"),
                 (&mut s.mirror, "Mirrored"),
                 (&mut s.one_by_one, "One part after the other"),
                 (&mut s.best_side, "Lay it on its best side"),
@@ -2440,6 +2448,9 @@ pub fn settings_ui(
             );
             ui.checkbox(&mut s.infill_first, "Infill before the walls").on_hover_text(
                 "The sparse infill of a layer is laid first, then its walls: the walls lean on the infill, which helps steep overhangs. The lines of the infill may show a little through a thin wall.",
+            );
+            ui.checkbox(&mut s.lean_slopes, "Nothing extra behind sloping walls").on_hover_text(
+                "Behind a sloping wall the slicer lays closed lines in every layer, because there the walls of one layer do not lie right on those of the layer below. With this on it lays them only where the part really needs them: where there is air above or below within the thickness of a top or a bottom, and under a wall that would otherwise lie on thin infill. Less plastic and fewer stops on parts with many slopes (figures, organic shapes); the skin stays as thick as a top. (Ensure vertical shell thickness: off.)",
             );
             ui.add_space(6.0);
             ui.strong("Top and underside");
