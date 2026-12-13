@@ -1807,17 +1807,43 @@ impl App {
                 head_diameter,
                 head_depth,
             } => {
+                // How the screw will sit: remembered while the program runs.
+                let use_id = egui::Id::new("design screw use");
+                let mut screw_use = ui
+                    .data(|d| d.get_temp::<u8>(use_id))
+                    .map_or(gc_model::ScrewUse::Through, |n| gc_model::ScrewUse::ALL[(n as usize).min(2)]);
                 ui.horizontal(|ui| {
-                    ui.label("For a screw:");
-                    for (name, clear, head_d, head_h) in SCREWS {
-                        if ui.small_button(name).clicked() {
-                            *diameter = Num::of(clear);
-                            *head_diameter = Num::of(if *head == Head::Countersink {
-                                clear * 2.0
+                    ui.label("A screw that");
+                    combo(
+                        ui,
+                        "design-screw-use",
+                        &mut screw_use,
+                        &gc_model::ScrewUse::ALL.map(|u| (u, u.label())),
+                    );
+                });
+                ui.data_mut(|d| d.insert_temp(use_id, screw_use as u8));
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 3.0;
+                    for (index, (name, _, head_d, head_h)) in SCREWS.iter().enumerate() {
+                        let size = screw_use.hole(index);
+                        let tip = match screw_use {
+                            gc_model::ScrewUse::Through => format!("A {size} mm hole: an {name} screw slides through, with a little room"),
+                            gc_model::ScrewUse::Bites => format!("A {size} mm hole: an {name} screw cuts its own thread in the plastic. Give it walls of 2 mm or more around"),
+                            gc_model::ScrewUse::Insert => format!("A {size} mm hole for a brass {name} insert melted in with a soldering iron. Makers differ a little: check the sheet that came with yours"),
+                        };
+                        if ui.small_button(*name).on_hover_text(tip).clicked() {
+                            *diameter = Num::of(size);
+                            if screw_use == gc_model::ScrewUse::Through {
+                                *head_diameter = Num::of(if *head == Head::Countersink {
+                                    size * 2.0
+                                } else {
+                                    *head_d
+                                });
+                                *head_depth = Num::of(*head_h);
                             } else {
-                                head_d
-                            });
-                            *head_depth = Num::of(head_h);
+                                // The head stays outside: it sits on the other part.
+                                *head = Head::Plain;
+                            }
                         }
                     }
                 });

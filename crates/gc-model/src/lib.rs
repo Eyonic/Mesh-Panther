@@ -632,6 +632,43 @@ pub const SCREWS: [(&str, f32, f32, f32); 7] = [
     ("M8", 8.8, 14.2, 8.2),
 ];
 
+/// How a screw sits in a printed hole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScrewUse {
+    /// The screw slides through; a nut or another part holds it.
+    Through,
+    /// The screw cuts its own thread in the plastic.
+    Bites,
+    /// A brass threaded insert is melted in with a soldering iron.
+    Insert,
+}
+
+impl ScrewUse {
+    pub const ALL: [ScrewUse; 3] = [ScrewUse::Through, ScrewUse::Bites, ScrewUse::Insert];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ScrewUse::Through => "slides through",
+            ScrewUse::Bites => "bites into the plastic",
+            ScrewUse::Insert => "goes in a brass insert",
+        }
+    }
+
+    /// The hole for screw number `index` of `SCREWS`, in mm. The sizes
+    /// for inserts are the common ones; makers differ, so check the
+    /// sheet that came with yours.
+    pub fn hole(self, index: usize) -> f32 {
+        let bites = [1.7, 2.1, 2.6, 3.5, 4.4, 5.3, 7.1];
+        let insert = [3.2, 4.0, 4.2, 5.6, 6.4, 8.0, 9.7];
+        let index = index.min(SCREWS.len() - 1);
+        match self {
+            ScrewUse::Through => SCREWS[index].1,
+            ScrewUse::Bites => bites[index],
+            ScrewUse::Insert => insert[index],
+        }
+    }
+}
+
 /// The model with every formula worked out.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Resolved {
@@ -887,5 +924,22 @@ mod tests {
         assert_eq!(Num::of(2.5).0, "2.5");
         assert_eq!(Num::of(1.0 / 3.0).0, "0.33");
         assert_eq!(Num::of(-0.0).0, "-0");
+    }
+}
+
+#[cfg(test)]
+mod screw_tests {
+    use super::*;
+
+    #[test]
+    fn a_hole_for_a_screw_is_smaller_to_bite_and_larger_for_an_insert() {
+        for (i, (name, clear, _, _)) in SCREWS.iter().enumerate() {
+            let thread: f32 = name[1..].parse().unwrap();
+            assert_eq!(ScrewUse::Through.hole(i), *clear);
+            assert!(*clear > thread, "{name} slides through");
+            let bites = ScrewUse::Bites.hole(i);
+            assert!(bites < thread && bites > thread * 0.8, "{name} bites");
+            assert!(ScrewUse::Insert.hole(i) > thread * 1.15, "{name} insert");
+        }
     }
 }
