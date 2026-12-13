@@ -219,6 +219,10 @@ pub struct Stats {
     pub per_kind: [KindStat; Kind::COUNT],
     /// Bounding box of all extrusions, `None` when nothing is extruded.
     pub bounds: Option<([f32; 3], [f32; 3])>,
+    /// Bounding box of the part alone: its walls, infill, top and
+    /// bottom, without the priming line, skirt, supports and custom
+    /// moves. `None` when the file does not say what its lines are.
+    pub part_bounds: Option<([f32; 3], [f32; 3])>,
     pub max_feed: f32,
     /// Highest volumetric flow of any extrusion move, mm³/s.
     pub max_flow: f32,
@@ -233,6 +237,7 @@ impl Default for Stats {
             retractions: 0,
             per_kind: [KindStat::default(); Kind::COUNT],
             bounds: None,
+            part_bounds: None,
             max_feed: 0.0,
             max_flow: 0.0,
         }

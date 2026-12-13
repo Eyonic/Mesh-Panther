@@ -1279,13 +1279,21 @@ impl App {
                 ui.label("Moves");
                 ui.label(format!("{}", print.moves.len()));
                 ui.end_row();
-                if let Some((min, max)) = stats.bounds {
-                    ui.label("Part size");
+                if let Some((min, max)) = stats.part_bounds.or(stats.bounds) {
+                    ui.label("Part size").on_hover_text("The part alone, without the priming line, the skirt and supports");
                     ui.label(format!(
                         "{:.1} × {:.1} × {:.1} mm",
                         max[0] - min[0],
                         max[1] - min[1],
                         max[2]
+                    ));
+                    ui.end_row();
+                }
+                if let (Some(_), Some((min, max))) = (stats.part_bounds, stats.bounds) {
+                    ui.label("Bed used").on_hover_text("Everything that is printed, the priming line and skirt too: this is what has to fit on the bed");
+                    ui.label(format!(
+                        "X {:.0} to {:.0}, Y {:.0} to {:.0} mm",
+                        min[0], max[0], min[1], max[1]
                     ));
                     ui.end_row();
                 }

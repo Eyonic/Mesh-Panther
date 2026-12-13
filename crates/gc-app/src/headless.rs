@@ -30,6 +30,14 @@ pub fn info(path: &Path) -> Result<(), String> {
             " (from Z heights)"
         }
     );
+    if let Some((min, max)) = print.stats.part_bounds {
+        println!(
+            "Part:       {:.1} x {:.1} x {:.1} mm (without priming line, skirt and supports)",
+            max[0] - min[0],
+            max[1] - min[1],
+            max[2]
+        );
+    }
     if let Some((min, max)) = print.stats.bounds {
         println!(
             "Size:       {:.1} x {:.1} x {:.1} mm, from X{:.1} Y{:.1} to X{:.1} Y{:.1}",

@@ -923,6 +923,33 @@ impl State {
             stats.bounds = Some((self.bounds_min, self.bounds_max));
         }
         print.layers = layers;
+        // The part alone: lines that are part of it, from where each
+        // began (the end of the move before) to where it ended.
+        let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+        let mut before: Option<[f32; 3]> = None;
+        for m in &print.moves {
+            let end = [m.x, m.y, m.z];
+            let of_part = matches!(
+                m.kind,
+                Kind::OuterWall | Kind::InnerWall | Kind::Wall | Kind::Infill | Kind::SolidInfill | Kind::TopSurface | Kind::Bridge | Kind::GapFill | Kind::Ironing
+            );
+            if of_part && m.e > 0.0 {
+                // (A line is as wide as it is laid: half of that lies
+                // outside its middle, to either side.)
+                let half = m.width as f32 / 200.0;
+                for p in [before.unwrap_or(end), end] {
+                    for a in 0..3 {
+                        let out = if a < 2 { half } else { 0.0 };
+                        lo[a] = lo[a].min(p[a] - out);
+                        hi[a] = hi[a].max(p[a] + out);
+                    }
+                }
+            }
+            before = Some(end);
+        }
+        if lo[0] <= hi[0] {
+            stats.part_bounds = Some((lo, hi));
+        }
         print.stats = stats;
         print
     }
