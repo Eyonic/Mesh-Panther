@@ -763,6 +763,27 @@ impl App {
             match building.rx.try_recv() {
                 Ok(built) => {
                     session.building = None;
+                    // A mistake that leaves no part at all: the last good
+                    // shape stays on screen, greyed, so it is plain what
+                    // is being repaired.
+                    if built.mesh.triangles.is_empty()
+                        && built.problems.iter().any(Option::is_some)
+                        && !self.solid_shown.0.is_empty()
+                    {
+                        for colour in &mut self.solid_shown.1 {
+                            let grey = ((colour[0] as u32 + colour[1] as u32 + colour[2] as u32) / 3) as u8;
+                            let grey = grey / 2 + 40;
+                            *colour = [grey, grey, grey, 255];
+                        }
+                        self.renderer.set_mesh(&self.solid_shown.0, &self.solid_shown.1);
+                        self.painted_shown = None;
+                        self.generation += 1;
+                        session.problems = built.problems;
+                        session.beside = Vec::new();
+                        session.shown = Some(built.model);
+                        session.shown_cut = built.cut;
+                        return;
+                    }
                     let mesh = built.opened.as_ref().unwrap_or(&built.mesh);
                     let mut triangles = Vec::with_capacity(mesh.triangles.len());
                     let mut colors = Vec::with_capacity(mesh.triangles.len());
@@ -1336,8 +1357,13 @@ impl App {
                     session.figure = None;
                 }
                 if let Some(problem) = &problem {
-                    ui.colored_label(ui.visuals().error_fg_color, "problem")
-                        .on_hover_text(problem);
+                    if problem.starts_with(gc_kernel::WAITS) {
+                        // Nothing wrong with this step itself.
+                        ui.weak("waits").on_hover_text(problem);
+                    } else {
+                        ui.colored_label(ui.visuals().error_fg_color, "problem")
+                            .on_hover_text(problem);
+                    }
                 }
             });
         }

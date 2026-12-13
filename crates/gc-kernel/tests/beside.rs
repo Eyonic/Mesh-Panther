@@ -77,3 +77,19 @@ fn another_design_can_stand_beside_the_part() {
     model.features.push(Feature::hole("Hole", 0.0, 0.0, 6.4));
     assert!(clash(&model) < 0.5);
 }
+
+#[test]
+fn only_the_step_that_is_wrong_is_blamed() {
+    // A plate of no height, with a hole and a cut-out after it.
+    let mut model = Model::new("plate");
+    model.features.push(Feature::block("Plate", 40.0, 40.0, 0.0));
+    model.features.push(Feature::hole("Hole", 0.0, 0.0, 4.0));
+    let mut cut = Feature::block("Cut-out", 5.0, 5.0, 10.0);
+    cut.op = Op::Cut;
+    model.features.push(cut);
+    let solid = build(&model.resolve());
+    let problems: Vec<String> = solid.problems.iter().map(|p| p.clone().unwrap_or_default()).collect();
+    assert!(!problems[0].is_empty() && !problems[0].starts_with(gc_kernel::WAITS), "{problems:?}");
+    assert!(problems[1].starts_with("Waits for step 1"), "{problems:?}");
+    assert!(problems[2].starts_with("Waits for step 1"), "{problems:?}");
+}

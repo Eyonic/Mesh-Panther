@@ -513,10 +513,17 @@ pub fn build(resolved: &Resolved) -> Solid {
     let mut tree: Option<Tree> = None;
     let mut bounds: Option<Bounds> = None;
     let mut problems = Vec::with_capacity(resolved.features.len());
-    for feature in &resolved.features {
+    // The first step that went wrong while there was no part yet: the
+    // steps after it that fail for want of a part say so, instead of
+    // each looking like a mistake of its own.
+    let mut root: Option<usize> = None;
+    for (index, feature) in resolved.features.iter().enumerate() {
         let feature = match feature {
             Ok(f) => f,
             Err(e) => {
+                if tree.is_none() && root.is_none() {
+                    root = Some(index);
+                }
                 problems.push(Some(e.clone()));
                 continue;
             }
@@ -532,7 +539,17 @@ pub fn build(resolved: &Resolved) -> Solid {
                 bounds = Some(b);
                 problems.push(None);
             }
-            Err(e) => problems.push(Some(e)),
+            Err(e) => match root {
+                Some(first) if tree.is_none() && feature.op != Op::Add => {
+                    problems.push(Some(format!("{WAITS} {}: there is no part yet to work on", first + 1)));
+                }
+                _ => {
+                    if tree.is_none() && root.is_none() {
+                        root = Some(index);
+                    }
+                    problems.push(Some(e));
+                }
+            },
         }
     }
     Solid {
@@ -541,6 +558,10 @@ pub fn build(resolved: &Resolved) -> Solid {
         problems,
     }
 }
+
+/// How the problem of a step begins when nothing is wrong with the step
+/// itself: an earlier step has to be put right first.
+pub const WAITS: &str = "Waits for step";
 
 fn apply(
     feature: &Feature<f32>,
