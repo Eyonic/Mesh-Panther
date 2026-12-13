@@ -31,7 +31,11 @@ you do not like, and send it to a Klipper printer.
 
 It is a work in progress and honest about it: the built-in slicer is
 checked against PrusaSlicer on dozens of models and by its own tests,
-but it is new and still has to earn its place on a real printer.
+and since 13 December 2026 it has printed for real: a knob drawn in
+the part designer, sliced by the built-in slicer and sent from the
+program to an Ender 5 S1 running Klipper came out as drawn, within a
+minute of the predicted time (see [the first real print](docs/slicer.md#the-first-real-print)).
+One part is a start, not a track record.
 PrusaSlicer can be used instead with one tick. Linux desktop only.
 
 The program itself is called `gcode-cad` (that is the command you run).
