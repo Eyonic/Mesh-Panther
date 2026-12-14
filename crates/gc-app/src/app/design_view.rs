@@ -152,12 +152,34 @@ pub enum Stage {
 }
 
 /// What is known about the part as it lies on the bed.
-struct LaidNote {
-    size: [f32; 3],
-    problem: Option<String>,
-    hangs: f64,
-    rests: f64,
-    turned: bool,
+pub(super) struct LaidNote {
+    pub size: [f32; 3],
+    pub problem: Option<String>,
+    pub hangs: f64,
+    pub rests: f64,
+    pub turned: bool,
+}
+
+/// The triangles of what goes on the bed, laid as they will be printed
+/// and coloured for the screen: blue, or red when it cannot be printed so.
+pub(super) fn bed_picture(triangles: Vec<[[f32; 3]; 3]>, s: &slicing::SliceSettings, bed: gc_view::Bed) -> (Vec<[[f32; 3]; 3]>, Vec<[u8; 4]>, LaidNote) {
+    let laid = slicing::laid_out(triangles, s, bed);
+    let base = if laid.problem.is_some() { [235.0, 84.0, 70.0] } else { [84.0, 158.0, 228.0] };
+    let colors: Vec<[u8; 4]> = laid
+        .triangles
+        .iter()
+        .map(|t| {
+            let [a, b, c] = t.map(glam::Vec3::from);
+            let across = (b - a).cross(c - a);
+            // (A sliver has no way it faces worth shading by.)
+            let long = (b - a).length_squared().max((c - b).length_squared()).max((a - c).length_squared());
+            let n = if across.length() < 0.02 * long { glam::Vec3::Z * 0.6 } else { across.normalize_or_zero() };
+            let shade = (0.62 + 0.30 * n.z + 0.10 * n.x + 0.05 * n.y).clamp(0.2, 1.0);
+            [(base[0] * shade) as u8, (base[1] * shade) as u8, (base[2] * shade) as u8, 255]
+        })
+        .collect();
+    let note = LaidNote { size: laid.size, problem: laid.problem, hangs: laid.hangs, rests: laid.rests, turned: laid.turned };
+    (laid.triangles, colors, note)
 }
 
 pub struct Session {
@@ -972,25 +994,10 @@ impl App {
         }
         let first = session.bed_shown.is_none();
         let triangles = (0..session.mesh.triangles.len()).map(|t| session.mesh.corners(t)).collect();
-        let laid = slicing::laid_out(triangles, &s, bed);
-        // Blue as it will be printed; red when it cannot be printed so.
-        let base = if laid.problem.is_some() { [235.0, 84.0, 70.0] } else { [84.0, 158.0, 228.0] };
-        let colors: Vec<[u8; 4]> = laid
-            .triangles
-            .iter()
-            .map(|t| {
-                let [a, b, c] = t.map(glam::Vec3::from);
-                let across = (b - a).cross(c - a);
-                // (A sliver has no way it faces worth shading by.)
-                let long = (b - a).length_squared().max((c - b).length_squared()).max((a - c).length_squared());
-                let n = if across.length() < 0.02 * long { glam::Vec3::Z * 0.6 } else { across.normalize_or_zero() };
-                let shade = (0.62 + 0.30 * n.z + 0.10 * n.x + 0.05 * n.y).clamp(0.2, 1.0);
-                [(base[0] * shade) as u8, (base[1] * shade) as u8, (base[2] * shade) as u8, 255]
-            })
-            .collect();
-        self.renderer.set_mesh(&laid.triangles, &colors);
-        session.laid = Some(LaidNote { size: laid.size, problem: laid.problem, hangs: laid.hangs, rests: laid.rests, turned: laid.turned });
-        (self.solid_shown, self.painted_shown) = ((laid.triangles, colors), None);
+        let (triangles, colors, note) = bed_picture(triangles, &s, bed);
+        self.renderer.set_mesh(&triangles, &colors);
+        session.laid = Some(note);
+        (self.solid_shown, self.painted_shown) = ((triangles, colors), None);
         self.generation += 1;
         session.bed_shown = Some(key);
         if first {
@@ -998,17 +1005,13 @@ impl App {
         }
     }
 
-    /// Left column on the bed: how the part lies, what is printed with
-    /// it, and the print settings.
-    fn design_bed_left(&mut self, ui: &mut egui::Ui) {
-        let Some(session) = self.design.take() else {
-            return;
-        };
-        let bed = self.bed;
-        let s = &mut self.settings.slice;
+    /// How the part lies on the bed and what is printed with it: the
+    /// same in the designer and beside a blueprint.
+    pub(super) fn bed_controls(ui: &mut egui::Ui, s: &mut slicing::SliceSettings, laid: Option<&LaidNote>, bed: gc_view::Bed, name: &str, has_part: bool) -> Option<slicing::ProfileAction> {
+        let mut action = None;
         ui.add_space(4.0);
         super::help::heading(ui, "On the bed", "The part as it will be printed. Change how it lies until nothing is red and as little as can be hangs in the air.");
-        if let Some(laid) = &session.laid {
+        if let Some(laid) = laid {
             ui.label(format!(
                 "{:.0} × {:.0} × {:.0} mm on a bed of {:.0} × {:.0} mm",
                 laid.size[0],
@@ -1027,8 +1030,8 @@ impl App {
             if laid.turned {
                 ui.weak("Turned onto its best side.");
             }
-        } else if session.mesh.triangles.is_empty() {
-            ui.weak("There is no part yet: go back to Design.");
+        } else if !has_part {
+            ui.weak("There is no part yet.");
         }
         ui.add_space(6.0);
         egui::Grid::new("bed-lie").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
@@ -1071,7 +1074,7 @@ impl App {
         ui.horizontal(|ui| {
             let mut on = true;
             ui.add_enabled(false, egui::Checkbox::without_text(&mut on));
-            ui.label(if session.model.name.trim().is_empty() { "This part" } else { session.model.name.trim() });
+            ui.label(if name.trim().is_empty() { "This part" } else { name.trim() });
             ui.add(egui::DragValue::new(&mut s.copies).speed(0.1).range(1..=100).prefix("× ")).on_hover_text("So many of it side by side, in one print.");
         });
         let name_of = |path: &Path| path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
@@ -1101,10 +1104,23 @@ impl App {
             None => {}
         }
         if ui.button("Add a part…").on_hover_text("An STL file: printed beside this part, in the same print and with the same settings.").clicked() {
-            self.profile_action = Some(slicing::ProfileAction::AddPart);
+            action = Some(slicing::ProfileAction::AddPart);
         }
         ui.add_space(12.0);
 
+        action
+    }
+
+    /// Left column on the bed: how the part lies, what is printed with
+    /// it, and the print settings.
+    fn design_bed_left(&mut self, ui: &mut egui::Ui) {
+        let Some(session) = self.design.take() else {
+            return;
+        };
+        let bed = self.bed;
+        if let Some(action) = Self::bed_controls(ui, &mut self.settings.slice, session.laid.as_ref(), bed, &session.model.name, !session.mesh.triangles.is_empty()) {
+            self.profile_action = Some(action);
+        }
         // ---- print settings ----
         ui.heading("Print settings");
         if session.slicer.is_none() {

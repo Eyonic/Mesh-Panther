@@ -367,6 +367,12 @@ pub struct Session {
     add_bumps: bool,
     /// The print settings tab is shown in place of the drawing.
     pub print_tab: bool,
+    /// With that tab open, the 3D view shows the bed as it will be
+    /// printed: whether it does now, what it was laid out from, and what
+    /// came of it.
+    bed_on: bool,
+    bed_key: Option<(Blueprint, slicing::SliceSettings, Vec<PathBuf>)>,
+    laid: Option<super::design_view::LaidNote>,
     tool: Tool,
     /// How wide the wall of a frame is made.
     frame_wall: f32,
@@ -520,6 +526,9 @@ impl Session {
             panel_open: false,
             add_bumps: false,
             print_tab: false,
+            bed_on: false,
+            bed_key: None,
+            laid: None,
             tool: Tool::Pointer,
             frame_wall: 2.0,
             copies: (3, 10.0, 1, 10.0, 6),
@@ -3175,6 +3184,49 @@ impl App {
         }
         (self.solid_shown, self.painted_shown) = ((triangles, colors), None);
         self.generation += 1;
+        // (The bed, when it is what should be on screen, is laid out anew.)
+        session.bed_key = None;
+    }
+
+    /// With the print settings open, the 3D view shows the whole bed and
+    /// the part on it as it will be printed, instead of the part as drawn.
+    fn refresh_blueprint_bed(&mut self) {
+        let (bed, s) = (self.bed, self.settings.slice);
+        let Some(session) = &mut self.blueprint else {
+            return;
+        };
+        if !session.print_tab {
+            // Back to the drawing: the part as it is drawn, built again.
+            if std::mem::take(&mut session.bed_on) {
+                session.built = None;
+                session.laid = None;
+                session.refit_wanted = true;
+            }
+            return;
+        }
+        let plate = slicing::plate();
+        if session.bed_key.as_ref().is_some_and(|k| k.0 == session.bp && k.1 == s && k.2 == plate) {
+            return;
+        }
+        // One object as it is on screen; several as they are put beside
+        // each other for the print.
+        let mesh = if session.bp.objects.is_empty() || session.bp.print_one {
+            None
+        } else {
+            Some(session.bp.plate(gc_blueprint::auto_cell(&session.bp), bed.max[0] - bed.min[0], 6.0))
+        };
+        let mesh = mesh.as_ref().unwrap_or(&session.mesh);
+        let triangles = (0..mesh.triangles.len()).map(|t| mesh.corners(t)).collect();
+        let (triangles, colors, note) = super::design_view::bed_picture(triangles, &s, bed);
+        self.renderer.set_mesh(&triangles, &colors);
+        (self.solid_shown, self.painted_shown) = ((triangles, colors), None);
+        self.generation += 1;
+        session.laid = Some(note);
+        session.bed_key = Some((session.bp.clone(), s, plate));
+        if !std::mem::replace(&mut session.bed_on, true) {
+            self.pending_fit = true;
+            self.settings.show_bed = true;
+        }
     }
 
     /// Show another part's file with this one.
@@ -4246,6 +4298,14 @@ impl App {
     /// Box of the solid as it stands on the bed.
     pub(super) fn blueprint_bounds(&self) -> Option<(glam::Vec3, glam::Vec3)> {
         let session = self.blueprint.as_ref()?;
+        // (With the bed shown: the whole bed and what stands on it.)
+        if session.bed_on {
+            let high = session.laid.as_ref().map_or(10.0, |l| l.size[2]).max(10.0);
+            return Some((
+                glam::Vec3::new(self.bed.min[0], self.bed.min[1], 0.0),
+                glam::Vec3::new(self.bed.max[0], self.bed.max[1], high),
+            ));
+        }
         let centre = [
             (self.bed.min[0] + self.bed.max[0]) / 2.0,
             (self.bed.min[1] + self.bed.max[1]) / 2.0,
@@ -5874,8 +5934,19 @@ impl App {
                     volume * DENSITY
                 ));
                 ui.add_space(8.0);
+                // On the bed: shown in the 3D view beside this, as it lies.
+                if session.print_tab {
+                    if let Some(action) = App::bed_controls(ui, &mut self.settings.slice, session.laid.as_ref(), self.bed, &session.name, !session.mesh.triangles.is_empty()) {
+                        self.profile_action = Some(action);
+                    }
+                    ui.strong("How it is printed");
+                }
                 if session.slicer.is_some() || self.settings.slice.own {
-                    if let Some(action) = slicing::settings_ui(ui, &mut self.settings.slice, session.overhang, [session.bp.width, session.bp.depth, session.bp.height]) {
+                    let (hangs, size) = match &session.laid {
+                        Some(laid) if session.print_tab => (laid.hangs as f32, laid.size),
+                        _ => (session.overhang, [session.bp.width, session.bp.depth, session.bp.height]),
+                    };
+                    if let Some(action) = slicing::settings_ui(ui, &mut self.settings.slice, hangs, size) {
                         self.profile_action = Some(action);
                     }
                     ui.add_space(6.0);
@@ -6872,6 +6943,7 @@ impl App {
             self.drawing(ui, drawing, shown);
         }
         self.refresh_mesh();
+        self.refresh_blueprint_bed();
         ui.scope_builder(egui::UiBuilder::new().max_rect(solid), |ui| {
             self.viewport(ui, frame)
         });

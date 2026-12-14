@@ -749,7 +749,20 @@ pub fn laid_out(triangles: Vec<gc_slice::Triangle>, s: &SliceSettings, bed: Bed)
     }
     let by = [(bed.min[0] + bed.max[0]) / 2.0 - (lo[0] + hi[0]) / 2.0, (bed.min[1] + bed.max[1]) / 2.0 - (lo[1] + hi[1]) / 2.0, -lo[2]];
     let triangles: Vec<gc_slice::Triangle> = all.into_iter().map(|t| t.map(|p| [p[0] + by[0], p[1] + by[1], p[2] + by[2]])).collect();
-    let (hangs, rests) = gc_slice::hangs_and_rests(&triangles);
+    let (_, rests) = gc_slice::hangs_and_rests(&triangles);
+    // What hangs: faces looking down flatter than 45 degrees, but not
+    // the first layer's own edge, which a mesh rounds off a little.
+    let hangs: f64 = triangles
+        .iter()
+        .filter(|t| (t[0][2] + t[1][2] + t[2][2]) / 3.0 >= 0.3)
+        .map(|t| {
+            let [a, b, c] = t.map(|p| [p[0] as f64, p[1] as f64, p[2] as f64]);
+            let (u, v) = ([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]);
+            let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+            let twice = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            if twice > 1e-9 && n[2] / twice < -0.72 { twice / 2.0 } else { 0.0 }
+        })
+        .sum();
     Laid { triangles, size, problem, hangs, rests, turned }
 }
 
@@ -3304,6 +3317,10 @@ mod tests {
         let s = SliceSettings { own: false, ..SliceSettings::default() };
         let one = laid_out(bar.clone(), &s, bed);
         assert!(one.problem.is_none(), "{:?}", one.problem);
+        assert!(one.hangs < 0.01 && (one.rests - 2000.0).abs() < 1.0, "a bar flat on the bed: {} hangs, {} rests", one.hangs, one.rests);
+        // On its end it stands on a small foot, and still nothing hangs.
+        let up = laid_out(bar.clone(), &SliceSettings { side_down: 3, ..s }, bed);
+        assert!((up.size[2] - 100.0).abs() < 0.01 && up.hangs < 0.01, "{:?} {}", up.size, up.hangs);
         assert!((one.size[0] - 100.0).abs() < 0.01 && (one.size[1] - 20.0).abs() < 0.01 && (one.size[2] - 5.0).abs() < 0.01, "{:?}", one.size);
         let low = one.triangles.iter().flatten().map(|p| p[2]).fold(f32::MAX, f32::min);
         let left = one.triangles.iter().flatten().map(|p| p[0]).fold(f32::MAX, f32::min);

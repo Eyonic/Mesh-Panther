@@ -30,7 +30,9 @@
   part that has no file yet is kept in `Documents/gcode-cad` under its
   own name, never over a file that is already there. The layer view
   shows the same three steps, so one click goes back to the shape or to
-  the bed. Not there yet: dragging a part to a place
+  the bed. A blueprint has the same: open its print settings and the 3D
+  view beside them shows the bed with the part as it will be printed.
+  Not there yet: dragging a part to a place
   of your choice on the bed (they are laid out in rows by the program),
   and more than one designed part in one file.
 - **Shown with it**: put a bought part (a servo, a linear rail and its
