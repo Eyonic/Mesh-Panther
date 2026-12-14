@@ -144,8 +144,30 @@ pub enum Leaving {
     CloseWindow,
 }
 
+/// Where the work is: making the shape, or laying it on the bed.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Stage {
+    Design,
+    Bed,
+}
+
+/// What is known about the part as it lies on the bed.
+struct LaidNote {
+    size: [f32; 3],
+    problem: Option<String>,
+    hangs: f64,
+    rests: f64,
+    turned: bool,
+}
+
 pub struct Session {
     pub model: Model,
+    pub stage: Stage,
+    /// What the bed on screen was laid out from.
+    bed_shown: Option<(u64, slicing::SliceSettings, Vec<PathBuf>)>,
+    laid: Option<LaidNote>,
+    /// Counts the shapes built, to know when the bed is out of date.
+    mesh_version: u64,
     /// The G-code file this design was opened from or last saved to.
     pub path: Option<PathBuf>,
     pub dirty: bool,
@@ -202,6 +224,10 @@ impl Session {
         let selected = (!model.features.is_empty()).then_some(0);
         Session {
             model,
+            stage: Stage::Design,
+            bed_shown: None,
+            laid: None,
+            mesh_version: 0,
             path,
             dirty: false,
             undo: Vec::new(),
@@ -743,7 +769,16 @@ impl App {
 
     /// Box of the solid as it stands on the bed.
     pub(super) fn design_bounds(&self) -> Option<(glam::Vec3, glam::Vec3)> {
-        let b = self.design.as_ref()?.bounds?;
+        let session = self.design.as_ref()?;
+        // (On the bed, the whole bed with what stands on it.)
+        if session.stage == Stage::Bed {
+            let high = session.laid.as_ref().map_or(10.0, |l| l.size[2]).max(10.0);
+            return Some((
+                glam::Vec3::new(self.bed.min[0], self.bed.min[1], 0.0),
+                glam::Vec3::new(self.bed.max[0], self.bed.max[1], high),
+            ));
+        }
+        let b = session.bounds?;
         let c = self.bed_centre();
         Some((
             glam::Vec3::new(b.lo[0] + c[0], b.lo[1] + c[1], b.lo[2]),
@@ -861,6 +896,7 @@ impl App {
                     session.bounds = built.bounds;
                     session.overhang = built.mesh.overhang_area();
                     session.mesh = built.mesh;
+                    session.mesh_version += 1;
                     session.shown = Some(built.model);
                     session.shown_cut = built.cut;
                     if session.fit_when_built {
@@ -910,6 +946,180 @@ impl App {
             wake.request_repaint();
         });
         session.building = Some(Building { rx, cancel });
+    }
+
+    /// On the bed: the part shown as it will be printed, with its copies
+    /// and the other parts, instead of as it was designed.
+    fn refresh_bed(&mut self) {
+        let (bed, s) = (self.bed, self.settings.slice);
+        let Some(session) = &mut self.design else {
+            return;
+        };
+        if session.stage != Stage::Bed {
+            // Back to the design: the shape as it was made, built again.
+            if session.bed_shown.take().is_some() {
+                session.shown = None;
+                session.laid = None;
+            }
+            return;
+        }
+        if session.building.is_some() || !session.is_current() {
+            return;
+        }
+        let key = (session.mesh_version, s, slicing::plate());
+        if session.bed_shown.as_ref() == Some(&key) {
+            return;
+        }
+        let first = session.bed_shown.is_none();
+        let triangles = (0..session.mesh.triangles.len()).map(|t| session.mesh.corners(t)).collect();
+        let laid = slicing::laid_out(triangles, &s, bed);
+        // Blue as it will be printed; red when it cannot be printed so.
+        let base = if laid.problem.is_some() { [235.0, 84.0, 70.0] } else { [84.0, 158.0, 228.0] };
+        let colors: Vec<[u8; 4]> = laid
+            .triangles
+            .iter()
+            .map(|t| {
+                let [a, b, c] = t.map(glam::Vec3::from);
+                let across = (b - a).cross(c - a);
+                // (A sliver has no way it faces worth shading by.)
+                let long = (b - a).length_squared().max((c - b).length_squared()).max((a - c).length_squared());
+                let n = if across.length() < 0.02 * long { glam::Vec3::Z * 0.6 } else { across.normalize_or_zero() };
+                let shade = (0.62 + 0.30 * n.z + 0.10 * n.x + 0.05 * n.y).clamp(0.2, 1.0);
+                [(base[0] * shade) as u8, (base[1] * shade) as u8, (base[2] * shade) as u8, 255]
+            })
+            .collect();
+        self.renderer.set_mesh(&laid.triangles, &colors);
+        session.laid = Some(LaidNote { size: laid.size, problem: laid.problem, hangs: laid.hangs, rests: laid.rests, turned: laid.turned });
+        (self.solid_shown, self.painted_shown) = ((laid.triangles, colors), None);
+        self.generation += 1;
+        session.bed_shown = Some(key);
+        if first {
+            self.pending_fit = true;
+        }
+    }
+
+    /// Left column on the bed: how the part lies, what is printed with
+    /// it, and the print settings.
+    fn design_bed_left(&mut self, ui: &mut egui::Ui) {
+        let Some(session) = self.design.take() else {
+            return;
+        };
+        let bed = self.bed;
+        let s = &mut self.settings.slice;
+        ui.add_space(4.0);
+        super::help::heading(ui, "On the bed", "The part as it will be printed. Change how it lies until nothing is red and as little as can be hangs in the air.");
+        if let Some(laid) = &session.laid {
+            ui.label(format!(
+                "{:.0} × {:.0} × {:.0} mm on a bed of {:.0} × {:.0} mm",
+                laid.size[0],
+                laid.size[1],
+                laid.size[2],
+                bed.max[0] - bed.min[0],
+                bed.max[1] - bed.min[1]
+            ));
+            if let Some(problem) = &laid.problem {
+                ui.colored_label(ui.visuals().error_fg_color, format!("It does not fit. {problem}"));
+            }
+            if laid.problem.is_none() && laid.rests < 30.0 {
+                ui.colored_label(ui.visuals().warn_fg_color, "Little of it touches the bed")
+                    .on_hover_text("A part that stands on a small foot comes loose easily. Lay it on a bigger side, or give it a brim in the print settings below.");
+            }
+            if laid.turned {
+                ui.weak("Turned onto its best side.");
+            }
+        } else if session.mesh.triangles.is_empty() {
+            ui.weak("There is no part yet: go back to Design.");
+        }
+        ui.add_space(6.0);
+        egui::Grid::new("bed-lie").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+            ui.label("Lying on");
+            ui.horizontal(|ui| {
+                ui.add_enabled_ui(!s.best_side, |ui| {
+                    egui::ComboBox::from_id_salt("bed-side-down").width(150.0).selected_text(slicing::SIDES[s.side_down.min(11) as usize]).show_ui(ui, |ui| {
+                        for (n, side) in slicing::SIDES.iter().enumerate() {
+                            ui.selectable_value(&mut s.side_down, n as u8, *side);
+                        }
+                    });
+                });
+            });
+            ui.end_row();
+            ui.label("");
+            ui.checkbox(&mut s.best_side, "Pick the best side for me").on_hover_text("The part is turned onto the side on which the least hangs in the air and the most rests on the bed, when that is clearly better.");
+            ui.end_row();
+            ui.label("Turned");
+            ui.horizontal(|ui| {
+                if ui.button("⟲ 90°").on_hover_text("A quarter turn to the left, seen from above").clicked() {
+                    s.turn = (s.turn + 90.0).rem_euclid(360.0);
+                }
+                if ui.button("⟳ 90°").on_hover_text("A quarter turn to the right, seen from above").clicked() {
+                    s.turn = (s.turn - 90.0).rem_euclid(360.0);
+                }
+                ui.add(egui::DragValue::new(&mut s.turn).speed(1.0).range(-360.0..=360.0).suffix("°")).on_hover_text("Any angle. A long part can fit corner to corner at 45°.");
+            });
+            ui.end_row();
+            ui.label("Size");
+            ui.horizontal(|ui| {
+                ui.add(egui::DragValue::new(&mut s.size).speed(0.5).range(1.0..=10000.0).suffix(" %")).on_hover_text("The whole part bigger or smaller: 200 % is twice as long, wide and high.");
+                ui.checkbox(&mut s.mirror, "Mirrored").on_hover_text("The mirror image: a left-hand piece from a right-hand one.");
+            });
+            ui.end_row();
+        });
+        ui.add_space(10.0);
+
+        // ---- what is printed ----
+        super::help::heading(ui, "Printed together", "Everything in this list is printed in one go. Untick a part to leave it out this time.");
+        ui.horizontal(|ui| {
+            let mut on = true;
+            ui.add_enabled(false, egui::Checkbox::without_text(&mut on));
+            ui.label(if session.model.name.trim().is_empty() { "This part" } else { session.model.name.trim() });
+            ui.add(egui::DragValue::new(&mut s.copies).speed(0.1).range(1..=100).prefix("× ")).on_hover_text("So many of it side by side, in one print.");
+        });
+        let name_of = |path: &Path| path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+        let mut change: Option<(usize, bool, bool)> = None;
+        for (off, list) in [(false, slicing::plate()), (true, slicing::plate_off())] {
+            for (n, path) in list.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    let mut on = !off;
+                    if ui.add(egui::Checkbox::without_text(&mut on)).on_hover_text("Printed this time or left out").changed() {
+                        change = Some((n, off, false));
+                    }
+                    if off {
+                        ui.weak(name_of(path));
+                    } else {
+                        ui.label(name_of(path));
+                    }
+                    if icons::button(ui, "x").on_hover_text("Take it out of the list").clicked() {
+                        change = Some((n, off, true));
+                    }
+                });
+            }
+        }
+        match change {
+            Some((n, off, true)) => slicing::plate_remove(n, off),
+            Some((n, true, false)) => slicing::plate_switch_on(n),
+            Some((n, false, false)) => slicing::plate_switch_off(n),
+            None => {}
+        }
+        if ui.button("Add a part…").on_hover_text("An STL file: printed beside this part, in the same print and with the same settings.").clicked() {
+            self.profile_action = Some(slicing::ProfileAction::AddPart);
+        }
+        ui.add_space(12.0);
+
+        // ---- print settings ----
+        ui.heading("Print settings");
+        if session.slicer.is_none() {
+            self.settings.slice.own = true;
+        }
+        // (What hangs and how big it is: as it lies now, not as designed.)
+        let (hangs, size) = match &session.laid {
+            Some(laid) => (laid.hangs as f32, laid.size),
+            None => (session.overhang, session.bounds.map_or([0.0; 3], |b| b.size())),
+        };
+        if let Some(action) = slicing::settings_ui(ui, &mut self.settings.slice, hangs, size) {
+            self.profile_action = Some(action);
+        }
+        super::help::guide(ui, format!("Sliced by {}. The file remembers this design: open it later and click Edit design.", if self.settings.slice.own { "gcode-cad's own slicer" } else { "PrusaSlicer" }));
+        self.design = Some(session);
     }
 
     /// Show the design stored in another file beside this part.
@@ -1152,6 +1362,34 @@ impl App {
                 return;
             };
             ui.separator();
+            // The way from an idea to the printer, left to right.
+            if ui
+                .selectable_label(session.stage == Stage::Design, "1  Design")
+                .on_hover_text("Make the shape: its sizes, its steps and their drawings")
+                .clicked()
+            {
+                session.stage = Stage::Design;
+            }
+            ui.weak("›");
+            if ui
+                .selectable_label(session.stage == Stage::Bed, "2  On the bed")
+                .on_hover_text("See the part on your printer's bed: which side lies down, how many of it, what is printed with it, and the print settings")
+                .clicked()
+            {
+                session.stage = Stage::Bed;
+                self.settings.show_bed = true;
+            }
+            ui.weak("›");
+            let mut print = false;
+            if ui
+                .add_enabled(session.slicing.is_none(), egui::Button::selectable(false, "3  Print"))
+                .on_hover_text("Makes the G-code and opens the printer's send dialog; nothing is sent before you confirm there")
+                .clicked()
+            {
+                print = true;
+            }
+            ui.separator();
+            let on_bed = session.stage == Stage::Bed;
             let save_tip = match (&session.path, session.slicer.is_some()) {
                 (Some(p), true) => format!("Slice again and save over {} (Ctrl+S)", p.display()),
                 (Some(p), false) => format!("Save the design in {} (Ctrl+S)", p.display()),
@@ -1182,25 +1420,29 @@ impl App {
                 .selected
                 .and_then(|i| session.model.features.get(i))
                 .is_some_and(|f| f.body.sketch().is_some());
-            ui.add_enabled_ui(has_sketch, |ui| {
-                icons::toggle(ui, &mut session.show_drawing, "Drawing")
-                    .on_hover_text("Show the flat drawing of the selected step next to the part");
-            });
+            if !on_bed {
+                ui.add_enabled_ui(has_sketch, |ui| {
+                    icons::toggle(ui, &mut session.show_drawing, "Drawing")
+                        .on_hover_text("Show the flat drawing of the selected step next to the part");
+                });
+            }
             if icons::button(ui, "Fit").clicked() {
                 self.pending_fit = true;
             }
-            icons::toggle(ui, &mut self.settings.show_bed, "Bed");
-            let mut inside = session.cut.is_some();
-            if icons::selectable_named(ui, inside, "look-inside", "Look inside")
-                .on_hover_text("Cut the front of the part away on screen; the part itself is not changed")
-                .clicked()
-            {
-                inside = !inside;
-                session.cut = inside.then_some(0.5);
-            }
-            if let Some(cut) = &mut session.cut {
-                ui.add(egui::Slider::new(cut, 0.02..=0.98).show_value(false))
-                    .on_hover_text("How far the cut goes, from the front to the back");
+            if !on_bed {
+                icons::toggle(ui, &mut self.settings.show_bed, "Bed");
+                let mut inside = session.cut.is_some();
+                if icons::selectable_named(ui, inside, "look-inside", "Look inside")
+                    .on_hover_text("Cut the front of the part away on screen; the part itself is not changed")
+                    .clicked()
+                {
+                    inside = !inside;
+                    session.cut = inside.then_some(0.5);
+                }
+                if let Some(cut) = &mut session.cut {
+                    ui.add(egui::Slider::new(cut, 0.02..=0.98).show_value(false))
+                        .on_hover_text("How far the cut goes, from the front to the back");
+                }
             }
             if session.building.is_some() {
                 ui.spinner();
@@ -1217,6 +1459,10 @@ impl App {
                     }
                 }
             });
+            if print {
+                self.print_wanted = true;
+                save = true;
+            }
             if save {
                 self.design_save(&ctx);
             }
@@ -1592,8 +1838,8 @@ impl App {
         }
         ui.add_space(12.0);
 
-        // ---- print ----
-        ui.heading("Print");
+        // ---- the part as a whole ----
+        ui.heading("The part");
         if let Some(b) = session.bounds {
             let size = b.size();
             let volume = session.mesh.volume() / 1000.0;
@@ -1624,15 +1870,7 @@ impl App {
         } else {
             ui.weak("There is no part yet.");
         }
-        ui.add_space(6.0);
-        // Without PrusaSlicer the part is sliced by gcode-cad itself.
-        if session.slicer.is_none() {
-            self.settings.slice.own = true;
-        }
-        if let Some(action) = slicing::settings_ui(ui, &mut self.settings.slice, session.overhang, session.bounds.map_or([0.0; 3], |b| b.size())) {
-            self.profile_action = Some(action);
-        }
-        super::help::guide(ui, format!("Sliced by {}. The file remembers this design: open it later and click Edit design.", if self.settings.slice.own { "gcode-cad's own slicer" } else { "PrusaSlicer" }));
+        super::help::guide(ui, "How it lies on the bed and how it is printed: the next step, On the bed.");
         ui.add_space(4.0);
         if icons::big(ui, "Save as STL…")
             .on_hover_text("A 3D model file for any slicer")
@@ -1655,12 +1893,21 @@ impl App {
         };
         let mut ask: Option<DialogPurpose> = None;
         let mut save = false;
+        let mut stage: Option<Stage> = None;
         ui.add_space(6.0);
         if session.slicing.is_some() {
             ui.horizontal(|ui| {
                 ui.spinner();
                 ui.label("Making the G-code…");
             });
+        } else if session.stage == Stage::Design {
+            if ui
+                .add_sized([ui.available_width(), 34.0], egui::Button::new("Next: on the bed  ›"))
+                .on_hover_text("See the part on your printer's bed, choose how it lies and how it is printed")
+                .clicked()
+            {
+                stage = Some(Stage::Bed);
+            }
         } else {
             if icons::big(ui, "Make G-code and print…")
                 .on_hover_text("Slices the part and opens the printer's send dialog; nothing is sent before you confirm there")
@@ -1692,6 +1939,10 @@ impl App {
             }
         }
         ui.add_space(4.0);
+        if let (Some(stage), Some(session)) = (stage, &mut self.design) {
+            session.stage = stage;
+            self.settings.show_bed = true;
+        }
         if save {
             self.design_save(ui.ctx());
         }
@@ -2190,9 +2441,11 @@ impl App {
     pub(super) fn design_workspace(&mut self, ui: &mut egui::Ui, frame: &eframe::Frame) {
         self.poll_design_slicing(ui.ctx());
         self.refresh_design(ui.ctx());
+        self.refresh_bed();
         let full = ui.available_rect_before_wrap();
         let with_drawing = self.design.as_ref().is_some_and(|s| {
-            s.show_drawing
+            s.stage == Stage::Design
+                && s.show_drawing
                 && s.selected
                     .and_then(|i| s.model.features.get(i))
                     .is_some_and(|f| f.body.sketch().is_some())
@@ -2649,17 +2902,22 @@ impl App {
             .default_size(330.0)
             .show(ui, |ui| {
                 egui::Panel::bottom("design-go").show(ui, |ui| self.design_go(ui));
+                let on_bed = self.design.as_ref().is_some_and(|s| s.stage == Stage::Bed);
                 egui::ScrollArea::vertical()
-                    .id_salt("design-left")
-                    .show(ui, |ui| self.design_left(ui));
+                    .id_salt(if on_bed { "design-bed-left" } else { "design-left" })
+                    .show(ui, |ui| if on_bed { self.design_bed_left(ui) } else { self.design_left(ui) });
             });
-        egui::Panel::right("design-step")
-            .default_size(350.0)
-            .show(ui, |ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt("design-right")
-                    .show(ui, |ui| self.design_right(ui));
-            });
+        // (On the bed nothing of a single step is at hand: the room goes
+        // to the bed.)
+        if self.design.as_ref().is_some_and(|s| s.stage == Stage::Design) {
+            egui::Panel::right("design-step")
+                .default_size(350.0)
+                .show(ui, |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("design-right")
+                        .show(ui, |ui| self.design_right(ui));
+                });
+        }
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {

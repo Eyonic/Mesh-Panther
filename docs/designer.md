@@ -19,6 +19,16 @@
   row or a ring and mirrored.
 - Steps can be switched off, reordered, copied and deleted; a step with a
   mistake is marked and left out, the rest still builds. Undo and redo.
+- **Three steps, left to right at the top: 1 Design, 2 On the bed,
+  3 Print.** Design is the shape. On the bed shows the part on your
+  printer's bed as it will be printed: which side lies down (or let the
+  program pick the best), quarter turns, size, how many of it, and
+  other STL files printed along, each of which can be ticked off for
+  this print without losing it. What does not fit turns red and says
+  why. The print settings live in this step too. Print makes the G-code
+  and opens the send dialog. Not there yet: dragging a part to a place
+  of your choice on the bed (they are laid out in rows by the program),
+  and more than one designed part in one file.
 - **Shown with it**: put a bought part (a servo, a linear rail and its
   carriage, a 20 x 20 profile, nuts and screws, a 608 bearing) or another
   design made here beside the part, to see whether they fit together.

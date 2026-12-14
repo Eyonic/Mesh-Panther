@@ -46,7 +46,7 @@ USAGE:
                                            speeds, retraction) from a file PrusaSlicer made;
                                            parts designed here are then sliced the same way
     gcode-cad new:example | new:empty      start designing a part
-    gcode-cad --screenshot OUT.png new:example [--do 'NAME=VALUE...'] [--line STEP] [--flat] [--no-guide]
+    gcode-cad --screenshot OUT.png new:example [--do 'NAME=VALUE...'] [--line STEP] [--flat] [--no-guide] [--bed]
         [--mouse 'X,Y X,Y>X2,Y2 =TEXT']    click, drag and type in the window first
                                            [--stl OUT.stl] [--save-as OUT.gcode]
         with --tab printer|send|print: show the printer window (and its send dialog; nothing is sent)
@@ -131,6 +131,7 @@ fn main() -> ExitCode {
                     turned: r.turned,
                     flat: r.flat,
                     no_guide: r.no_guide,
+                    bed: r.bed,
                     width: r.width,
                     thickness: r.thickness,
                     case: r.case,

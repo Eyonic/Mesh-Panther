@@ -656,6 +656,103 @@ pub fn slice_own(stl: &[u8], out: &Path, s: SliceSettings, bed: Bed, tail: &str)
     slice_triangles(gc_slice::read_stl(stl)?, out, s, bed, tail, None)
 }
 
+/// The sides a part can be laid on, as `side_down` counts them.
+pub const SIDES: [&str; 12] = [
+    "As it is",
+    "Its front",
+    "Its back",
+    "Its left side",
+    "Its right side",
+    "Its top",
+    "Its biggest flat side",
+    "Its 2nd biggest flat side",
+    "Its 3rd biggest flat side",
+    "Its 4th biggest flat side",
+    "Its 5th biggest flat side",
+    "Its 6th biggest flat side",
+];
+
+/// Everything that goes on the bed as it will lie there with these
+/// settings, before any of it is sliced.
+pub struct Laid {
+    /// All the parts, standing on the bed and in its middle.
+    pub triangles: Vec<gc_slice::Triangle>,
+    /// How much room they take together: wide, deep and high.
+    pub size: [f32; 3],
+    /// Why this cannot be printed so, when it cannot.
+    pub problem: Option<String>,
+    /// mm² that hang in the air flatter than 45 degrees, and mm² that
+    /// rest on the bed.
+    pub hangs: f64,
+    pub rests: f64,
+    /// Whether the part was turned onto a better side by itself.
+    pub turned: bool,
+}
+
+/// The part with its copies and the other parts of the bed, laid as the
+/// slicer will lay them. What does not fit is laid out all the same, so
+/// it can be seen sticking out.
+pub fn laid_out(triangles: Vec<gc_slice::Triangle>, s: &SliceSettings, bed: Bed) -> Laid {
+    let triangles = placed_whole(triangles, s);
+    let (triangles, turned) = if s.best_side { gc_slice::best_side_down(&triangles) } else { (triangles, false) };
+    let triangles = cut_level(triangles, s);
+    let copies = s.copies.clamp(1, 100) as usize;
+    let mut problem = None;
+    let mut others: Vec<Vec<gc_slice::Triangle>> = Vec::new();
+    for path in if s.own { plate() } else { Vec::new() } {
+        match std::fs::read(&path).map_err(|e| e.to_string()).and_then(|bytes| gc_slice::read_stl(&bytes)) {
+            Ok(part) => others.push(part),
+            Err(e) => problem = Some(format!("Could not read {}: {e}", path.display())),
+        }
+    }
+    let endless = Bed { min: [0.0; 2], max: [1e6; 2], height: bed.height };
+    let all = if !others.is_empty() || (s.one_by_one && copies > 1) {
+        let apart = if s.one_by_one { s.head_round.clamp(5.0, 200.0) + 3.0 } else { 6.0 };
+        let mut parts = vec![triangles; copies];
+        parts.extend(others);
+        match in_rows_apart(parts.clone(), bed, apart) {
+            Ok((all, ..)) => all,
+            Err(e) => {
+                problem = Some(e);
+                in_rows_apart(parts, endless, apart).map(|(all, ..)| all).unwrap_or_default()
+            }
+        }
+    } else if copies > 1 {
+        match side_by_side(&triangles, copies, bed) {
+            Ok((all, _)) => all,
+            Err(e) => {
+                problem = Some(e);
+                side_by_side(&triangles, copies, endless).map(|(all, _)| all).unwrap_or_default()
+            }
+        }
+    } else {
+        triangles
+    };
+    let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+    for p in all.iter().flatten() {
+        for a in 0..3 {
+            lo[a] = lo[a].min(p[a]);
+            hi[a] = hi[a].max(p[a]);
+        }
+    }
+    if all.is_empty() {
+        return Laid { triangles: all, size: [0.0; 3], problem, hangs: 0.0, rests: 0.0, turned };
+    }
+    let size = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+    let room = [bed.max[0] - bed.min[0], bed.max[1] - bed.min[1]];
+    if problem.is_none() {
+        if bed.height > 0.0 && size[2] > bed.height {
+            problem = Some(format!("It is {:.0} mm tall and the printer goes {:.0} mm high. Lay it down or cut it in pieces.", size[2], bed.height));
+        } else if size[0] > room[0] || size[1] > room[1] {
+            problem = Some(format!("It is {:.0} x {:.0} mm and the bed is {:.0} x {:.0} mm. Turn it, make it smaller, or cut it in pieces.", size[0], size[1], room[0], room[1]));
+        }
+    }
+    let by = [(bed.min[0] + bed.max[0]) / 2.0 - (lo[0] + hi[0]) / 2.0, (bed.min[1] + bed.max[1]) / 2.0 - (lo[1] + hi[1]) / 2.0, -lo[2]];
+    let triangles: Vec<gc_slice::Triangle> = all.into_iter().map(|t| t.map(|p| [p[0] + by[0], p[1] + by[1], p[2] + by[2]])).collect();
+    let (hangs, rests) = gc_slice::hangs_and_rests(&triangles);
+    Laid { triangles, size, problem, hangs, rests, turned }
+}
+
 /// The part as it was asked to lie: another side down, turned on the
 /// bed, mirrored, bigger or smaller.
 fn placed_whole(mut triangles: Vec<gc_slice::Triangle>, s: &SliceSettings) -> Vec<gc_slice::Triangle> {
@@ -1794,6 +1891,62 @@ pub fn add_zone(path: &Path, infill: f32, walls: u8, away: bool) -> Result<Strin
     Ok(format!("Where {} runs through the part, it is made differently", path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())))
 }
 
+/// Parts of the bed that are switched off: kept in the list, not printed.
+static PLATE_OFF: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// The parts that are switched off.
+pub fn plate_off() -> Vec<PathBuf> {
+    PLATE_OFF.lock().map(|p| p.clone()).unwrap_or_default()
+}
+
+/// Switch one of the other parts off: it stays in the list and is left
+/// out of the print.
+pub fn plate_switch_off(n: usize) {
+    let (Ok(mut plate), Ok(mut off)) = (PLATE.lock(), PLATE_OFF.lock()) else {
+        return;
+    };
+    if n < plate.len() {
+        off.push(plate.remove(n));
+        if let Ok(mut ways) = PLATE_WAYS.lock() {
+            if n < ways.len() {
+                ways.remove(n);
+            }
+        }
+    }
+}
+
+/// And on again.
+pub fn plate_switch_on(n: usize) {
+    let (Ok(mut plate), Ok(mut off)) = (PLATE.lock(), PLATE_OFF.lock()) else {
+        return;
+    };
+    if n < off.len() {
+        plate.push(off.remove(n));
+    }
+}
+
+/// Take one of them away for good; `off` for one that is switched off.
+pub fn plate_remove(n: usize, off: bool) {
+    if off {
+        if let Ok(mut list) = PLATE_OFF.lock() {
+            if n < list.len() {
+                list.remove(n);
+            }
+        }
+        return;
+    }
+    if let Ok(mut plate) = PLATE.lock() {
+        if n < plate.len() {
+            plate.remove(n);
+        }
+    }
+    if let Ok(mut ways) = PLATE_WAYS.lock() {
+        if n < ways.len() {
+            ways.remove(n);
+        }
+    }
+}
+
 /// Those parts.
 pub fn plate() -> Vec<PathBuf> {
     PLATE.lock().map(|p| p.clone()).unwrap_or_default()
@@ -2768,20 +2921,6 @@ pub fn settings_ui(
             });
             ui.horizontal(|ui| {
                 ui.label("Lying on");
-                const SIDES: [&str; 12] = [
-                    "As it is",
-                    "Its front",
-                    "Its back",
-                    "Its left side",
-                    "Its right side",
-                    "Its top",
-                    "Its biggest flat side",
-                    "Its 2nd biggest flat side",
-                    "Its 3rd biggest flat side",
-                    "Its 4th biggest flat side",
-                    "Its 5th biggest flat side",
-                    "Its 6th biggest flat side",
-                ];
                 egui::ComboBox::from_id_salt("side-down").selected_text(SIDES[s.side_down.min(11) as usize]).show_ui(ui, |ui| {
                     for (n, side) in SIDES.iter().enumerate() {
                         ui.selectable_value(&mut s.side_down, n as u8, *side);
@@ -3153,6 +3292,31 @@ mod tuned_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_bed_shows_the_part_as_it_will_lie() {
+        // A bar of 100 x 20 x 5 mm, somewhere off the middle.
+        let (lo, hi) = ([30.0f32, -7.0, 2.0], [130.0f32, 13.0, 7.0]);
+        let c = |n: usize| [if n & 1 == 0 { lo[0] } else { hi[0] }, if n & 2 == 0 { lo[1] } else { hi[1] }, if n & 4 == 0 { lo[2] } else { hi[2] }];
+        let bar: Vec<gc_slice::Triangle> = [[0, 2, 1], [1, 2, 3], [4, 5, 6], [5, 7, 6], [0, 1, 4], [1, 5, 4], [2, 6, 3], [3, 6, 7], [0, 4, 2], [2, 4, 6], [1, 3, 5], [3, 7, 5]].iter().map(|t| t.map(c)).collect();
+        let bed = Bed { min: [0.0; 2], max: [220.0; 2], height: 250.0 };
+        // (Not its own slicer: the other parts of the bed stay out of it.)
+        let s = SliceSettings { own: false, ..SliceSettings::default() };
+        let one = laid_out(bar.clone(), &s, bed);
+        assert!(one.problem.is_none(), "{:?}", one.problem);
+        assert!((one.size[0] - 100.0).abs() < 0.01 && (one.size[1] - 20.0).abs() < 0.01 && (one.size[2] - 5.0).abs() < 0.01, "{:?}", one.size);
+        let low = one.triangles.iter().flatten().map(|p| p[2]).fold(f32::MAX, f32::min);
+        let left = one.triangles.iter().flatten().map(|p| p[0]).fold(f32::MAX, f32::min);
+        assert!(low.abs() < 0.001 && (left - 60.0).abs() < 0.01, "stands on the bed, in its middle: {low} {left}");
+        // Turned a quarter: as deep as it was wide.
+        let turned = laid_out(bar.clone(), &SliceSettings { turn: 90.0, ..s }, bed);
+        assert!((turned.size[0] - 20.0).abs() < 0.01 && (turned.size[1] - 100.0).abs() < 0.01, "{:?}", turned.size);
+        // Four fit beside each other; forty do not, and are shown all the same.
+        let four = laid_out(bar.clone(), &SliceSettings { copies: 4, ..s }, bed);
+        assert!(four.problem.is_none() && four.triangles.len() == 48, "{:?}", four.problem);
+        let forty = laid_out(bar, &SliceSettings { copies: 40, ..s }, bed);
+        assert!(forty.problem.is_some() && forty.triangles.len() == 480);
+    }
 
     const TAIL: &str = "G1 X1\n; prusaslicer_config = begin\n; bed_shape = 3x3,228x3,228x228,3x228\n; bed_temperature = 60\n; fill_density = 15%\n; layer_height = 0.28\n; printer_settings_id = \"Creality Ender-3 (0.4 mm nozzle)\"\n; start_gcode = G90 ; use absolute\\nG28\n; support_material = 0\n; temperature = 205,205\n; prusaslicer_config = end\n";
 

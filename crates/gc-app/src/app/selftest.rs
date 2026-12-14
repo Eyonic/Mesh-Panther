@@ -39,6 +39,8 @@ pub struct SelfTestOptions {
     pub flat: bool,
     /// Take the picture with the guide switched off.
     pub no_guide: bool,
+    /// The design shown at its second step, on the bed.
+    pub bed: bool,
     /// In blueprint mode: width and thickness of the part in mm.
     pub width: Option<f32>,
     pub thickness: Option<f32>,
@@ -565,6 +567,18 @@ impl App {
             let word = test.opts.ops[test.step].clone();
             test.step += 1;
             let result = match word.split_once('=') {
+                // (How it lies on the bed: bed.turn=90, bed.copies=3, bed.side=1.)
+                Some((name, value)) if name.starts_with("bed.") => {
+                    let slice = &mut self.settings.slice;
+                    match (&name[4..], value.parse::<f32>()) {
+                        ("turn", Ok(v)) => Ok(slice.turn = v),
+                        ("copies", Ok(v)) => Ok(slice.copies = v as u32),
+                        ("side", Ok(v)) => Ok(slice.side_down = v as u8),
+                        ("size", Ok(v)) => Ok(slice.size = v),
+                        ("best", Ok(v)) => Ok(slice.best_side = v > 0.0),
+                        _ => Err(format!("{word}: not one of bed.turn, bed.copies, bed.side, bed.size, bed.best with a number")),
+                    }
+                }
                 Some((name, value)) => session.set_param(name, value),
                 None => Err(format!("{word}: expected NAME=VALUE")),
             };
@@ -581,6 +595,9 @@ impl App {
             }
             if test.opts.flat {
                 session.show_drawing = false;
+            }
+            if test.opts.bed {
+                session.stage = super::design_view::Stage::Bed;
             }
             self.pending_fit = true;
         }
