@@ -43,7 +43,9 @@ impl Default for Settings {
             show_seams: false,
             price_per_kg: 22.0,
             color_mode: 0,
-            hidden_kinds: Vec::new(),
+            // (The moves through the air hide the part under a web of
+            // lines; they are one click away in the list.)
+            hidden_kinds: vec![Kind::Travel as u8],
             recent: Vec::new(),
             last_dir: None,
             printer: String::new(),

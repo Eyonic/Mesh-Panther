@@ -624,6 +624,15 @@ impl App {
         self.enter_design(design_view::Session::new(model, Some(path)));
     }
 
+    /// The same, at its second step: on the bed.
+    fn edit_design_on_bed(&mut self) {
+        self.edit_design();
+        if let Some(session) = &mut self.design {
+            session.stage = design_view::Stage::Bed;
+            self.settings.show_bed = true;
+        }
+    }
+
     /// Take the printer's slicer settings from a G-code file PrusaSlicer
     /// made.
     fn take_profile(&mut self, path: &Path) {
@@ -937,6 +946,32 @@ impl App {
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         ui.horizontal(|ui| {
+            // A file made from a design: the same three steps as in the
+            // designer, with this one, the layers and the printer, lit.
+            if self.doc_model.is_some() {
+                if ui
+                    .selectable_label(false, "1  Design")
+                    .on_hover_text("Back to the shape of the part: this file remembers its design")
+                    .clicked()
+                {
+                    self.edit_design();
+                    return;
+                }
+                ui.weak("›");
+                if ui
+                    .selectable_label(false, "2  On the bed")
+                    .on_hover_text("Back to how the part lies on the bed and to the print settings")
+                    .clicked()
+                {
+                    self.edit_design_on_bed();
+                    return;
+                }
+                ui.weak("›");
+                let _ = ui
+                    .selectable_label(true, "3  Print")
+                    .on_hover_text("The G-code as it will be printed, layer by layer. Send it with the printer button.");
+                ui.separator();
+            }
             if icons::button(ui, "Open…")
                 .on_hover_text("Open a G-code file (Ctrl+O)")
                 .clicked()

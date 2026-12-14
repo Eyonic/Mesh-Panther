@@ -1305,11 +1305,20 @@ impl App {
         let Some(session) = &self.design else {
             return;
         };
-        let has_slicer = session.slicer.is_some();
+        // (A design without a part yet is kept as it is; anything else is
+        // sliced into its file, by PrusaSlicer or by the program itself.)
+        let has_part = !session.mesh.triangles.is_empty();
         match session.path.clone() {
-            Some(path) if has_slicer => self.design_make_gcode(&path, ctx),
+            Some(path) if has_part => self.design_make_gcode(&path, ctx),
             Some(path) => self.design_save_only(&path),
-            None => self.design_ask_file(if has_slicer {
+            // Printing needs no question about a file: it gets a place
+            // of its own, which the status line names.
+            None if has_part && self.print_wanted => {
+                let path = auto_path(&session.model.name);
+                self.say(format!("Kept in {}", path.display()));
+                self.design_make_gcode(&path, ctx);
+            }
+            None => self.design_ask_file(if has_part {
                 DialogPurpose::DesignGcode
             } else {
                 DialogPurpose::DesignSave
@@ -2974,6 +2983,26 @@ impl App {
 }
 
 /// Detail size for files that leave the program: finer than the screen.
+/// A file for a design that was never given one: in Documents/gcode-cad
+/// under its own name, and never over a file that is already there.
+fn auto_path(name: &str) -> PathBuf {
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let documents = home.join("Documents");
+    let folder = if documents.is_dir() { documents } else { home }.join("gcode-cad");
+    let _ = std::fs::create_dir_all(&folder);
+    free_name(&folder, name)
+}
+
+/// `name.gcode` in that folder, or `name-2.gcode` and so on while taken.
+fn free_name(folder: &Path, name: &str) -> PathBuf {
+    let clean: String = name.trim().chars().map(|c| if c.is_alphanumeric() || " -_.".contains(c) { c } else { '-' }).collect();
+    let clean = if clean.trim_matches(['.', ' ']).is_empty() { "part".to_string() } else { clean };
+    (1..)
+        .map(|n| folder.join(if n == 1 { format!("{clean}.gcode") } else { format!("{clean}-{n}.gcode") }))
+        .find(|path| !path.exists())
+        .unwrap_or_else(|| folder.join("part.gcode"))
+}
+
 fn fine_cell(bounds: Option<Bounds>) -> f32 {
     let largest = bounds
         .map(|b| b.size())
@@ -3000,6 +3029,19 @@ mod tests {
 
     fn serde_json_text(model: &Model) -> String {
         gc_model::embed(model).replace("\n; gcode-cad-model: ", "")
+    }
+
+    #[test]
+    fn a_file_named_by_the_program_never_lands_on_another() {
+        let folder = std::env::temp_dir().join(format!("gcode-cad-names-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let first = free_name(&folder, "servo mount");
+        assert_eq!(first.file_name().unwrap(), "servo mount.gcode");
+        std::fs::write(&first, "x").unwrap();
+        assert_eq!(free_name(&folder, "servo mount").file_name().unwrap(), "servo mount-2.gcode");
+        assert_eq!(free_name(&folder, "a/b:c").file_name().unwrap(), "a-b-c.gcode");
+        assert_eq!(free_name(&folder, "  ").file_name().unwrap(), "part.gcode");
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

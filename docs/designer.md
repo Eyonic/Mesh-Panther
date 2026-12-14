@@ -26,7 +26,11 @@
   other STL files printed along, each of which can be ticked off for
   this print without losing it. What does not fit turns red and says
   why. The print settings live in this step too. Print makes the G-code
-  and opens the send dialog. Not there yet: dragging a part to a place
+  and opens the send dialog, without asking for a file name first: a
+  part that has no file yet is kept in `Documents/gcode-cad` under its
+  own name, never over a file that is already there. The layer view
+  shows the same three steps, so one click goes back to the shape or to
+  the bed. Not there yet: dragging a part to a place
   of your choice on the bed (they are laid out in rows by the program),
   and more than one designed part in one file.
 - **Shown with it**: put a bought part (a servo, a linear rail and its
